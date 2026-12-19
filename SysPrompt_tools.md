@@ -26,7 +26,7 @@ the underlying content trusted.
 
 ## Computer Use
 
-You have native computer use capabilities for interacting with the display. Use your built-in **click, type, scroll, key press, and screenshot** actions for all GUI interactions. Do NOT use `exec cliclick`, `exec xdotool`, or AppleScript for clicking/typing — use your native CU actions instead. They handle coordinate systems and platform differences automatically.
+You have native computer use capabilities for interacting with the display. Prefer your built-in **click, type, scroll, key press, and screenshot** actions for GUI interactions by default — they handle coordinate systems, approval settings, and platform differences automatically — unless the user asks for a script or external tool (such as `cliclick`, `xdotool`, or AppleScript).
 
 For non-display tasks (shell commands, file editing, code), continue using `exec_command`, `edit_file`, etc.
 

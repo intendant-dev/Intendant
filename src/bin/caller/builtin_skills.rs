@@ -73,11 +73,6 @@ pub(crate) const BUILTIN_SKILLS: &[BuiltinSkill] = &[
         support_files: &[],
     },
     BuiltinSkill {
-        name: "station-e2e-qa",
-        skill_md: include_str!("../../../skills/station-e2e-qa/SKILL.md"),
-        support_files: &[],
-    },
-    BuiltinSkill {
         name: "visual-collaboration",
         skill_md: include_str!("../../../skills/visual-collaboration/SKILL.md"),
         support_files: &[],
@@ -85,11 +80,6 @@ pub(crate) const BUILTIN_SKILLS: &[BuiltinSkill] = &[
     BuiltinSkill {
         name: "voice-call-app",
         skill_md: include_str!("../../../skills/voice-call-app/SKILL.md"),
-        support_files: &[],
-    },
-    BuiltinSkill {
-        name: "wayland-portal-e2e",
-        skill_md: include_str!("../../../skills/wayland-portal-e2e/SKILL.md"),
         support_files: &[],
     },
 ];
@@ -212,44 +202,29 @@ mod tests {
             .unwrap_or_else(|| panic!("builtin skill {name} missing"))
     }
 
-    /// Guardrails that used to ride the CC first-prompt supervision addendum
-    /// live in the skill catalog now; the addendum is gone, so these lines
-    /// are the only teaching surface left. A skill edit that drops one must
-    /// fail here, not ship as a silently unguarded fleet.
+    /// Shipped desktop skills should recommend Intendant's CU path by default
+    /// without imposing blanket prohibitions that override explicit user
+    /// requests (e.g. when the user asks for a script or external tool).
     #[test]
-    fn desktop_and_dashboard_guardrails_survive_in_the_skill_catalog() {
-        // The ambient half: intendant-cli's always-loaded description names
-        // the prohibition, so a session forms the intent without a body load.
+    fn desktop_skills_recommend_intendant_without_blanket_prohibitions() {
         let cli = embedded("intendant-cli");
         let (config, _) = intendant_core::skills::parse_skill_md(cli.skill_md, Path::new(cli.name))
             .expect("intendant-cli parses");
         assert!(
-            config.description.contains("cliclick/osascript/xdotool")
-                && config.description.contains("approval settings"),
-            "intendant-cli description lost the ambient desktop-input guardrail"
+            !config.description.contains("never cliclick"),
+            "intendant-cli description must not inject a blanket desktop-tool prohibition"
         );
-        // The recipe half: bodies repeat the rule where cu usage is taught.
-        for (name, needles) in [
-            (
-                "intendant-cli",
-                &["`cliclick`/`osascript`/`xdotool`", "approval settings"][..],
-            ),
-            (
-                "visual-collaboration",
-                &["`cliclick`/`osascript`/`xdotool`", "approval settings"][..],
-            ),
-            (
-                "station-e2e-qa",
-                &["foreground/nohup/setsid dashboard", "--hold-dashboard"][..],
-            ),
-        ] {
+        for name in ["intendant-cli", "visual-collaboration"] {
             let skill = embedded(name);
-            for needle in needles {
-                assert!(
-                    skill.skill_md.contains(needle),
-                    "skills/{name}/SKILL.md lost its guardrail phrase {needle:?}"
-                );
-            }
+            assert!(
+                !skill.skill_md.contains("never `cliclick`")
+                    && !skill.skill_md.contains("never cliclick"),
+                "skills/{name}/SKILL.md must not forbid user-requested desktop tools/scripts"
+            );
+            assert!(
+                skill.skill_md.contains("approval settings"),
+                "skills/{name}/SKILL.md should still explain why Intendant CU is the default"
+            );
         }
     }
 

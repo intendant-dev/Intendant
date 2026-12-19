@@ -28,6 +28,3 @@ pub(crate) mod transport;
 pub(crate) mod wire;
 
 pub(crate) use transport::OpenClawWsTransport;
-
-#[cfg(test)]
-pub(crate) mod mock_gateway;

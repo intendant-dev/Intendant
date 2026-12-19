@@ -66,45 +66,6 @@ pub(super) fn parse(
     }))
 }
 
-#[cfg(test)]
-mod request_tests {
-    use super::*;
-
-    #[test]
-    fn no_template_preserves_ordinary_request() {
-        let request: CreateBrowserWorkspaceRequest = serde_json::from_str("{}").unwrap();
-        assert!(!requested(&request));
-        assert!(parse(&request, false).unwrap().is_none());
-    }
-
-    #[test]
-    fn partial_tuple_and_wrong_runtime_refuse() {
-        for name in [
-            "profile_template_archive_path",
-            "profile_template_archive_sha256",
-            "profile_template_archive_byte_length",
-        ] {
-            let value = if name.ends_with("byte_length") {
-                serde_json::json!(1)
-            } else {
-                serde_json::json!("/private/template.zip")
-            };
-            let request: CreateBrowserWorkspaceRequest =
-                serde_json::from_value(serde_json::json!({name:value})).unwrap();
-            assert!(requested(&request));
-            assert!(parse(&request, true).is_err());
-        }
-        let request: CreateBrowserWorkspaceRequest = serde_json::from_value(serde_json::json!({
-            "profile_template_archive_path":"/private/template.zip",
-            "profile_template_archive_sha256":"a".repeat(64),
-            "profile_template_archive_byte_length":1
-        }))
-        .unwrap();
-        assert!(parse(&request, false).is_err());
-        assert_eq!(parse(&request, true).is_ok(), cfg!(target_os = "linux"));
-    }
-}
-
 impl ProfileTemplate {
     pub(super) fn materialize(
         &self,

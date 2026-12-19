@@ -48,7 +48,7 @@ XDG_SESSION_TYPE=wayland
 
 For Station/dashboard browser validation on a remote GNOME Wayland host, do not
 assume a non-login SSH shell has the graphical environment or the Rustup
-toolchain on `PATH`. On `user@192.168.1.206`, non-login SSH has historically
+toolchain on `PATH`. On `user@<gpu-host>`, non-login SSH has historically
 resolved `/usr/bin/cargo` / Rust 1.85 unless Rustup is prepended.
 
 The dashboard validation helper imports the active graphical session variables
@@ -57,9 +57,9 @@ from `systemctl --user show-environment` for Linux `--headed` runs when
 use a throwaway port:
 
 ```sh
-ssh user@192.168.1.206 '
+ssh user@<gpu-host> '
   set -euo pipefail
-  cd /home/user/projects/intendant-station-mainline-123e28c
+  cd <worktree>
   export PATH="$HOME/.cargo/bin:$PATH"
 
   # Rebuild explicitly instead if target/release/intendant is stale.

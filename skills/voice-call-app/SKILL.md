@@ -7,18 +7,13 @@ description: >
 compatibility: Requires a reachable Intendant daemon. macOS or Linux with a display and supported virtual-audio bridge; macOS needs a GUI session with TCC mic permission.
 ---
 
-> Resolve the CLI first:
+> Resolve the CLI:
 >
 > ```bash
 > INTENDANT="${INTENDANT:-$(command -v intendant || cat "${INTENDANT_HOME:-$HOME/.intendant}/cli-path" 2>/dev/null || echo intendant)}"
 > ```
 >
-> If that resolves nothing anywhere (no `$INTENDANT`, nothing on PATH, no
-> `cli-path` descriptor under the Intendant state root), Intendant likely
-> isn't on this machine — this skill does not apply; say so and stop. If
-> the CLI resolves but the daemon does not answer, that is a DIFFERENT
-> stop: say the daemon appears down — do not claim the skill doesn't
-> apply. (A running daemon refreshes the descriptor at boot.)
+> If `intendant` is not installed, this skill does not apply. If it resolves but the daemon does not answer, the daemon is likely not running.
 
 # Voice Call via App + Live Audio
 
@@ -58,9 +53,10 @@ it works without display control. Only take display control if you need
 exclusive access (e.g. preventing concurrent input from other agents).
 
 **Element-specific:** When you click the phone icon, a dropdown asks
-"Voice call using: Element Call / Legacy call". Always pick **Legacy call**
-(not Element Call). Element Call is a conference that requires the other
-party to manually join; Legacy call rings their device directly.
+"Voice call using: Element Call / Legacy call". Prefer **Legacy call**
+for direct 1:1 calls — Element Call is a conference that requires the
+other party to manually join, whereas Legacy call rings their device
+directly.
 
 ### 3. Call spawn_live_audio
 
@@ -80,11 +76,11 @@ dead air.
 - `voice`: e.g. `alloy`, `shimmer`
 - Do NOT set `initial_message`
 
-### 4. Write the result immediately
+### 4. Save the result
 
 `spawn_live_audio` returns `LiveAudioResult` with `response_data`.
-Write the result to the output file IMMEDIATELY from `response_data` —
-do NOT re-read the transcript or take screenshots first.
+You can use `response_data` directly without needing to re-read the
+transcript or take extra screenshots first.
 
 Status values:
 - **Completed**: model called `submit_response` with structured data

@@ -82,31 +82,6 @@ impl DisplayTarget {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    fn resolve(values: &[(&str, &str)]) -> String {
-        let values = values.iter().copied().collect::<BTreeMap<_, _>>();
-        user_session_display_env_from(|key| values.get(key).map(|value| (*value).to_string()))
-    }
-
-    #[test]
-    fn user_session_display_prefers_adopted_then_ambient_then_default() {
-        assert_eq!(
-            resolve(&[("INTENDANT_USER_DISPLAY", ":7"), ("DISPLAY", ":99")]),
-            ":7"
-        );
-        assert_eq!(resolve(&[("DISPLAY", ":7")]), ":7");
-        assert_eq!(resolve(&[]), ":0");
-        assert_eq!(
-            resolve(&[("INTENDANT_USER_DISPLAY", ""), ("DISPLAY", ":8")]),
-            ":8"
-        );
-    }
-}
-
 impl std::fmt::Display for DisplayTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

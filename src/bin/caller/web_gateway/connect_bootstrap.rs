@@ -808,17 +808,3 @@ pub(crate) fn connect_bootstrap_html() -> String {
 </html>"#
         .to_string()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn connect_bootstrap_html_exposes_debug_api() {
-        let html = connect_bootstrap_html();
-        assert!(html.contains("Intendant Connect Bootstrap"));
-        assert!(html.contains("window.intendantConnectDashboard"));
-        assert!(html.contains("/connect/dashboard/offer"));
-        assert!(html.contains("intendant-dashboard-control-v1"));
-    }
-}

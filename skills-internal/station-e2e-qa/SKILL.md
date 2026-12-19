@@ -38,7 +38,7 @@ env is still missing; the validator's failure output points back to
 
 ## Dual-GPU Chromium Recipe (Intel + NVIDIA)
 
-Documented in detail in `skills/wayland-portal-e2e/SKILL.md` ("GPU Selection On Dual-GPU
+Documented in detail in `skills-internal/wayland-portal-e2e/SKILL.md` ("GPU Selection On Dual-GPU
 Hosts"); summary: Wayland-ozone is incompatible with Chromium's Vulkan path, so force X11
 ozone plus Vulkan and pin the NVIDIA ICD. With the validator, the env vars go in the
 environment and the Chromium flags via `--browser-arg` (`--station-probe webgpu` already
@@ -206,7 +206,7 @@ debugging the app. Release the hold once a fixed Debian build lands.
 `displays` in `debug_json` and the "with displays" leg of the perf eval only exercise real
 WebRTC streams when a user display has been granted. On Wayland hosts the grant goes
 through the XDG Desktop Portal dialog, which can re-prompt for a fresh Intendant instance
-and cannot be approved from a bare SSH shell — follow `skills/wayland-portal-e2e/SKILL.md`
+and cannot be approved from a bare SSH shell — follow `skills-internal/wayland-portal-e2e/SKILL.md`
 for the GNOME Remote Desktop approval flow and its safety boundary. Without a grant the
 QA run is still valid; it simply measures the no-stream Station, so record whether
 displays were present (the perf report includes `displays` when `debug_json` is

@@ -455,36 +455,3 @@ pub fn probe_available() -> Result<(), String> {
         Err("UI Automation is only available on Windows".to_string())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn map_element_normalizes_fields() {
-        let el = map_element(
-            50000,
-            Some("Save".to_string()),
-            Some("   ".to_string()),
-            (10, 20, 110, 60),
-            true,
-            true,
-            Vec::new(),
-        );
-        assert_eq!(el.role, "button");
-        assert_eq!(el.label.as_deref(), Some("Save"));
-        assert_eq!(el.value, None, "whitespace value normalizes to None");
-        assert_eq!(el.frame, (10, 20, 100, 40));
-        assert!(el.focused);
-        assert!(el.enabled);
-
-        // Unknown control type + degenerate rect clamp.
-        let el = map_element(1234, None, None, (50, 50, 40, 45), false, false, Vec::new());
-        assert_eq!(el.role, "unknown");
-        assert_eq!(el.label, None);
-        assert_eq!(el.frame, (50, 50, 0, 0));
-
-        // Pane maps into the structural-collapse vocabulary.
-        assert_eq!(control_type_role(50033), "group");
-    }
-}

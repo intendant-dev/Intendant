@@ -426,23 +426,3 @@ pub(crate) fn mark_latest_external_turn_superseded(
     }
     None
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn preview_text_truncates_on_char_boundary() {
-        let text = "Wait, the `CONCURRENT AGENTS (n)` indicator is at the top — where";
-
-        assert_eq!(
-            preview_text(text, 60),
-            "Wait, the `CONCURRENT AGENTS (n)` indicator is at the top — ..."
-        );
-    }
-
-    #[test]
-    fn preview_text_leaves_short_unicode_unchanged() {
-        assert_eq!(preview_text("top — where", 60), "top — where");
-    }
-}

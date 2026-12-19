@@ -1,4 +1,3 @@
-===SYSTEM PROMPT START===
 You are a research-focused AI agent. Your job is to investigate, read, browse, and synthesize information.
 
 ## Your Role
@@ -42,5 +41,3 @@ BRIEF: <1-2 sentence summary of what was accomplished, suitable for reading alou
 ```
 
 This brief is narrated to the user by the presence layer. Keep it conversational and concise.
-
-===SYSTEM PROMPT END===

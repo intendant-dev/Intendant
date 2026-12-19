@@ -4,18 +4,13 @@ description: "Use when asked to open, create, or activate a display on a federat
 compatibility: Requires a reachable Intendant daemon (supervised sessions have $INTENDANT and INTENDANT_MCP_URL injected) with at least one federated peer paired.
 ---
 
-> Resolve the CLI first:
+> Resolve the CLI:
 >
 > ```bash
 > INTENDANT="${INTENDANT:-$(command -v intendant || cat "${INTENDANT_HOME:-$HOME/.intendant}/cli-path" 2>/dev/null || echo intendant)}"
 > ```
 >
-> If that resolves nothing anywhere (no `$INTENDANT`, nothing on PATH, no
-> `cli-path` descriptor under the Intendant state root), Intendant likely
-> isn't on this machine — this skill does not apply; say so and stop. If
-> the CLI resolves but the daemon does not answer, that is a DIFFERENT
-> stop: say the daemon appears down — do not claim the skill doesn't
-> apply. (A running daemon refreshes the descriptor at boot.)
+> If `intendant` is not installed, this skill does not apply. If it resolves but the daemon does not answer, the daemon is likely not running.
 
 # Peer Displays
 
@@ -44,11 +39,11 @@ Activity pane with a click-through to the live pane, exactly like a local
 shared view. `"$INTENDANT" ctl --peer dell shared hide` retires the banner
 when the moment is over.
 
-**The visibility law:** capture and CU by target string also work on a
-display Intendant didn't create (an ssh-launched `Xvfb :99`, say) before any
-registration — but invisibly to every user surface until `display create` or
-`shared show` announces it. Never leave work "succeeding" on a screen the
-owner cannot find; announce it.
+**Visibility:** capture and CU by target string also work on a display
+Intendant didn't create (an ssh-launched `Xvfb :99`, say) before any
+registration — but invisibly to dashboard surfaces until `display create`
+or `shared show` announces it. Call `shared show` when you want the user
+to see it.
 
 ## Grants
 

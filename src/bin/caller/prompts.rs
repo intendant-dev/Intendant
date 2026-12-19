@@ -100,11 +100,12 @@ fn substitute_platform(prompt: &str) -> String {
         (
             "macOS",
             "You run as an unprivileged user. \
-             There is no X11 — do NOT use xdotool, xrandr, or import. \
-             Do NOT drive the GUI with `cliclick` or `osascript` — use your native \
-             click/type/screenshot actions (or Intendant's take_screenshot / \
-             execute_cu_actions tools), which inject events in-process and take \
-             logical (1x) coordinates matching their own screenshots. \
+             There is no X11 (`xdotool`, `xrandr`, and `import` are Linux tools). \
+             Prefer your native click/type/screenshot actions (or Intendant's \
+             take_screenshot / execute_cu_actions tools) for GUI work by default — \
+             they inject events in-process and take logical (1x) coordinates \
+             matching their own screenshots — unless the user asks for a script or \
+             external tool (such as `cliclick` or `osascript`). \
              If you capture raw images with `screencapture` yourself, remember \
              Retina output is 2x the logical coordinate space.",
         )
@@ -123,14 +124,14 @@ fn substitute_platform(prompt: &str) -> String {
         )
     } else {
         (
-            "Debian 12",
-            "You run as an unprivileged user with passwordless sudo access \
-             and control over the desktop environment (XFCE4). \
-             Use `sudo` when commands require elevated privileges. \
-             Shell commands run through bash. GUI commands target an \
-             auto-launched Xvfb virtual display with DISPLAY/XAUTHORITY set \
-             automatically; X11 tools such as xdotool, xrandr, and import \
-             are available on this platform.",
+            "Linux",
+            "You run as an unprivileged user. \
+             Shell commands run through bash. GUI commands on X11/Xvfb \
+             virtual displays inherit DISPLAY/XAUTHORITY automatically. \
+             Prefer your native click/type/screenshot actions (or Intendant's \
+             take_screenshot / execute_cu_actions tools) for GUI work by default \
+             unless the user asks for a script or external X11 tool (such as \
+             `xdotool`, `xrandr`, or `import`).",
         )
     };
     prompt
