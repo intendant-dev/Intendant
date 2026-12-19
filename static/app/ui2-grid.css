@@ -352,6 +352,32 @@ html.ui-v2 .session-window.menu-open .session-window-identity-row .session-windo
   html.ui-v2 .session-window .session-window-action-cluster { display: inline-flex; }
   html.ui-v2 .session-window:hover .session-window-identity-row .session-window-status { display: inline-flex; }
 }
+/* Reserve room for the dot and any attention chip. A touch screen
+   shows all window controls even at 320px. When space is tight,
+   group them with the ID on a separate line below live status. */
+html.ui-v2 .session-window:is(.header-collapsed, .minimized) .session-window-health {
+  min-width: 16px; flex-basis: 16px;
+}
+html.ui-v2 .session-window:is(.header-collapsed, .minimized) .session-window-health:has(.vit-attn) {
+  min-width: 64px; flex-basis: 64px;
+}
+@container (max-width: 450px) {
+  html.ui-v2 .session-window .session-window-identity-row { gap: 4px; }
+  html.ui-v2 .session-window.header-collapsed:not(.minimized) .session-window-identity-row {
+    flex-wrap: wrap;
+  }
+  html.ui-v2 .session-window.minimized .session-window-identity-row .session-window-status {
+    min-width: 0; flex-shrink: 1; white-space: nowrap; overflow: hidden;
+  }
+}
+@media (hover: none) {
+  @container (max-width: 420px) {
+    html.ui-v2 .session-window.header-collapsed:not(.minimized) .session-window-identity-row:has(.active, .waiting, .vit-attn)::before {
+      content: ""; order: -1; flex-basis: 100%; margin-block: -2px;
+    }
+    html.ui-v2 .session-window.header-collapsed:not(.minimized) .session-window-identity-row .session-window-status { order: -2; }
+  }
+}
 /* fact line: quiet mono icon+value pairs (vit-chip tone in ui2-activity) */
 html.ui-v2 .session-window-facts-row { gap: 2px 10px; }
 /* path line: worktree/cwd leads, project folds behind, all quiet */

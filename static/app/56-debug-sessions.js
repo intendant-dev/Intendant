@@ -2181,6 +2181,11 @@ function sessionsAggregateCostTile(totalCost, loading) {
   };
 }
 
+function sessionHasLiveTurn(session) {
+  const win = sessionWindows.get(String(session.session_id || ''));
+  return !!(win && !win.ended && isAgentActivePhase(win.phase));
+}
+
 function renderSessionsAggregate(sessions, el) {
   if (!el) return;
   const totalSessions = sessions.length;
@@ -2198,10 +2203,7 @@ function renderSessionsAggregate(sessions, el) {
   const statusOpenSessions = sessions.filter(s => s.status === 'running' || s.status === 'in_progress');
   let liveActiveSessions = 0;
   if (typeof sessionWindows !== 'undefined' && typeof isAgentActivePhase === 'function') {
-    liveActiveSessions = statusOpenSessions.filter(s => {
-      const win = sessionWindows.get(String(s.session_id || ''));
-      return win && !win.ended && isAgentActivePhase(win.phase);
-    }).length;
+    liveActiveSessions = statusOpenSessions.filter(sessionHasLiveTurn).length;
   }
   const openSessions = statusOpenSessions.length - liveActiveSessions;
 

@@ -33,7 +33,7 @@ html.ui-v2 .ui2-acc-sub {
 
 html.ui-v2 #access-subtabs {
   display: flex;
-  width: max-content;
+  width: max-content; flex-wrap: wrap;
   max-width: calc(100% - 40px);
   margin: 16px 0 2px max(20px, calc((100% - 1120px) / 2 + 20px));
   padding: 3px;
@@ -1472,6 +1472,10 @@ html.ui-v2 #tab-access .access-model-table .access-empty {
   html.ui-v2 .access-target-chips,
   html.ui-v2 .access-target-actions { grid-column: 1 / -1; }
   html.ui-v2 .access-target-actions { justify-content: flex-start; min-width: 0; }
+}
+
+@media (max-width: 650px) {
+  html.ui-v2 #access-subtabs .subtab-btn { flex: auto; min-height: 36px; padding-inline: 9px; }
 }
 
 /* Direct phone pairing */

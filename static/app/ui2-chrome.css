@@ -12,7 +12,7 @@
 
 html.ui-v2 {
   --ui2-nav-w: 244px;
-  --ui2-ovs-h: 48px;
+  --ui2-ovs-h: 54px;
   /* Device cutout / home-indicator insets. viewport-fit=cover makes these
      nonzero on notched phones (0 everywhere else); they are composed into
      every fixed-chrome coordinate below so no control sits under hardware. */
@@ -102,12 +102,12 @@ html.ui-v2 .ui2-nav-item {
   display: flex; align-items: center; gap: 11px; width: 100%;
   padding: 8px 9px; border: 0; border-radius: var(--r-ctl); margin-bottom: 1px;
   background: transparent; color: var(--text-2); cursor: pointer;
-  text-align: left; font-family: inherit; font-size: 13.5px; font-weight: 600;
+  text-align: left; font-family: inherit; font-size: 14px; font-weight: 600;
   transition: background var(--t-fast), color var(--t-fast);
 }
 html.ui-v2 .ui2-nav-item:hover { background: var(--hover-wash); color: var(--text); }
 html.ui-v2 .ui2-nav-item.active {
-  background: linear-gradient(90deg, rgba(var(--iris-rgb), .17), transparent);
+  background: linear-gradient(90deg, rgba(var(--iris-rgb), .19), rgba(var(--iris-rgb), .06));
   color: var(--iris-2);
   box-shadow: inset 2px 0 0 var(--iris);
 }
@@ -162,9 +162,10 @@ html.ui-v2 .ui2-identity-sub { font-size: 10.5px; color: var(--text-3); }
 html.ui-v2 #ui2-oversight {
   position: fixed;
   top: 0; left: var(--ui2-nav-edge); right: 0;
-  height: calc(var(--ui2-ovs-h) + var(--ui2-sa-t));
+  min-height: calc(54px + var(--ui2-sa-t));
+  flex-wrap: wrap;
   z-index: 39;
-  display: flex; align-items: center; gap: 12px;
+  display: flex; align-items: center; gap: 4px 10px;
   padding: var(--ui2-sa-t) calc(18px + var(--ui2-sa-r)) 0 18px;
   background: var(--glass);
   -webkit-backdrop-filter: blur(14px);
@@ -221,7 +222,7 @@ html.ui-v2 .ui2-ovs-divider { width: 1px; height: 20px; background: var(--line);
    rail is icon-only, so nothing else names the screen); the mono session id
    soaks flex squeeze first. */
 html.ui-v2 .ui2-ovs-title-group { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 72px; overflow: hidden; }
-html.ui-v2 .ui2-ovs-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+html.ui-v2 .ui2-ovs-title { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 html.ui-v2 .ui2-ovs-session {
   font-family: var(--mono); font-size: 11px; color: var(--text-3);
   flex: 0 10 auto; min-width: 0;
@@ -669,88 +670,117 @@ html.ui-v2 .ui2-skip {
 }
 html.ui-v2 .ui2-skip:focus-visible { top: 8px; outline: 2px solid var(--iris); outline-offset: 2px; }
 
-/* ── responsive ──
-   Inclusive bounds: at the design's stated widths (1180/820) the compact
-   layout applies — "at the breakpoint, be the compact thing". */
-@media (max-width: 1180px) {
-  html.ui-v2 .ui2-ovs-compact-hide { display: none; }
-  html.ui-v2 .ui2-pill { max-width: 200px; }
+/* ── responsive navigation and oversight ── */
+html.ui-v2 :is(#ui2-nav-open, #ui2-nav-close) {
+  display: none; align-items: center; justify-content: center;
+  width: 40px; height: 40px; padding: 0; border: none; border-radius: var(--r-ctl);
+  color: var(--text); background: transparent; cursor: pointer;
 }
-@media (max-width: 820px) {
-  html.ui-v2 { --ui2-nav-w: 66px; }
-  html.ui-v2 .ui2-nav-label { display: none; }
-  html.ui-v2 .ui2-nav-top { padding: 14px 0; align-items: center; }
-  html.ui-v2 .ui2-brand { justify-content: center; }
-  html.ui-v2 .ui2-nav-groups { padding: 4px 8px 8px; }
-  html.ui-v2 .ui2-nav-item { justify-content: center; padding: 10px 0; }
-  html.ui-v2 .ui2-nav-item-label, html.ui-v2 .ui2-nav-badge { display: none; }
-  html.ui-v2 .ui2-nav-bottom { display: none; }
+html.ui-v2 :is(#ui2-nav-open, #ui2-nav-close):hover { background: var(--hover-wash); }
+html.ui-v2 #ui2-nav-close { margin-left: auto; }
+html.ui-v2 #ui2-nav-drawer {
+  position: fixed; inset: 0; margin: 0; padding: 0; border: 0;
+  width: min(320px, 88vw); height: 100%; max-width: none; max-height: none;
+  background: var(--bg-1); color: var(--text); box-shadow: var(--shadow-card);
 }
-
-/* ── rail: short viewports ──
-   The nav-groups region is the ONLY scroller; the autonomy/account footer
-   stays pinned and opaque. min-height:0 is the flexbox correctness bit —
-   without it the groups' content size can win and push the SYSTEM group
-   under the footer instead of scrolling. */
-html.ui-v2 .ui2-nav-groups { min-height: 0; }
+html.ui-v2 #ui2-nav-drawer::backdrop { background: rgba(6, 7, 12, .62); }
+html.ui-v2 .ui2-nav-groups { min-height: 0; overscroll-behavior: contain; }
 html.ui-v2 .ui2-nav-bottom { flex-shrink: 0; background: var(--bg); }
+
 @media (max-height: 950px) {
   html.ui-v2 .ui2-nav-top { padding: 10px 16px 8px; gap: 8px; }
   html.ui-v2 .ui2-nav-group { margin-bottom: 6px; }
   html.ui-v2 .ui2-nav-eyebrow { padding: 4px 8px 3px; }
-  html.ui-v2 .ui2-nav-item { padding: 6px 9px; }
+  html.ui-v2 .ui2-nav-item { padding: 7px 10px; }
   html.ui-v2 .ui2-nav-bottom { padding: 8px 10px; gap: 6px; }
 }
+@media (max-width: 1180px) {
+  html.ui-v2 .ui2-ovs-compact-hide, html.ui-v2 #ui2-search-kbd, html.ui-v2 .ui2-ovs-session { display: none; }
+  html.ui-v2 .ui2-pill { max-width: 200px; }
+}
+@media (min-width: 761px) and (max-width: 1000px) {
+  html.ui-v2 { --ui2-nav-w: 66px; }
+  html.ui-v2 .ui2-nav-label, html.ui-v2 .ui2-nav-bottom { display: none; }
+  html.ui-v2 .ui2-nav-top { padding: 14px 0; align-items: center; }
+  html.ui-v2 .ui2-nav-groups { padding: 4px 8px 8px; }
+  html.ui-v2 .ui2-nav-item { justify-content: center; padding: 11px 0; }
+}
+@media (max-width: 760px) {
+  html.ui-v2 { --ui2-nav-w: 0px; }
+  html.ui-v2 #ui2-nav { display: none; }
+  html.ui-v2 #ui2-nav-drawer[open] #ui2-nav {
+    display: flex; position: static; width: 100%; height: 100%;
+    padding-top: var(--ui2-sa-t);
+  }
+  html.ui-v2 :is(#ui2-nav-open, #ui2-nav-close) { display: inline-flex; }
+  html.ui-v2 .ui2-nav-item { min-height: 44px; font-size: 15px; }
+  html.ui-v2 .ui2-nav-icon svg { width: 19px; height: 19px; }
+  html.ui-v2 #ui2-oversight {
+    gap: 2px; padding-inline: 6px calc(6px + var(--ui2-sa-r));
+  }
+  html.ui-v2 #ui2-nav-open { order: -2; }
+  html.ui-v2 .ui2-ovs-title-group { order: -1; min-width: 0; margin-inline: 2px auto; }
+  html.ui-v2 .ui2-ovs-title { white-space: normal; line-height: 1.1; }
+  html.ui-v2 .ui2-ovs-divider, html.ui-v2 .ui2-ovs-spacer { display: none; }
+  html.ui-v2 #ui2-oversight :is(.ui2-search, .ui2-theme-btn, .ui2-micbtn, .ui2-attention, .ui2-conn) {
+    justify-content: center; border: none; padding: 0; height: 40px; width: 36px;
+  }
+  html.ui-v2 #ui2-oversight .ui2-conn { width: 26px; }
+  html.ui-v2 #ui2-oversight button svg { width: 17px; height: 17px; }
+  html.ui-v2 .ui2-attention-count { top: 1px; right: 0; }
+  html.ui-v2 .ui2-pill { max-width: 180px; padding: 4px 8px; gap: 5px; }
+  html.ui-v2 .ui2-stop { padding: 7px; }
+  html.ui-v2 :is(.ui2-fuel-chip, .ui2-capacity-chip) {
+    order: 2; white-space: normal; margin: 0 4px 4px;
+  }
+}
+@media (max-width: 500px) {
+  html.ui-v2 .ui2-pill[data-cat="idle"] { display: none; }
+  html.ui-v2 .ui2-pill:not([data-cat="idle"]), html.ui-v2 .ui2-stop {
+    order: 1; margin: 2px 3px 4px;
+  }
+  html.ui-v2 #ui2-oversight:has(.ui2-stop:not([hidden]))::after {
+    content: ""; flex-basis: 100%;
+  }
+}
+@media (max-width: 360px) {
+  html.ui-v2 #ui2-oversight { column-gap: 0; }
+  html.ui-v2 #ui2-oversight :is(.ui2-search, .ui2-theme-btn, .ui2-micbtn, .ui2-attention) { width: 32px; }
+}
 
-/* ── composer: phones (≤500px) ──
-   At rest the dock is one compact row — the input plus Send — instead of
-   ~40% of the viewport; focusing it (or targeting a session) expands the
-   full control set. :focus-within covers typing, target chip, attach and
-   Direct once expanded. */
-@media (max-width: 600px) {
-  /* The dock hugs the edge tighter on phones; the #app reservation keeps
-     following the measured bar height (the old fixed 64px was smaller
-     than the bar itself — the root of the covered-controls bug). The
-     breakpoint is 600, not 500: v1's ≤600 wrap rules force the input
-     onto its own row with Send alone under it — the order/flex resets
-     below re-join them into one compact resting row across the whole
-     band, with the secondary controls appearing on focus. */
+/* One compact row at rest. Keep the text field and Send together while
+   secondary actions expand on a separate row. The active target always
+   stays visible and next to its switcher. */
+@media (max-width: 760px) {
   html.ui-v2 { --ui2-composer-off: 8px; }
-  html.ui-v2 .global-task-bar {
-    width: calc(100vw - var(--ui2-nav-edge) - var(--ui2-sa-r) - 16px);
-    padding: 6px 8px;
+  html.ui-v2[data-composer-state="expanded"] .global-task-bar {
+    width: min(620px, calc(100vw - var(--ui2-nav-edge) - var(--ui2-sa-r) - 16px));
+    padding: 7px 9px; gap: 6px;
     flex-wrap: wrap;
   }
   html.ui-v2 .global-task-bar .global-task-input {
-    order: 0;
-    flex: 1 1 auto;
-    width: auto;
-    font-size: 16px; /* under 16px iOS Safari zooms the page on focus */
-    max-height: 2.4em;
+    order: 1; flex: 1 1 0; width: 0;
+    font-size: 16px; min-height: 39px; max-height: 6em;
   }
-  html.ui-v2 .global-task-bar .global-send-btn { order: 0; flex: 0 0 auto; }
-  html.ui-v2 .global-task-bar .task-new-session-btn,
-  html.ui-v2 .global-task-bar .global-attach-btn,
-  html.ui-v2 .global-task-bar .global-direct-toggle,
-  html.ui-v2 .global-task-bar .ui2-composer-collapse {
-    display: none;
+  html.ui-v2 .global-task-bar .global-send-btn { order: 1; flex: 0 0 auto; min-height: 38px; }
+  html.ui-v2 .global-task-bar .task-target-chip.has-target {
+    order: 0; flex: 1 1 calc(100% - 46px); max-width: calc(100% - 46px);
+    min-height: 35px;
   }
-  html.ui-v2 .global-task-bar:focus-within .task-new-session-btn,
-  html.ui-v2 .global-task-bar:focus-within .global-attach-btn,
-  html.ui-v2 .global-task-bar:focus-within .global-direct-toggle,
-  html.ui-v2 .global-task-bar:focus-within .ui2-composer-collapse {
-    display: inline-flex;
+  html.ui-v2 .global-task-bar #task-target-switch-btn { order: 0; width: 34px; height: 35px; }
+  html.ui-v2 .global-task-bar :is(.task-new-session-btn, .global-attach-btn, .global-direct-toggle, .ui2-composer-collapse) {
+    order: 2; min-height: 35px; display: none;
   }
-  html.ui-v2 .global-task-bar:focus-within .global-task-input {
-    max-height: 6em;
+  html.ui-v2 .global-task-bar:focus-within :is(.task-new-session-btn, .global-attach-btn, .global-direct-toggle, .ui2-composer-collapse) {
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  html.ui-v2 .global-task-bar:focus-within .global-attach-btn { margin-left: auto; }
+  html.ui-v2 .global-task-bar:has(.task-target-chip.has-target) .global-task-input,
+  html.ui-v2 .global-task-bar:focus-within .global-task-input { flex-basis: 42%; }
+  html.ui-v2 .global-task-bar:focus-within::before {
+    content: ""; order: 2; flex-basis: 100%; margin-block: -3px;
   }
 }
-
-/* The Activity view header (#activity-subtabs) is styled wholly by
-   ui2-activity.css in v3 — its base rule is a single-row sideways
-   scroller at every width (flex-wrap:nowrap outweighs 14-styles'
-   ≤600px wrap rule by specificity), so the old phone-only counter
-   block here is gone. */
 
 /* ── fuel/lease chip (oversight bar, display-only) ── */
 html.ui-v2 .ui2-fuel-chip {

@@ -25,26 +25,38 @@ function maybeNudgeStaleBuild(serverBuild) {
   if (server === INTENDANT_APP_BUILD || staleBuildNudged) return;
   staleBuildNudged = true;
   console.info(`[dashboard] daemon serves build ${server}; this tab runs ${INTENDANT_APP_BUILD} — reload to update`);
-  // A draft in the composer must never be reload-clobbered; hidden tabs
-  // with nothing in flight self-heal invisibly.
-  const reloadSafe = () =>
-    !(document.getElementById('new-session-input')?.value || '').trim();
-  if (document.hidden && reloadSafe()) {
+  showDashboardReloadNotice('ui-stale-build-banner', 'A new dashboard version is available.');
+}
+
+// A tab switch must not discard a draft, a staged upload or a file edit.
+// Check at the moment of reload, including later visibility transitions.
+function dashboardHasDraft() {
+  return ['activity-task-input', 'new-session-input', 'ag2-compose-title', 'memory-add-statement']
+    .some(id => document.getElementById(id)?.value)
+    || pendingAttachments.length > 0
+    || [...filesIdeBuffers.values()].some(filesIdeBufferDirty);
+}
+
+function showDashboardReloadNotice(id, message) {
+  if (document.hidden && !dashboardHasDraft()) {
     location.reload();
     return;
   }
+  if (document.querySelector('#ui-stale-build-banner, #ui-daemon-boot-banner')) return;
   const banner = document.createElement('div');
-  banner.id = 'ui-stale-build-banner';
+  banner.id = id;
+  banner.setAttribute('role', 'status');
   const text = document.createElement('span');
-  text.textContent = 'The daemon updated — this dashboard is from an older build.';
+  text.textContent = message;
   const btn = document.createElement('button');
   btn.textContent = 'Reload';
-  btn.addEventListener('click', () => location.reload());
-  banner.appendChild(text);
-  banner.appendChild(btn);
-  document.body.appendChild(banner);
+  btn.addEventListener('click', () => {
+    if (!dashboardHasDraft() || confirm('Reload now and discard unsaved changes?')) location.reload();
+  });
+  banner.append(text, btn);
+  document.getElementById('ui2-oversight').appendChild(banner);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && reloadSafe()) location.reload();
+    if (document.hidden && !dashboardHasDraft()) location.reload();
   });
 }
 
@@ -67,25 +79,7 @@ function maybeNudgeDaemonBoot(bootId) {
   if (boot === daemonBootId || daemonBootNudged) return;
   daemonBootNudged = true;
   console.info(`[dashboard] daemon boot ${boot} is answering; this tab attached to ${daemonBootId} — reload to reattach`);
-  const reloadSafe = () =>
-    !(document.getElementById('new-session-input')?.value || '').trim();
-  if (document.hidden && reloadSafe()) {
-    location.reload();
-    return;
-  }
-  const banner = document.createElement('div');
-  banner.id = 'ui-daemon-boot-banner';
-  const text = document.createElement('span');
-  text.textContent = 'The daemon updated — a new process is serving this dashboard.';
-  const btn = document.createElement('button');
-  btn.textContent = 'Reload';
-  btn.addEventListener('click', () => location.reload());
-  banner.appendChild(text);
-  banner.appendChild(btn);
-  document.body.appendChild(banner);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && reloadSafe()) location.reload();
-  });
+  showDashboardReloadNotice('ui-daemon-boot-banner', 'The daemon restarted. Reload to reconnect.');
 }
 
 // ── Per-tab identity ──
@@ -277,7 +271,7 @@ function maybeShowStaleLoopbackTokenBanner() {
   btn.addEventListener('click', () => banner.remove());
   banner.appendChild(text);
   banner.appendChild(btn);
-  document.body.appendChild(banner);
+  document.getElementById('ui2-oversight').appendChild(banner);
 }
 
 function noteOwnerLaneApiFailure() {
@@ -992,64 +986,63 @@ function applyUnfueledEmptyState(unfueled) {
   const ready = readyExternalAgents();
   const leadWithReady = !DASHBOARD_CONNECT_MODE && ready.length > 0;
   if (DASHBOARD_CONNECT_MODE) {
-    // Scope the claim to the built-in agent: an unfueled daemon still runs
-    // external agents (their accounts), terminal, files, and display.
-    title.textContent = 'The built-in agent has no fuel yet';
-    hint.textContent = 'This daemon is claimed and connected, but holds no provider '
-      + 'credential for the built-in agent. Grant a time-boxed lease from your vault '
-      + 'and it can start working.';
+    title.textContent = 'Connect the built-in agent';
+    hint.textContent = 'This machine is connected. Grant a temporary credential lease from your vault to run the built-in agent.';
   } else if (leadWithReady) {
-    // Signed-in / leased external agents mean this machine can work right
-    // now — lead with that, and demote the built-in agent's missing key to
-    // the explanatory line. The greeting must never read as a blocker
-    // while the daemon is usable.
     const names = ready.map(agent => agent.label || agent.id);
-    const one = names.length === 1;
-    title.textContent = `${joinAgentNames(names)} ${one ? 'is' : 'are'} ready to work`;
-    hint.textContent = (one
-      ? 'It runs on its own account and needs no fuel — send it a task below. '
-      : 'They run on their own accounts and need no fuel — pick one as the target below and send a task. ')
-      + 'The built-in agent has no fuel yet: add a provider key in Settings → API Keys '
-      + '(applies immediately, no restart), or use a .env key on the daemon or a vault credential lease.';
+    title.textContent = joinAgentNames(names) + (names.length === 1 ? ' is ready' : ' are ready');
+    hint.textContent = 'Start a session with a connected agent, or add an API key to use the built-in agent.';
   } else {
-    // Scope the claim to the built-in agent: an unfueled daemon still runs
-    // external agents (their accounts), terminal, files, and display.
-    title.textContent = 'The built-in agent has no fuel yet';
-    hint.textContent = 'The daemon found no provider API key for the built-in agent. '
-      + 'Add a provider key in Settings → API Keys — it applies immediately, '
-      + 'no restart. (A .env key on the daemon or a vault credential lease works too.)';
+    title.textContent = 'Choose how to get started';
+    hint.textContent = 'Use a coding agent on this machine or add a provider API key for the built-in agent.';
   }
-  ensureUnfueledActions(hint);
+  ensureUnfueledActions(hint, ready);
   applyUnfueledExternalAgentNote(empty, { omitReady: leadWithReady });
 }
 
-/* The unfueled CTAs, as peers: add a provider API key, or sign an external
-   agent into its subscription account (the Settings “Agent accounts”
-   section). Per page load the row's content is constant — connect mode
-   never changes mid-load, and both direct variants share the same two
-   buttons — so it is built once and removed when fuel lands. */
-function ensureUnfueledActions(hint) {
-  if (document.getElementById('log-empty-actions')) return;
+// Offer a launch shortcut only for an installed backend. Opening the
+// regular session form leaves credentials and launch approval to the user.
+function ensureUnfueledActions(hint, ready) {
+  const installed = installedExternalAgents();
+  const launch = ready.length ? ready : installed.filter(agent => agent.id === 'agy');
+  const first = launch[0];
+  const existing = document.getElementById('log-empty-actions');
+  const shortcut = DASHBOARD_CONNECT_MODE ? '' : JSON.stringify(launch.map(a => [a.id, a.label]));
+  if (existing?.dataset.shortcut === shortcut) return;
+  existing?.remove();
   const row = document.createElement('div');
+  row.dataset.shortcut = shortcut;
   row.id = 'log-empty-actions';
   row.className = 'ui-empty-actions';
   const makeButton = (id, label, onClick) => {
     const btn = document.createElement('button');
     btn.id = id;
+    btn.type = 'button';
     btn.className = 'ui-empty-btn';
     btn.textContent = label;
     btn.addEventListener('click', onClick);
     return btn;
   };
   if (DASHBOARD_CONNECT_MODE) {
-    row.appendChild(makeButton('log-empty-fuel', 'Fuel from your vault',
+    row.appendChild(makeButton('log-empty-fuel', 'Open vault access',
       () => routeTo('access', 'advanced')));
   } else {
-    row.appendChild(makeButton('log-empty-fuel', 'Add API keys', () => {
+    if (first) {
+      const label = launch.length === 1 ? 'Use ' + (first.label || first.id) : 'New session';
+      row.appendChild(makeButton('log-empty-launch', label, () => {
+        const select = document.getElementById('new-session-agent');
+        if (select && !launch.some(agent => agent.id === select.value)) {
+          select.value = first.id;
+          select.dispatchEvent(new Event('change'));
+        }
+        openNewSessionFromPrompt();
+      }));
+    }
+    row.appendChild(makeButton('log-empty-fuel', 'Add API key', () => {
       if (typeof focusSettingsApiKeys === 'function') focusSettingsApiKeys();
       else routeTo('settings');
     }));
-    row.appendChild(makeButton('log-empty-signin', 'Sign in an agent', () => {
+    row.appendChild(makeButton('log-empty-signin', 'Agent accounts', () => {
       if (typeof focusSettingsAgentSignin === 'function') focusSettingsAgentSignin();
       else routeTo('settings', 'accounts');
     }));
@@ -1081,7 +1074,7 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
   );
   // Antigravity authenticates on the daemon. No Vault OAuth lease or
   // dashboard sign-in ceremony is available for it.
-  const needsAgyLogin = installed.some(agent => agent.id === 'agy' && agent.local_login !== true);
+  const needsAgyLogin = installed.some(agent => agent.id === 'agy' && !agent.leased && agent.local_login !== true);
   const signedOut = installed.filter(
     agent => agent.id !== 'agy' && !agent.leased && agent.local_login === false
   );
@@ -1116,11 +1109,8 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
       ? `${names(ownLogin)} is installed and runs on its own login — or a subscription lease from your vault`
       : `${names(ownLogin)} are installed and run on their own logins — or a subscription lease from your vault`);
   }
-  if (needsAgyLogin) {
-    parts.push('Antigravity uses its own login. Run agy on the daemon host to sign in');
-  }
   let note = document.getElementById('log-empty-external-agents');
-  if (!parts.length) {
+  if (!parts.length && !needsAgyLogin) {
     if (note) note.remove();
   } else {
     if (!note) {
@@ -1129,7 +1119,12 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
       note.className = 'ui-empty-hint';
       empty.appendChild(note);
     }
-    note.textContent = parts.join('. ') + '.';
+    note.textContent = parts.length ? parts.join('. ') + '. ' : '';
+    if (needsAgyLogin) {
+      const command = document.createElement('code');
+      command.textContent = 'agy login --no-browser';
+      note.append('Antigravity uses its own account. To sign in, run ', command, ' on the host.');
+    }
   }
   applyUnfueledInstallActions(empty);
 }
@@ -1151,16 +1146,23 @@ function applyUnfueledInstallActions(empty) {
     if (row) row.remove();
     return;
   }
-  if (row) row.remove();
-  row = document.createElement('div');
+  // Re-probes must not collapse an open list or steal keyboard focus.
+  const signature = JSON.stringify(missing.map(a => [a.id, a.label, a.install.command]));
+  if (row?.dataset.installers === signature) return;
+  const expanded = row?.open;
+  row?.remove();
+  row = document.createElement('details');
   row.id = 'log-empty-install';
-  row.className = 'ui-empty-actions';
+  row.open = !!expanded;
+  row.dataset.installers = signature;
+  const summary = document.createElement('summary');
+  summary.textContent = 'Install a coding agent';
   const lead = document.createElement('div');
   lead.className = 'ui-empty-hint';
-  lead.textContent = (missing.length === 1
-    ? `${missing[0].label || missing[0].id} is not installed on this machine — Intendant can run its official installer here, with your approval first.`
-    : `${joinAgentNames(missing.map(agent => agent.label || agent.id))} are not installed on this machine — Intendant can run their official installers here, with your approval first.`);
-  row.appendChild(lead);
+  lead.textContent = 'Review and approve the official installer before it runs on this machine.';
+  const actions = document.createElement('div');
+  actions.className = 'ui-empty-actions';
+  row.append(summary, lead, actions);
   for (const agent of missing) {
     const btn = document.createElement('button');
     btn.className = 'ui-empty-btn';
@@ -1178,7 +1180,7 @@ function applyUnfueledInstallActions(empty) {
       if (typeof focusSettingsAgentSignin === 'function') focusSettingsAgentSignin(agent.id);
       if (typeof agentInstallEnsurePoll === 'function') agentInstallEnsurePoll();
     });
-    row.appendChild(btn);
+    actions.appendChild(btn);
   }
   empty.appendChild(row);
 }

@@ -559,11 +559,10 @@ html.ui-v2 .files-ide-empty .ui-empty-sub {
   line-height: 1.5;
 }
 
-/* Statusbar: mono line on bg-1. Right padding stays clear of the floating
-   mic/screenshot controls, as in v1. */
+/* Save is the fixed action. Shrink metadata first on a narrow editor. */
 html.ui-v2 .files-ide-statusbar {
   min-height: 34px;
-  padding: 5px 96px 5px 14px;
+  padding: 5px 14px;
   background: var(--bg-1);
   border-top: 1px solid var(--line);
   color: var(--text-3);
@@ -581,7 +580,11 @@ html.ui-v2 .files-ide-status-host {
 html.ui-v2 .files-ide-host-dot {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--files-accent) 16%, transparent);
 }
-html.ui-v2 .files-ide-status-meta { color: var(--text-3); }
+html.ui-v2 .files-ide-status-meta {
+  color: var(--text-3); min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+html.ui-v2 #files-ide-save-btn { flex: none; }
+html.ui-v2 #files-ide-status-host-label { overflow: hidden; text-overflow: ellipsis; }
 html.ui-v2 .files-ide-status-lncol { display: inline; color: var(--text-3); white-space: nowrap; }
 html.ui-v2 .files-ide-status-lncol:empty { display: none; }
 html.ui-v2 .files-ide-save-status { color: var(--text-3); }
@@ -818,7 +821,10 @@ html.ui-v2 .fs-picker-close:hover { background: var(--surface-2); color: var(--t
 /* — Responsive parity: the v1 sheets collapse these grids inside media
      queries; the higher-specificity v2 overrides must collapse with them. */
 @media (max-width: 900px) {
-  html.ui-v2 .files-ide-body { grid-template-columns: 1fr; }
+  html.ui-v2 .files-ide-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: clamp(104px, 33%, 220px) minmax(0, 1fr);
+  }
   html.ui-v2 .files-ide-tree-pane {
     border-right: 0;
     border-bottom: 1px solid var(--line);
@@ -850,5 +856,20 @@ html.ui-v2 .fs-picker-close:hover { background: var(--surface-2); color: var(--t
   }
   html.ui-v2 #tab-terminal .shell-toolbar .target-summary-detail {
     max-width: 100%;
+  }
+}
+
+@media (max-width: 680px) {
+  html.ui-v2 .files-ide-toolbar { padding: 6px 10px; gap: 6px; }
+  html.ui-v2 .files-ide-toolbar select { min-width: 0; max-width: 33vw; }
+  html.ui-v2 .files-ide-toolbar .files-ide-toolbar-spacer { display: none; }
+  html.ui-v2 #tab-files .files-ide-toolbar .ui-btn { padding-inline: 8px; }
+  html.ui-v2 .files-ide-statusbar { padding: 5px 8px; flex-wrap: wrap; gap: 5px; }
+  html.ui-v2 .files-ide-status-host { max-width: 38%; }
+  html.ui-v2 :is(.files-ide-status-path, .files-ide-status-meta) { display: none; }
+  html.ui-v2 #tab-files .files-ide-statusbar #files-ide-save-btn { min-height: 36px; }
+  html.ui-v2 .files-ide-save-status:not(:empty) {
+    order: 1; flex-basis: 100%; max-width: none; white-space: normal;
+    overflow-wrap: anywhere; max-height: 4.5em; overflow: auto;
   }
 }

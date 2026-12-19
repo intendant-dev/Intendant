@@ -734,6 +734,17 @@ pub(crate) fn codex_usage_baselines_from_file_uncached(
         return baselines;
     }
 
+    const CODEX_BASELINE_FULL_SCAN_MAX_BYTES: u64 = 64 * 1024 * 1024;
+    if std::fs::metadata(path)
+        .map(|m| m.len() > CODEX_BASELINE_FULL_SCAN_MAX_BYTES)
+        .unwrap_or(false)
+    {
+        for cutoff in cutoffs {
+            baselines.insert(cutoff, None);
+        }
+        return baselines;
+    }
+
     let Ok(file) = std::fs::File::open(path) else {
         for cutoff in cutoffs {
             baselines.insert(cutoff, None);

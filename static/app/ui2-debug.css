@@ -11,7 +11,7 @@
 /* ── page scaffold: full-width header row + two equal cards ── */
 html.ui-v2 #tab-debug .debug-pane {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
   gap: 16px;
   align-content: start;
   max-width: 980px;
@@ -293,4 +293,8 @@ html.ui-v2 #tab-debug .ui-empty-hint {
   font-size: 11.5px;
   line-height: 1.55;
   color: var(--text-3);
+}
+
+@media (max-width: 760px) {
+  html.ui-v2 #tab-debug .debug-pane { padding: 16px 14px 36px; overflow-wrap: anywhere; }
 }

@@ -524,7 +524,6 @@ async function main() {
   // DataChannel event frames so both transports exercise identical UI code.
   dashboardServerMessageDispatcher = (msg) => {
     // Handle annotation responses before WASM.
-    // msg is a JS object (from WASM serde), not a raw string.
     try {
       const d = typeof msg === 'string' ? JSON.parse(msg) : msg;
       if (dashboardShouldDropDuplicateServerMessage(d)) return;
@@ -1016,6 +1015,14 @@ async function main() {
         serverMsgStep(d, 'sessions_metadata_refresh', () => scheduleSessionsMetadataRefresh());
       }
       serverMsgStep(d, 'tunneled_server_message', () => maybeHandleDashboardTunneledServerMessage(d));
+      // Rebuild resident windows without the WASM live-start reducer,
+      // which drops the replay flag, switches focus and logs a fake start.
+      if (d.event === 'session_started' && d.replayed === true) {
+        serverMsgStep(d, 'session_started', () => processCommands([{
+          cmd: 'session_started', session_id: d.session_id, task: d.task, replayed: true,
+        }]));
+        return;
+      }
     } catch (e) {
       // Backstop for the pre-branch steps (parse, dedupe key building) —
       // per-branch failures are already isolated and logged above.

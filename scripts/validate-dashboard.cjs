@@ -273,6 +273,7 @@ Checks:
   --station-perf-eval         Scripted perf sequence: settle, idle smooth sample, activate three
                               targets (or each --station-activate NAME) timing each, smooth sample
                               again; emits one JSON report and fails on threshold violations
+  --responsive-layout         Check dashboard navigation and controls at 320, 390, 820 and 1440px
   --station-workflows         In-canvas operability sweep: composer opens/accepts text/closes (no
                               dispatch), the sessions/controls panels expose actionable row zones,
                               the transcript viewer opens from a session row (when sessions exist),
@@ -370,6 +371,7 @@ function parseArgs(argv, env = process.env) {
     requireDebugJson: false,
     stationActivateTargets: [],
     stationPerfEval: false,
+    responsiveLayout: false,
     stationWorkflows: false,
     stationSendText: '',
     timeoutMs: DEFAULT_TIMEOUT_MS,
@@ -474,6 +476,8 @@ function parseArgs(argv, env = process.env) {
       opts.stationActivateTargets.push(normalizeStationActivateTarget(arg.slice('--station-activate='.length)));
     } else if (arg === '--station-perf-eval') {
       opts.stationPerfEval = true;
+    } else if (arg === '--responsive-layout') {
+      opts.responsiveLayout = true;
     } else if (arg === '--station-workflows') {
       opts.stationWorkflows = true;
     } else if (arg === '--station-send') {
@@ -996,6 +1000,7 @@ function staticScriptsOnly(opts) {
       && !opts.stationInteractionProbe
       && opts.stationActivateTargets.length === 0
       && !opts.stationPerfEval
+      && !opts.responsiveLayout
       && !opts.stationWorkflows
       && !opts.stationSendText
       && !opts.xrProbe
@@ -3022,6 +3027,70 @@ function installSignalCleanup(cleanup) {
   };
 }
 
+// Runs inside Chromium. Exercise the actual navigation buttons, including
+// opening the modal on phones. Never submit a task or accept an installer.
+async function checkDashboardViewport() {
+  const find = selector => document.querySelector(selector);
+  const assert = (condition, message) => {
+    if (!condition) throw new Error(`Dashboard at ${innerWidth}px: ${message}`);
+  };
+  const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const fits = selector => {
+    const el = find(selector);
+    const rect = el?.getBoundingClientRect();
+    assert(rect?.width && rect.height, `${selector} is hidden`);
+    assert(rect.left >= -1 && rect.right <= innerWidth + 1, `${selector} is off screen`);
+    assert(el.scrollWidth <= el.clientWidth + 1, `${selector} overflows by ${el.scrollWidth - el.clientWidth}px`);
+    return rect;
+  };
+  await document.fonts.ready;
+  await paint();
+  const original = find('#ui2-nav-groups [aria-current="page"]').dataset.tab;
+  const menu = find('#ui2-nav-open');
+  const drawer = find('#ui2-nav-drawer');
+  const visit = async tab => {
+    if (innerWidth <= 760) {
+      fits('#ui2-nav-open');
+      menu.click();
+      assert(drawer.open && drawer.contains(document.activeElement), 'navigation did not take focus');
+    } else {
+      assert(!menu.offsetWidth, 'unexpected mobile menu');
+    }
+    const item = find(`#ui2-nav-groups [data-tab="${tab}"]`);
+    assert(item?.offsetWidth, `${tab} navigation is hidden`);
+    item.click();
+    await paint();
+    assert(!drawer.open && item.getAttribute('aria-current') === 'page', `could not open ${tab}`);
+    fits('#ui2-oversight');
+  };
+
+  await visit('activity');
+  fits('#activity-subtabs');
+  fits('#activity-subtabs .ui2-view-switch');
+  const input = fits('#activity-task-input');
+  const send = fits('#activity-submit-btn');
+  assert(input.width >= 90 && input.bottom > send.top && input.top < send.bottom &&
+    input.right <= send.left && send.bottom <= innerHeight + 1, 'task composer is clipped or wrapped');
+  const installers = find('#log-empty-install');
+  if (installers?.offsetWidth) {
+    const wasOpen = installers.open;
+    installers.open = true;
+    for (const button of installers.querySelectorAll('button')) {
+      assert(button.offsetHeight > 0 && button.offsetHeight <= 60, 'installer label wraps vertically');
+    }
+    installers.open = wasOpen;
+  }
+  for (const [tab, selector] of Object.entries({
+    sessions: '#sessions-subtabs', agenda: '#ag2-main', memory: '#tab-memory',
+    files: '.files-ide-statusbar', access: '#access-subtabs', settings: '#tab-settings',
+  })) {
+    await visit(tab);
+    fits(selector);
+    if (tab === 'files') fits('#files-ide-save-btn');
+  }
+  await visit(original);
+}
+
 class BrowserHarness {
   static async launch(opts, launchEnv = { env: process.env, notes: [] }) {
     const executable = resolveBrowserExecutable(opts.browser);
@@ -3132,6 +3201,7 @@ class BrowserHarness {
       for (const source of opts.functions) {
         await this.waitForFunction(source, opts.timeoutMs);
       }
+      if (opts.responsiveLayout) await this.checkResponsiveLayout(opts.timeoutMs);
       if (stationSurfaceRequired(opts)) {
         await this.prepareStationSurface(opts.timeoutMs);
       }
@@ -3850,6 +3920,20 @@ class BrowserHarness {
         'dashboard module died during evaluation ([module-death] banner is up; ' +
           'the first uncaught page console error names the throwing code)',
       );
+    }
+  }
+
+  async checkResponsiveLayout(timeoutMs) {
+    await this.waitForSelector('#ui2-nav-groups [aria-current="page"]', timeoutMs);
+    try {
+      for (const width of [320, 390, 820, 1440]) {
+        await this.cdp.send('Emulation.setDeviceMetricsOverride', {
+          width, height: 844, deviceScaleFactor: 1, mobile: false,
+        }, this.sessionId);
+        await this.evaluate(`(${checkDashboardViewport.toString()})()`, timeoutMs);
+      }
+    } finally {
+      await this.cdp.send('Emulation.clearDeviceMetricsOverride', {}, this.sessionId);
     }
   }
 
@@ -7511,6 +7595,8 @@ async function runSelfTest() {
     ['--port', '1234', '--station-workflows', '--station-send', 'probe task text'],
     {},
   );
+  assert.strictEqual(parseArgs(['--port', '1', '--responsive-layout'], {}).responsiveLayout, true);
+  assert.strictEqual(staticScriptsOnly(parseArgs(['--check-static-scripts', '--responsive-layout'], {})), false);
   assert.strictEqual(workflowParsed.stationWorkflows, true);
   assert.strictEqual(workflowParsed.stationSendText, 'probe task text');
   assert.strictEqual(

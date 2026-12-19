@@ -5,9 +5,9 @@ html.ui-v2 #tab-memory {
   overflow-y: auto;
 }
 html.ui-v2 .memory-wrap {
-  max-width: 860px;
+  width: 100%; min-width: 0; max-width: 1000px;
   margin: 0 auto;
-  padding: 18px 20px 40px;
+  padding: 26px 20px 40px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -20,8 +20,8 @@ html.ui-v2 .memory-head {
 }
 html.ui-v2 .memory-title {
   margin: 0;
-  font-size: 17px;
-  font-weight: 650;
+  font-size: 26px;
+  font-weight: 800; letter-spacing: -.02em;
   color: var(--text);
 }
 html.ui-v2 .memory-counts {
@@ -37,6 +37,10 @@ html.ui-v2 .memory-ephemeral-note {
   border-radius: 9px;
   background: var(--surface);
   padding: 7px 10px;
+}
+html.ui-v2 .memory-compose {
+  padding: 12px; border: 1px solid var(--line); border-radius: var(--r-card);
+  background: var(--surface);
 }
 html.ui-v2 .memory-compose,
 html.ui-v2 .memory-search {
@@ -66,13 +70,10 @@ html.ui-v2 .memory-search input[type="search"]:focus {
   border-color: var(--iris);
 }
 html.ui-v2 .memory-compose button {
-  cursor: pointer;
-  font-weight: 600;
+  cursor: pointer; padding-inline: 15px; font-weight: 700;
+  color: var(--on-accent); background: var(--iris);
 }
-html.ui-v2 .memory-compose button:hover {
-  border-color: var(--iris);
-  color: var(--iris);
-}
+html.ui-v2 .memory-compose button:hover { filter: brightness(1.08); }
 html.ui-v2 .memory-compose button:disabled {
   opacity: 0.5;
   cursor: default;
@@ -280,4 +281,17 @@ html.ui-v2 .memory-judge-strip input[type="text"] {
 }
 html.ui-v2 .memory-judge-strip select {
   max-width: 340px;
+}
+
+html.ui-v2 .memory-wrap .ui-empty { font-size: 14px; color: var(--text-2); }
+html.ui-v2 .memory-wrap .ui-empty strong { font-size: 17px; color: var(--text); }
+html.ui-v2 .memory-wrap .ui-empty code { font-size: 12px; color: var(--iris-2); }
+@media (max-width: 680px) {
+  html.ui-v2 .memory-wrap { padding: 16px 14px 36px; overflow-wrap: anywhere; }
+  html.ui-v2 :is(.memory-head, .memory-compose, .memory-search, .memory-item-head) { flex-wrap: wrap; }
+  html.ui-v2 .memory-compose input { order: -1; flex-basis: 100%; font-size: 16px; }
+  html.ui-v2 .memory-compose select { flex: 1; min-width: 0; padding-inline: 5px; }
+  html.ui-v2 .memory-compose button { padding-inline: 10px; }
+  html.ui-v2 .memory-compose :is(select, button) { min-height: 38px; }
+  html.ui-v2 .memory-search input[type="search"] { flex-basis: 146px; font-size: 16px; }
 }

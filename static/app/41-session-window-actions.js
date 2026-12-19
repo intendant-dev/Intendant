@@ -253,6 +253,7 @@ function ensureSessionWindow(sessionId, meta = {}) {
   const task = document.createElement('div');
   task.className = 'session-window-task';
   task.textContent = meta.task || 'initial message pending';
+  task.classList.toggle('has-message', !!meta.task);
   task.title = meta.task || 'Initial user message not known yet';
   const status = document.createElement('span');
   status.className = 'session-window-status';
@@ -808,6 +809,7 @@ function updateSessionWindow(sessionId, meta = {}) {
     );
   }
   if (meta.task) {
+    win.task.classList.add('has-message');
     win.task.textContent = meta.task;
     win.task.title = meta.task;
   }
@@ -1732,13 +1734,16 @@ function appendLogEntryToSessionWindow(entry, batch = null) {
 }
 
 function inferSessionPhaseFromLog(c) {
+  // History can end mid-turn or omit the final phase event. Replaying it
+  // must never override live status or bring back Stop and Steer.
+  if (processingLogReplay) return;
   const sid = sessionWindowTargetForLogSession(c && c.session_id);
   if (!sid) return;
   const content = String(c.content || '');
   const level = String(c.level || '').toLowerCase();
   let phase = '';
   if (content.startsWith('Turn ')) phase = 'thinking';
-  else if (!processingLogReplay && level === 'model') phase = 'thinking';
+  else if (level === 'model') phase = 'thinking';
   else if (level === 'agent' || content.startsWith('Running on display')) phase = 'running';
   else if (content.startsWith('Approval required') || content.startsWith('Question:')) phase = 'waiting';
   else if (content.startsWith('Task complete:')) phase = 'done';
@@ -1758,7 +1763,7 @@ function inferSessionPhaseFromLog(c) {
     updateSessionWindow(sid, { phase });
     // First live activity for the session = its queued follow-up became
     // the running turn's input (see retirePendingFollowUpRowsForSession).
-    if ((phase === 'thinking' || phase === 'running') && !processingLogReplay
+    if ((phase === 'thinking' || phase === 'running')
         && typeof retirePendingFollowUpRowsForSession === 'function') {
       retirePendingFollowUpRowsForSession(sid, String(c.session_id || ''));
     }
@@ -3665,9 +3670,11 @@ function renderLogEntry(c) {
     // remains) but expanded from the start. Image rows keep the collapsed
     // default — expanding is what materializes the deferred gallery.
     if (!hasImages && isConversationalProseLog(c)) entry.classList.add('expanded');
-    const toggle = document.createElement('span');
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
     toggle.className = 'collapse-toggle';
-    toggle.innerHTML = '<span class="arrow">\u25B8 more</span><span class="arrow-up">\u25BE less</span>';
+    toggle.setAttribute('aria-expanded', String(entry.classList.contains('expanded')));
+    toggle.innerHTML = '<span class="arrow">Show more</span><span class="arrow-up">Show less</span>';
     entry.appendChild(toggle);
     wireCollapsibleLogEntry(entry, cnt);
   }

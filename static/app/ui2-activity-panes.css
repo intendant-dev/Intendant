@@ -840,7 +840,7 @@ html.ui-v2 .managed-context-card-grid {
   gap: 14px;
 }
 @media (max-width: 900px) {
-  html.ui-v2 .managed-context-card-grid { grid-template-columns: 1fr; }
+  html.ui-v2 .managed-context-card-grid { grid-template-columns: minmax(0, 1fr); }
 }
 html.ui-v2 .managed-context-card-header {
   display: flex;
@@ -928,7 +928,7 @@ html.ui-v2 .managed-context-fission-spawn {
   padding: 10px 12px;
   margin-bottom: 10px;
 }
-html.ui-v2 .managed-context-inline { display: flex; align-items: center; gap: 8px; }
+html.ui-v2 .managed-context-inline { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: 8px; }
 html.ui-v2 .managed-context-fission-row {
   display: flex;
   gap: 8px;
@@ -1106,3 +1106,30 @@ html.ui-v2 .control-toast {
 }
 html.ui-v2 .control-toast.error { border-color: rgba(var(--rose-rgb), .4); color: var(--rose); }
 html.ui-v2 .control-toast.success { border-color: rgba(var(--green-rgb), .4); color: var(--green); }
+
+html.ui-v2 .control-toast.global-command-toast {
+  bottom: calc(var(--ui2-composer-h) + var(--ui2-composer-off) + var(--ui2-sa-b) + var(--ui2-kb-inset) + 10px);
+  right: calc(16px + var(--ui2-sa-r));
+  max-width: min(440px, calc(100vw - var(--ui2-nav-edge) - var(--ui2-sa-r) - 32px));
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  html.ui-v2 .managed-context-pane { padding: 0; }
+  html.ui-v2 .managed-context-shell { padding: 12px 14px 28px; overflow-wrap: anywhere; }
+  html.ui-v2 .managed-context-shell .ui-explainer { flex-direction: column; gap: 12px; }
+  html.ui-v2 .managed-context-shell :is(.ui-explainer-kicker, .ui-explainer-arrow) { display: none; }
+  html.ui-v2 .managed-context-shell .ui-explainer-step {
+    display: grid; grid-template-columns: 60px minmax(0, 1fr); padding: 0;
+    background: none; border: none; align-items: baseline;
+  }
+  html.ui-v2 .managed-context-shell .ui-explainer-text { font-size: 13px; }
+  html.ui-v2 .managed-context-field.wide { min-width: 0; flex: 1 1 100%; }
+  html.ui-v2 .managed-context-form-grid, html.ui-v2 .managed-context-fission-spawn {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html.ui-v2 .managed-context-shell :is(.managed-context-card-header, .managed-context-actions, .managed-context-fission-row) {
+    flex-wrap: wrap;
+  }
+  html.ui-v2 .managed-context-fission-row input { flex: 1 1 100%; }
+  html.ui-v2 .managed-context-shell :is(select, input, textarea) { max-width: 100%; }
+}

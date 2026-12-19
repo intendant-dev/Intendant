@@ -810,11 +810,20 @@ function dashboardAccessRoleLabel(roleId) {
   }[key] || (key ? key.replace(/^role:/, '').replace(/-/g, ' ') : 'Unknown');
 }
 
+// Direct HTTP + /ws has no control-tunnel status frame. Display the
+// current route and role returned by the daemon itself, never an inferred
+// permission, remembered fleet row or browser key. This is only for labels.
+function directDashboardTargetForDisplay(target = dashboardAccessTargetForHost('')) {
+  if (dashboardControlTransport?.lastStatus?.access_principal
+      || dashboardControlTransportEnabled() || dashboardConnectModeEnabled()
+      || hostedControlActive()) return null;
+  if (target?.local !== true || target.source !== 'agent-card' || !target.connected
+      || !target.effective_role || target.auth === 'none') return null;
+  return target;
+}
+
 function dashboardCurrentAccessRouteInfo() {
-  const status = dashboardControlTransport?.lastStatus || {};
-  const principal = status.access_principal && typeof status.access_principal === 'object'
-    ? status.access_principal
-    : {};
+  const principal = dashboardControlTransport?.lastStatus?.access_principal || {};
   const source = String(principal.source || '').trim();
   const transport = String(principal.transport || '').trim();
   const kind = String(principal.kind || '').trim();
@@ -877,7 +886,7 @@ function dashboardCurrentAccessRouteInfo() {
 }
 
 function decorateDashboardAccessTarget(target) {
-  if (!target || !target.local) return target;
+  if (!target || !target.local || directDashboardTargetForDisplay(target)) return target;
   const route = dashboardCurrentAccessRouteInfo();
   const principalRole = String(dashboardControlTransport?.lastStatus?.access_principal?.role_id || '');
   return {
@@ -896,6 +905,13 @@ function decorateDashboardAccessTarget(target) {
 function dashboardTargetAccessRoute(hostId) {
   const model = dashboardAccessTargetForHost(hostId);
   if (dashboardTargetIsLocal(hostId)) {
+    const direct = directDashboardTargetForDisplay(model);
+    if (direct) return {
+      domain: direct.access_domain_label,
+      route: direct.route_label,
+      role: direct.effective_role_label,
+      detail: direct.auth_label,
+    };
     const route = dashboardCurrentAccessRouteInfo();
     return {
       domain: route.domain,
@@ -1037,7 +1053,7 @@ function dashboardTargetFeatureChips(hostId, context = '') {
 function dashboardLaneBadge(hostId) {
   const target = dashboardTargetDescriptor(hostId);
   if (target.local) {
-    const role = String(target.accessRole || '').trim() || 'root';
+    const role = String(target.accessRole || '').trim() || 'Unknown';
     return { lane: 'user', text: `you · ${role}`, warn: false };
   }
   const conn = peerDashboardControlConnectionsByHost.get(String(hostId || '').trim());

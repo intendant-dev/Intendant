@@ -21,9 +21,10 @@ html.ui-v2 .ag2-inspector-backdrop { display: none; }
 @media (max-width: 1179px) {
   html.ui-v2 .ag2-inspector {
     position: fixed;
-    top: calc(var(--ui2-ovs-h, 48px) + var(--ui2-handover-h, 0px));
+    top: calc(var(--ui2-ovs-h) + var(--ui2-sa-t) + var(--ui2-handover-h));
     right: 0;
     bottom: 0;
+    padding-bottom: var(--ui2-sa-b);
     width: 0;
     z-index: 57;
     box-shadow: var(--shadow-overlay);

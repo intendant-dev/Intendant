@@ -124,6 +124,11 @@ function accessCurrentRouteInfo() {
   if (dashboardConnectModeEnabled()) {
     return { kind: 'connect', label: 'Intendant Connect' };
   }
+  const direct = directDashboardTargetForDisplay();
+  if (direct) {
+    const kind = direct.route === 'trusted_local' ? 'local' : direct.route === 'browser_mtls' ? 'mtls' : 'direct';
+    return { kind, label: direct.route_label };
+  }
   const principal = accessDashboardPrincipal();
   const kind = accessModelLabel(principal?.kind);
   const source = accessModelLabel(principal?.source);
@@ -209,6 +214,17 @@ function accessCurrentPrincipalInfo() {
   const principal = accessDashboardPrincipal();
   const connectMode = dashboardConnectModeEnabled();
   const route = accessCurrentRouteInfo();
+  const direct = directDashboardTargetForDisplay();
+  if (direct) {
+    const roleId = 'role:' + direct.effective_role.replace(/^role:/, '');
+    const current = dashboardAccessOverview?.principals?.find(p => p.local && p.role_id === roleId);
+    return {
+      known: true, roleId, route,
+      kind: current?.kind || 'browser_session',
+      label: current?.label || direct.auth_label,
+      clientKeyFingerprint: accessModelLabel(clientIdentityCache?.fingerprint),
+    };
+  }
   if (principal && typeof principal === 'object') {
     const authn = Array.isArray(principal.authn) ? principal.authn : [];
     const cert = authn.find(item => accessModelLabel(item?.kind) === 'browser_mtls_cert');

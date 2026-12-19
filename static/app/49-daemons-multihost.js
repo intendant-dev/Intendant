@@ -394,7 +394,7 @@ function updateEventLaneStalenessBanner() {
   if (!banner) {
     banner = document.createElement('div');
     banner.id = 'ui-event-lane-banner';
-    document.body.appendChild(banner);
+    document.getElementById('ui2-oversight').appendChild(banner);
   }
   if (banner.textContent !== text) banner.textContent = text;
 }

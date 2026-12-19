@@ -20,12 +20,14 @@ function onSessionStarted(sessionId, task, opts = {}) {
   if (visibleSessionId) {
     setSessionWindowDetached(visibleSessionId, false);
     const meta = {
-      phase: replayed || processingLogReplay || !hasTask ? 'idle' : 'thinking',
+      // Reconnected windows may already have received a current status.
+      ...(!replayed && { phase: processingLogReplay || !hasTask ? 'idle' : 'thinking' }),
       ended: false,
       ...(alias?.source ? { source: alias.source, backendSource: alias.source } : {}),
     };
     if (hasTask) meta.task = task;
-    ensureSessionWindow(visibleSessionId, meta);
+    const win = ensureSessionWindow(visibleSessionId, meta);
+    if (win) win.awaitingBootstrapActivity = replayed;
     if (!replayed) {
       focusSessionWindowFromLifecycle(visibleSessionId, {
         force: shouldFocusActivity,
@@ -970,8 +972,7 @@ window.submitActivityTask = function(options = {}) {
   if (!input || !app) return;
   const text = input.value.trim();
   if (!text) return;
-  clearTaskTextarea(input);
-  dispatchTaskText(text, options);
+  if (dispatchTaskText(text, options)) clearTaskTextarea(input);
 };
 
 // Text-parametrized submit core shared by both composers: codex slash
@@ -1084,7 +1085,7 @@ function updateSubmitButtonLabel(phase) {
     : isSteerPhase(phase);
   const canSteer = targetSessionId ? sessionSupportsSteer(targetSessionId) : true;
   if (active && canSteer) {
-    btn.innerHTML = '\u2197 Steer';
+    btn.textContent = 'Steer';
     btn.classList.add('steer-mode');
     btn.title = 'Send a mid-turn message to the agent. May be queued until the current turn ends.';
   } else {

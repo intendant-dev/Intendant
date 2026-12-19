@@ -2103,6 +2103,7 @@ function showControlToast(kind, text) {
   const toastKind = kind === 'error' ? 'error' : (kind === 'success' ? 'success' : 'info');
   toast.className = 'control-toast ' + toastKind;
   if (host === document.body) toast.classList.add('global-command-toast');
+  toast.setAttribute('role', toastKind === 'error' ? 'alert' : 'status');
   toast.textContent = text;
   host.appendChild(toast);
   setTimeout(() => {
