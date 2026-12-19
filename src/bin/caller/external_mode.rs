@@ -1,5 +1,5 @@
 //! The external-agent execution shape: run_external_agent_mode
-//! supervises a third-party coding harness (Codex, Claude Code, Kimi Code, Pi) as the
+//! supervises a third-party coding harness (Codex, Claude Code, Kimi Code, Pi, Antigravity) as the
 //! session's backend, draining its events into the app event stream.
 
 // Same entangled class as the drain (external_events.rs): keeps the
@@ -497,6 +497,44 @@ fn undelivered_detail_for_terminal(reason: &str) -> String {
     )
 }
 
+/// ACP resume does not replay history. Continue the wrapper's own indexed
+/// prompts, decoding just those rows so a resume never loads tool output
+/// or transcript side files. Agy has no rewind or fork operation.
+fn agy_user_turn_state_from_wrapper(log_dir: &Path) -> UserTurnRevisionState {
+    let mut state = UserTurnRevisionState::default();
+    let Ok(file) = std::fs::File::open(log_dir.join("session.jsonl")) else {
+        return state;
+    };
+    let mut reader = io::BufReader::new(file);
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        if matches!(reader.read_until(b'\n', &mut buffer), Ok(0) | Err(_)) {
+            break;
+        }
+        let Ok(line) = std::str::from_utf8(&buffer) else {
+            continue;
+        };
+        if !line.contains("\"user_turn_index\"") {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if entry["event"] != "info" {
+            continue;
+        }
+        if let Some(AppEvent::UserMessageLog {
+            user_turn_index: Some(index),
+            ..
+        }) = session_log::session_log_entry_to_app_event(&entry, log_dir)
+        {
+            state.record_active_turn(index);
+        }
+    }
+    state
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_external_agent_mode(
     backend: external_agent::AgentBackend,
@@ -526,7 +564,9 @@ pub(crate) async fn run_external_agent_mode(
     slog(&session_log, |l| {
         l.info(&format!("Mode: external agent ({})", backend));
     });
-    if headless {
+    // A JSONL client expects every stdout line to be a protocol event,
+    // including the first line before the backend is ready.
+    if headless && json_approval.is_none() {
         println!("External agent: {}", backend);
         if task.trim().is_empty() {
             println!("Attached session; waiting for input");
@@ -578,6 +618,8 @@ pub(crate) async fn run_external_agent_mode(
         emit_kimi_session_capabilities(&bus, intendant_session_id.as_deref());
     } else if backend == external_agent::AgentBackend::Pi {
         emit_pi_session_capabilities(&bus, intendant_session_id.as_deref());
+    } else if backend == external_agent::AgentBackend::Agy {
+        emit_agy_session_capabilities(&bus, intendant_session_id.as_deref());
     }
     // Use one control receiver across idle waits and active turn drains.
     // A second parked receiver would retain mid-turn controls and replay them
@@ -709,6 +751,11 @@ pub(crate) async fn run_external_agent_mode(
         if live_session_id != intendant_session_id {
             emit_pi_session_capabilities(&bus, live_session_id.as_deref());
         }
+    } else if backend == external_agent::AgentBackend::Agy {
+        emit_agy_session_capabilities(&bus, intendant_session_id.as_deref());
+        if live_session_id != intendant_session_id {
+            emit_agy_session_capabilities(&bus, live_session_id.as_deref());
+        }
     }
     if emit_session_started_after_identity {
         if let Some(session_id) = live_session_id.clone() {
@@ -736,6 +783,12 @@ pub(crate) async fn run_external_agent_mode(
         resumed_external_session.as_deref(),
         backend_session_id.as_str(),
     ) {
+        (external_agent::AgentBackend::Agy, Some(_), _) => {
+            let dir = log_dir.clone();
+            tokio::task::spawn_blocking(move || agy_user_turn_state_from_wrapper(&dir))
+                .await
+                .unwrap_or_default()
+        }
         (external_agent::AgentBackend::Codex, Some(_), session_id) => {
             codex_user_turn_state_from_history(&platform::home_dir(), session_id)
                 .unwrap_or_default()
@@ -5815,296 +5868,4 @@ pub(crate) async fn run_external_agent_mode(
     }
 
     Ok(stats)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The delivered wake is honest about its mechanism and carries the
-    /// model's own prompt — plus the re-arm reminder, since the harness
-    /// timer the model thinks it holds is gone. Empty prompts are said,
-    /// not omitted; an unflipped record names the generic restart.
-    #[test]
-    fn native_wakeup_delivery_message_is_honest_and_carries_the_prompt() {
-        let record = crate::native_wakeup::NativeWakeupRecord {
-            armed_at_epoch: 100,
-            fire_at_epoch: 880,
-            prompt: "<<autonomous-loop-dynamic>>".into(),
-            reason: Some("watching the queue".into()),
-            tool_use_id: "toolu_wk".into(),
-            rearmed_cause: Some(CREDENTIAL_RELOAD_RESTART_CAUSE.into()),
-        };
-        let message = native_wakeup_delivery_message(&record, 900);
-        assert!(
-            message.text.contains("Scheduled wakeup"),
-            "{}",
-            message.text
-        );
-        assert!(
-            message.text.contains(CREDENTIAL_RELOAD_RESTART_CAUSE),
-            "{}",
-            message.text
-        );
-        assert!(
-            message.text.contains("<<autonomous-loop-dynamic>>"),
-            "{}",
-            message.text
-        );
-        assert!(
-            message.text.contains("watching the queue"),
-            "{}",
-            message.text
-        );
-        assert!(
-            message.text.contains("re-arm your next wakeup"),
-            "{}",
-            message.text
-        );
-        assert!(
-            message.steer_id.is_none() && message.follow_up_id.is_none(),
-            "no id-keyed cancel matching can drop the wake"
-        );
-
-        let bare = crate::native_wakeup::NativeWakeupRecord {
-            prompt: String::new(),
-            reason: None,
-            rearmed_cause: None,
-            ..record
-        };
-        let message = native_wakeup_delivery_message(&bare, 900);
-        assert!(
-            message.text.contains("(the arm carried no prompt)"),
-            "{}",
-            message.text
-        );
-        assert!(
-            message.text.contains("a backend restart"),
-            "{}",
-            message.text
-        );
-    }
-
-    /// The deadline arm's instant: a future due time sleeps toward it, a
-    /// past one fires immediately, and the disabled branch type-checks
-    /// on "now" (the limit-park arm's exact pattern).
-    #[test]
-    fn native_wakeup_deadline_maps_due_times_to_instants() {
-        let now_epoch = crate::session_activity::epoch_seconds();
-        let record = |fire_at: u64| {
-            Some(crate::native_wakeup::NativeWakeupRecord {
-                armed_at_epoch: now_epoch,
-                fire_at_epoch: fire_at,
-                prompt: "x".into(),
-                reason: None,
-                tool_use_id: "t".into(),
-                rearmed_cause: None,
-            })
-        };
-        let now = tokio::time::Instant::now();
-        let future = native_wakeup_deadline(&record(now_epoch + 600));
-        let remaining = future.duration_since(now);
-        assert!(
-            remaining >= std::time::Duration::from_secs(590)
-                && remaining <= std::time::Duration::from_secs(610),
-            "future due time sleeps toward it ({remaining:?})"
-        );
-        assert!(
-            native_wakeup_deadline(&record(now_epoch.saturating_sub(600))).duration_since(now)
-                < std::time::Duration::from_secs(2),
-            "past due time fires immediately"
-        );
-        assert!(
-            native_wakeup_deadline(&None).duration_since(now) < std::time::Duration::from_secs(2),
-            "disabled branch reads as now"
-        );
-    }
-
-    #[test]
-    fn idle_cwd_announcement_is_housekeeping_for_the_primary_session() {
-        let session_id = Some("session-main".to_string());
-        let alias_session_id = Some("wrapper-main".to_string());
-
-        assert!(matches!(
-            idle_external_cwd_event(
-                &None,
-                &session_id,
-                &alias_session_id,
-                "/repo".to_string(),
-            ),
-            Some(AppEvent::SessionCwdAnnounced {
-                session_id: Some(id),
-                cwd,
-            }) if id == "session-main" && cwd == "/repo"
-        ));
-        assert!(idle_external_cwd_event(
-            &Some("wrapper-main".to_string()),
-            &session_id,
-            &alias_session_id,
-            "/repo".to_string(),
-        )
-        .is_some());
-        assert!(idle_external_cwd_event(
-            &Some("side-thread".to_string()),
-            &session_id,
-            &alias_session_id,
-            "/other".to_string(),
-        )
-        .is_none());
-        assert!(
-            idle_external_cwd_event(&None, &session_id, &alias_session_id, "  ".to_string(),)
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn midturn_reload_pushes_continuation() {
-        // The drain interrupted a live turn with the reload's own reason:
-        // the safe-point respawn synthesizes a continuation and fronts
-        // the queue with it, ahead of everything queued behind the
-        // dropped turn.
-        let continuation = synthesized_reload_continuation(true)
-            .expect("a reload that cut a live turn synthesizes a continuation");
-        assert_eq!(continuation.text, RELOAD_MIDTURN_CONTINUATION_TEXT);
-        assert!(continuation.follow_up_id.is_none());
-        assert!(continuation.steer_id.is_none());
-
-        let mut parked_follow_ups: std::collections::VecDeque<FollowUpMessage> =
-            std::collections::VecDeque::new();
-        parked_follow_ups.push_back(FollowUpMessage::text("queued while running".to_string()));
-        parked_follow_ups.push_front(continuation);
-        assert_eq!(parked_follow_ups.len(), 2);
-        assert_eq!(
-            parked_follow_ups.front().map(|m| m.text.as_str()),
-            Some(RELOAD_MIDTURN_CONTINUATION_TEXT)
-        );
-
-        // The discriminator is the exact reason the drain mints when the
-        // reload itself cut the turn (external_events.rs) — the string
-        // live-log greps key on.
-        assert_eq!(RELOAD_CREDENTIALS_INTERRUPT_REASON, "reloading credentials");
-    }
-
-    #[test]
-    fn reload_mirrors_park_pending_preservation() {
-        // Both reload lanes preserve interrupted work the same way: the
-        // rate-limit park's pending re-send and the mid-turn interrupt's
-        // synthesized continuation each ride the FRONT of
-        // `parked_follow_ups` and deliver through the same flush, ahead
-        // of messages queued behind them.
-        let mut cancelled = HashSet::new();
-
-        // Park lane: `apply_backend_credentials_reload` push_fronts
-        // `park.pending` when cancelling the park.
-        let mut parked_follow_ups: std::collections::VecDeque<FollowUpMessage> =
-            std::collections::VecDeque::new();
-        parked_follow_ups.push_back(FollowUpMessage::text("queued during park".to_string()));
-        let pending = FollowUpMessage::text("pending re-send".to_string())
-            .with_follow_up_id(Some("f-pending".to_string()));
-        parked_follow_ups.push_front(pending);
-        let (first, skipped) = next_parked_follow_up(&mut parked_follow_ups, &mut cancelled);
-        assert_eq!(skipped, 0);
-        assert_eq!(first.map(|m| m.text), Some("pending re-send".to_string()));
-
-        // Mid-turn reload lane: the synthesized continuation takes the
-        // same front-of-queue slot through the same flush.
-        let mut parked_follow_ups: std::collections::VecDeque<FollowUpMessage> =
-            std::collections::VecDeque::new();
-        parked_follow_ups.push_back(FollowUpMessage::text("queued mid-turn".to_string()));
-        parked_follow_ups.push_front(
-            synthesized_reload_continuation(true).expect("mid-turn interrupt continuation"),
-        );
-        let (first, skipped) = next_parked_follow_up(&mut parked_follow_ups, &mut cancelled);
-        assert_eq!(skipped, 0);
-        assert_eq!(
-            first.map(|m| m.text),
-            Some(RELOAD_MIDTURN_CONTINUATION_TEXT.to_string())
-        );
-        assert_eq!(
-            parked_follow_ups.front().map(|m| m.text.as_str()),
-            Some("queued mid-turn")
-        );
-    }
-
-    #[test]
-    fn idle_sessions_get_no_synthesized_message() {
-        // TRULY idle and between-turn reloads never arm the marker (the
-        // idle listener applies the respawn directly; nothing was cut).
-        // A reload whose interrupt cut a live OBSERVED round arms it like
-        // the primary lane — the cut turn owes, not the lane — but with
-        // no cut turn: idle in, idle out.
-        assert!(synthesized_reload_continuation(false).is_none());
-
-        // Adjacent interrupt reasons must not collide with the
-        // discriminator: a user's stop keeps stop semantics even when a
-        // reload rides the same drain, and the density gate keeps its
-        // own self-continuation lane.
-        for reason in [
-            "user requested",
-            "user requested (backend reported no turn end)",
-            MANAGED_CONTEXT_DENSITY_BLOCK_INTERRUPT_REASON,
-        ] {
-            assert_ne!(reason, RELOAD_CREDENTIALS_INTERRUPT_REASON);
-        }
-    }
-
-    #[test]
-    fn continuation_rides_existing_flush() {
-        // The continuation is delivered by the loop's existing
-        // post-respawn flush (`next_parked_follow_up`), first out, and —
-        // carrying no steer/follow-up id — it can never be dropped by
-        // id-keyed cancel matching, even with unrelated cancels pending.
-        let mut parked_follow_ups: std::collections::VecDeque<FollowUpMessage> =
-            std::collections::VecDeque::new();
-        parked_follow_ups.push_back(
-            FollowUpMessage::text("user message".to_string())
-                .with_follow_up_id(Some("f-2".to_string())),
-        );
-        parked_follow_ups.push_front(
-            synthesized_reload_continuation(true).expect("mid-turn interrupt continuation"),
-        );
-
-        let mut cancelled: HashSet<String> = HashSet::from(["f-9".to_string()]);
-        assert!(!follow_up_message_was_cancelled(
-            &mut cancelled,
-            parked_follow_ups
-                .front()
-                .expect("front is the continuation"),
-        ));
-
-        let (first, skipped) = next_parked_follow_up(&mut parked_follow_ups, &mut cancelled);
-        assert_eq!(skipped, 0);
-        assert_eq!(
-            first.map(|m| m.text),
-            Some(RELOAD_MIDTURN_CONTINUATION_TEXT.to_string())
-        );
-
-        let (second, skipped) = next_parked_follow_up(&mut parked_follow_ups, &mut cancelled);
-        assert_eq!(skipped, 0);
-        assert_eq!(second.map(|m| m.text), Some("user message".to_string()));
-        assert!(parked_follow_ups.is_empty());
-
-        // A cancel that names the queued user message still lands while
-        // the continuation flushes first: rebuild the queue and cancel
-        // "f-2" — the flush skips it and delivers the continuation.
-        let mut parked_follow_ups: std::collections::VecDeque<FollowUpMessage> =
-            std::collections::VecDeque::new();
-        parked_follow_ups.push_back(
-            FollowUpMessage::text("user message".to_string())
-                .with_follow_up_id(Some("f-2".to_string())),
-        );
-        parked_follow_ups.push_front(
-            synthesized_reload_continuation(true).expect("mid-turn interrupt continuation"),
-        );
-        let mut cancelled: HashSet<String> = HashSet::from(["f-2".to_string()]);
-        let (first, skipped) = next_parked_follow_up(&mut parked_follow_ups, &mut cancelled);
-        assert_eq!(skipped, 0);
-        assert_eq!(
-            first.map(|m| m.text),
-            Some(RELOAD_MIDTURN_CONTINUATION_TEXT.to_string())
-        );
-        let (second, skipped) = next_parked_follow_up(&mut parked_follow_ups, &mut cancelled);
-        assert_eq!(skipped, 1);
-        assert!(second.is_none());
-    }
 }

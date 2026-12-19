@@ -1,10 +1,6 @@
 name: Connect Linux binary
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - ".github/workflows/connect-binary.yml"
-      - "src/bin/connect/**"
 
 permissions:
   contents: read

@@ -6,7 +6,11 @@
             <section id="phone-pair-card" class="acc-section-head" hidden>
               <div class="acc-section-title">Phone app</div>
               <div class="acc-section-sub">Give your iPhone or Android phone full control. Revoke access in People &amp; Devices.</div>
-              <div class="acc-section-actions"><button class="acc-btn primary" id="phone-pair-open" type="button">Pair phone</button></div>
+              <div class="acc-section-actions">
+                <button class="acc-btn primary" id="phone-pair-open" type="button">Pair phone</button>
+                <button class="acc-btn" id="phone-connect-toggle" type="button" hidden></button>
+              </div>
+              <div class="acc-section-sub" id="phone-connect-state" hidden></div>
             </section>
             <dialog id="phone-pair-dialog" aria-labelledby="phone-pair-title">
               <form id="phone-pair-form">
@@ -413,6 +417,7 @@
                   <option value="claude-code">Claude Code (Anthropic)</option>
                   <option value="kimi">Kimi Code (Moonshot AI)</option>
                   <option value="pi">Pi coding agent</option>
+                  <option value="agy">Antigravity (Google)</option>
                 </select>
               </div>
               <div class="settings-row">
@@ -554,6 +559,14 @@
                 <textarea id="set-pi-allowed-tools" rows="3" autocomplete="off" spellcheck="false" placeholder="one per line, e.g. read"></textarea>
               </div>
               <div class="settings-row">
+                <label for="set-agy-model">Antigravity model</label>
+                <input id="set-agy-model" type="text" placeholder="Account default, or model ID" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="settings-row">
+                <label for="set-agy-sandbox">Antigravity terminal sandbox</label>
+                <input id="set-agy-sandbox" type="checkbox">
+              </div>
+              <div class="settings-row">
                 <label>Codex binary</label>
                 <input id="set-codex-command" type="text" placeholder="codex or /usr/local/bin/codex" autocomplete="off">
               </div>
@@ -572,6 +585,10 @@
               <div class="settings-row">
                 <label>Pi binary</label>
                 <input id="set-pi-command" type="text" placeholder="pi or /usr/local/bin/pi" autocomplete="off">
+              </div>
+              <div class="settings-row">
+                <label for="set-agy-command">Antigravity binary</label>
+                <input id="set-agy-command" type="text" placeholder="agy or /usr/local/bin/agy" autocomplete="off" spellcheck="false">
               </div>
               <div class="settings-row">
                 <label>Codex tier</label>
@@ -794,7 +811,7 @@
                 <textarea id="set-sandbox-extra-paths" rows="3" placeholder="/absolute/path/one&#10;or/relative/to/the/project" spellcheck="false"></textarea>
               </div>
               <p class="settings-note">One path per line — absolute, or relative to the project root. Applies to new commands immediately.</p>
-              <p class="settings-note">External agents (Codex, Claude Code, Kimi Code, Pi) use their own permission/sandbox settings — see the session config.</p>
+              <p class="settings-note">External agents use their own permissions and sandbox settings.</p>
             </section>
           </div>
         </div>
@@ -1178,6 +1195,7 @@
         <option value="claude-code">Claude Code</option>
         <option value="kimi">Kimi</option>
         <option value="pi">Pi</option>
+        <option value="agy">Antigravity</option>
       </select>
     </div>
     <div class="session-config-row">

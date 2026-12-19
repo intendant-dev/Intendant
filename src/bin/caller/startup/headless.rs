@@ -10,6 +10,17 @@
 // is the deferred cosmetic pass (see the god-file split design).
 use crate::*;
 
+/// A retried reply to an earlier prompt must never resolve a newer one.
+fn reply_to_json_approval(slot: &JsonApprovalSlot, id: u64, response: event::ApprovalResponse) {
+    let pending = slot
+        .lock()
+        .unwrap()
+        .take_if(|(expected, _)| *expected == id);
+    if let Some((_, tx)) = pending {
+        let _ = tx.send(response);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_headless_mode(
     flags: &CliFlags,
@@ -216,37 +227,40 @@ pub(crate) async fn run_headless_mode(
                 if line.starts_with('{') {
                     if let Ok(msg) = serde_json::from_str::<event::ControlMsg>(&line) {
                         match msg {
-                            event::ControlMsg::Approve { .. } => {
-                                let mut guard = approval_slot.lock().unwrap();
-                                if let Some((_id, tx)) = guard.take() {
-                                    let _ = tx.send(event::ApprovalResponse::Approve);
-                                }
+                            event::ControlMsg::Approve { id, .. } => {
+                                reply_to_json_approval(
+                                    &approval_slot,
+                                    id,
+                                    event::ApprovalResponse::Approve,
+                                );
                             }
-                            event::ControlMsg::Deny { .. } => {
-                                let mut guard = approval_slot.lock().unwrap();
-                                if let Some((_id, tx)) = guard.take() {
-                                    let _ = tx.send(event::ApprovalResponse::Deny);
-                                }
+                            event::ControlMsg::Deny { id, .. } => {
+                                reply_to_json_approval(
+                                    &approval_slot,
+                                    id,
+                                    event::ApprovalResponse::Deny,
+                                );
                             }
-                            event::ControlMsg::Skip { .. } => {
-                                let mut guard = approval_slot.lock().unwrap();
-                                if let Some((_id, tx)) = guard.take() {
-                                    let _ = tx.send(event::ApprovalResponse::Skip);
-                                }
+                            event::ControlMsg::Skip { id, .. } => {
+                                reply_to_json_approval(
+                                    &approval_slot,
+                                    id,
+                                    event::ApprovalResponse::Skip,
+                                );
                             }
-                            event::ControlMsg::ApproveAll { .. } => {
-                                let mut guard = approval_slot.lock().unwrap();
-                                if let Some((_id, tx)) = guard.take() {
-                                    let _ = tx.send(event::ApprovalResponse::ApproveAll);
-                                }
+                            event::ControlMsg::ApproveAll { id, .. } => {
+                                reply_to_json_approval(
+                                    &approval_slot,
+                                    id,
+                                    event::ApprovalResponse::ApproveAll,
+                                );
                             }
-                            event::ControlMsg::AnswerQuestion { answers, .. } => {
-                                // Structured question prompts share the
-                                // approval slot in JSON mode.
-                                let mut guard = approval_slot.lock().unwrap();
-                                if let Some((_id, tx)) = guard.take() {
-                                    let _ = tx.send(event::ApprovalResponse::Answer { answers });
-                                }
+                            event::ControlMsg::AnswerQuestion { id, answers, .. } => {
+                                reply_to_json_approval(
+                                    &approval_slot,
+                                    id,
+                                    event::ApprovalResponse::Answer { answers },
+                                );
                             }
                             event::ControlMsg::Input { text } => {
                                 // Write human_response file for askHuman IPC
@@ -601,6 +615,17 @@ pub(crate) async fn run_headless_mode(
         .map_err(CallerError::Config)?
         .flatten();
 
+    if let Some(dial) = startup_external_resume_overrides
+        .as_ref()
+        .and_then(|config| config.dial.as_ref())
+        .filter(|dial| !dial.is_empty())
+    {
+        autonomy
+            .write()
+            .await
+            .set_session_dial(&session_id, dial.clone());
+    }
+
     let result = if use_presence {
         // Presence mode: the presence layer mediates between user and
         // agent. Channels are Some when use_presence is true (see above).
@@ -781,4 +806,24 @@ pub(crate) async fn run_headless_mode(
     control::cleanup();
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_json_approval_cannot_resolve_a_new_prompt() {
+        let slot = new_json_approval_slot();
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        *slot.lock().unwrap() = Some((2, tx));
+        reply_to_json_approval(&slot, 1, event::ApprovalResponse::ApproveAll);
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        reply_to_json_approval(&slot, 2, event::ApprovalResponse::Deny);
+        assert!(matches!(rx.try_recv(), Ok(event::ApprovalResponse::Deny)));
+        assert!(slot.lock().unwrap().is_none());
+    }
 }

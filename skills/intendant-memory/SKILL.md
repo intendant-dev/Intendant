@@ -4,18 +4,13 @@ description: When you learn something durable about this machine, its owner, or 
 compatibility: Requires a reachable Intendant daemon (supervised sessions have $INTENDANT and INTENDANT_MCP_URL injected).
 ---
 
-> Resolve the CLI first:
+> Resolve the CLI:
 >
 > ```bash
 > INTENDANT="${INTENDANT:-$(command -v intendant || cat "${INTENDANT_HOME:-$HOME/.intendant}/cli-path" 2>/dev/null || echo intendant)}"
 > ```
 >
-> If that resolves nothing anywhere (no `$INTENDANT`, nothing on PATH, no
-> `cli-path` descriptor under the Intendant state root), Intendant likely
-> isn't on this machine — this skill does not apply; say so and stop. If
-> the CLI resolves but the daemon does not answer, that is a DIFFERENT
-> stop: say the daemon appears down — do not claim the skill doesn't
-> apply. (A running daemon refreshes the descriptor at boot.)
+> If `intendant` is not installed, this skill does not apply. If it resolves but the daemon does not answer, the daemon is likely not running.
 
 # Memory: the daemon's shared claim plane
 
@@ -32,8 +27,8 @@ custody lands. Trust the label, not an assumption.
 ## When to use (triggers)
 
 - You just verified a fact about this machine/fleet/projects that a
-  future session would otherwise re-derive ("the CI mac leg is also the
-  dev box", "port 8765 is the user's daemon") — propose an `observation`.
+  future session would otherwise re-derive ("the staging server runs on
+  port 8443", "GPU builds use the linux peer") — propose an `observation`.
 - A decision was made that constrains later work — propose a `decision`.
 - You found a procedure that works (or fails) — `procedure`.
 - The owner expressed a lasting preference — `preference`.
@@ -43,10 +38,10 @@ custody lands. Trust the label, not an assumption.
 ## Verbs
 
 ```bash
-"$INTENDANT" ctl memory search "ci mac leg" --candidates   # candidates hidden unless asked
-"$INTENDANT" ctl memory read 9d7132319d99                  # one claim by id prefix (≥8 hex)
-"$INTENDANT" ctl memory propose "The bench box rebuilds a stale intendant; copy binaries instead" --kind observation --label bench
-"$INTENDANT" ctl memory propose "We vendor the reducer rather than reimplement" --kind decision --sensitivity internal
+"$INTENDANT" ctl memory search "staging server" --candidates   # candidates hidden unless asked
+"$INTENDANT" ctl memory read 9d7132319d99                      # one claim by id prefix (≥8 hex)
+"$INTENDANT" ctl memory propose "Staging runs PostgreSQL 16 on port 5433" --kind observation --label infra
+"$INTENDANT" ctl memory propose "Use SQLite for local dev fixtures" --kind decision --sensitivity internal
 ```
 
 Direct tool callers use `memory_search` / `memory_read` /
@@ -66,16 +61,12 @@ writer's *claim* about sensitivity, never export authority.
   dispute stands (a `reason` may say why — read it); `superseded` = an
   accepted replacement exists (prefer it; the history links it);
   `retired` = deliberately closed out.
-- **You author candidates; the owner judges.** Judgments —
-  accept/dispute/retire/supersede — exist and are **owner acts on
-  owner surfaces**: if you call `memory_judge` (or `ctl memory
-  accept`/…) as an agent you get the named `actor-not-permitted`
-  refusal, so don't. Never ask the owner to run a judgment verb for
-  you either. **Your lane for disagreement is a counter-proposal**:
-  propose a countering or corrected claim with your evidence in the
-  statement — conflicting claims coexist by design, the conflict
-  surfaces, and the owner resolves it. Don't re-propose the same
-  statement to force acceptance.
+- **You author candidates; the owner judges.** Judgments
+  (accept/dispute/retire/supersede) are owner-only on owner surfaces;
+  agent callers receive `actor-not-permitted`. To correct or contest an
+  existing claim as an agent, propose a countering claim with your
+  evidence — conflicting claims coexist by design so the owner can
+  resolve them.
 - **Attribution is automatic** (the daemon resolves your session's
   token; owner-surface writes attribute to the owner). Never claim
   another identity in claim text.

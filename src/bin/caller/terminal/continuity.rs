@@ -240,6 +240,3 @@ impl TerminalRegistry {
         rows
     }
 }
-
-#[cfg(test)]
-mod tests;

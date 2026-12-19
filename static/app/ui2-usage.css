@@ -402,6 +402,7 @@ html.ui-v2 #tab-stats #agent-usage-grid .period { color: var(--text-3); font-wei
 
 /* ── token activity (existing renderer, re-skinned) ── */
 html.ui-v2 #tab-stats .token-activity-segment {
+  flex-wrap: wrap;
   gap: 3px;
   padding: 3px;
   border: 1px solid var(--line);

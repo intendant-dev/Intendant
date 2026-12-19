@@ -3892,8 +3892,8 @@ function updateStatusBar(d, opts = {}) {
   }
   if (d.external_agent !== undefined) {
     // Accept any of the serialization forms we might see on the wire:
-    //   short:      "codex" | "claude-code" | "kimi" | "pi"
-    //   display:    "Codex" | "Claude Code" | "Kimi Code" | "Pi"
+    //   short:      "codex" | "claude-code" | "kimi" | "pi" | "agy"
+    //   display:    "Codex" | "Claude Code" | "Kimi Code" | "Pi" | "Antigravity"
     //   serde enum: "claude_code"
     // Normalize to the canonical short form used by the dropdown
     // <option value> attributes, then derive a pretty label from that.
@@ -3931,6 +3931,7 @@ function normalizeAgentId(raw) {
       v === 'kimicode' || v === 'kimi code' || v === 'moonshot') return 'kimi';
   if (v === 'pi' || v === 'pi-coding-agent' || v === 'pi_coding_agent' ||
       v === 'pi coding agent') return 'pi';
+  if (v === 'agy' || v === 'antigravity' || v === 'antigravity-cli' || v === 'antigravity cli') return 'agy';
   return '';
 }
 
@@ -3940,7 +3941,26 @@ function prettyAgentName(shortId) {
     'claude-code': 'Claude Code',
     'kimi': 'Kimi Code',
     'pi': 'Pi',
+    'agy': 'Antigravity',
   }[shortId] || shortId;
+}
+
+// A wrapper can be the only transcript (e.g. Antigravity). Attribute
+// its work to the backend while keeping source + session_id unchanged
+// for opening, searching, and deleting the Intendant log.
+function sessionAgentId(session) {
+  return normalizeAgentId(session?.backend_source || session?.backendSource)
+    || normalizeAgentId(session?.source)
+    || session?.source || 'intendant';
+}
+
+function sessionAgentLabel(session) {
+  const agent = sessionAgentId(session);
+  if (agent !== (session.source || 'intendant')) {
+    return session.backend_source_label || session.backendSourceLabel || prettyAgentName(agent);
+  }
+  return session.source_label || session.sourceLabel ||
+    (agent === 'intendant' ? 'Intendant' : prettyAgentName(agent));
 }
 
 function normalizeAutonomyLabel(raw) {

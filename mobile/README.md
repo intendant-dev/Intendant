@@ -1,6 +1,6 @@
 # Intendant on iPhone and Android
 
-Run the matching computer build with its normal direct mTLS dashboard. On the computer, open **Access → Pair phone**. When Connect is available, leave **Use Connect** selected to pair over any internet connection. Scan the QR in the Intendant app. Type the six digits shown on the phone into the computer and choose **Allow full control**.
+Open **Access** in Intendant on your computer. Under **Phone app**, turn on Connect to use mobile data or Wi-Fi. Choose **Pair phone** and leave **Use Connect** checked. Scan the QR in the Intendant app. Type the six digits shown on the phone into the computer and choose **Allow full control**.
 
 Each phone gets a separate owner identity. Only pair devices you control. Revoke a lost device under **Access → People & Devices** on the computer. Forgetting a computer in the phone app deletes the local credential. It leaves the computer's grant intact.
 
@@ -10,7 +10,7 @@ The phone connects independently to each saved computer. The app renders the com
 
 With Connect registered, the QR code carries the routing address and a pin for the computer’s access certificate. Pairing runs through the relay without opening a temporary inbound port on the host. Only the computer can complete the six-digit approval. Switch off **Use Connect** for local pairing. A local-only code requires direct connectivity and opens a temporary port for up to two minutes. Older direct-only phones can pair again to opt in.
 
-The phone tries direct access first. If the direct network is unreachable, an opted-in phone can use Connect’s TLS passthrough. **Via Connect** indicates this route. Both routes require the same pinned computer certificate and individual client identity. Remote activation depends on a reachable relay. Use a stable private VPN address if you have no relay. Keep the host awake. Re-pair after changing the access certificate or the relay address. Live updates run in the foreground and reconnect on return. There is no background push service.
+The phone tries direct access first. If the direct network is unreachable, an opted-in phone can use Connect’s TLS passthrough. **Via Connect** indicates this route. Both routes require the same pinned computer certificate and individual client identity. The built-in phone relay at `phone.intendant.dev` needs no account. The computer and the phone need outbound access to HTTPS and TCP port 8443. Keep the host awake. Re-pair after changing the access certificate or the relay address. Live updates run in the foreground and reconnect on return. There is no background push service.
 
 ## Build
 

@@ -58,7 +58,7 @@ state:
 | Field | Type | Notes |
 |-------|------|-------|
 | `autonomy` | `SharedAutonomy` | Global autonomy level + the user-display grant flag |
-| `external_agent` | `Arc<RwLock<Option<AgentBackend>>>` | Active backend: Codex / Claude Code / Kimi / Pi, or `None` (internal) |
+| `external_agent` | `Arc<RwLock<Option<AgentBackend>>>` | Active backend: Codex / Claude Code / Kimi / Pi / Antigravity, or `None` (internal) |
 | `codex_config` | `SharedCodexConfig` | Runtime Codex config, including ordinary/managed commands, sandbox, approval policy, model/reasoning/service tier, web/network/write access, and managed-context/archive modes |
 | `claude_config` | `SharedClaudeConfig` | Runtime Claude Code config (model, permission mode, allowed tools) |
 | `kimi_config` | `SharedKimiConfig` | Runtime Kimi config (command, model, thinking, permission mode, plan mode, swarm mode) |
@@ -146,7 +146,7 @@ It subscribes to the bus and handles the session-lifecycle `ControlMsg`s:
 | `CreateSession` | Explicitly create a new managed session and submit its first task (the forward-compatible primitive for parallel sessions). A task of exactly `/fast` is special-cased into a new idle Codex session with the fast service tier enabled. |
 | `StartTask { session_id: None }` | Start a new managed session (legacy clients). A task of exactly `/fast` follows the same idle fast Codex bootstrap path as `CreateSession`. |
 | `StartTask { session_id: Some(id) }` | Route the text as a follow-up turn into the named session |
-| `ResumeSession` | Re-attach an existing session by source (`intendant`/`codex`/`claude-code`/`kimi`/`pi`) + id, optionally with a prompt |
+| `ResumeSession` | Re-attach an existing session by source (`intendant`/`codex`/`claude-code`/`kimi`/`pi`/`agy`) + id, optionally with a prompt |
 | `FollowUp` | Route text to a session's follow-up channel (target id, or the active session) |
 | `EditUserMessage` | Rewind a session to a user turn and submit replacement text (rollback-capable backends only) |
 | `Interrupt` / `Steer` | Mid-turn control of a running session. If a steer body is a supported Codex slash command, the supervisor converts it to a Codex thread action instead of injecting it as model text. |
@@ -244,7 +244,7 @@ by it, so the supervisor picks it up.
 
 `file_watcher.rs` is a live filesystem watcher rooted at the project directory
 (a projectless daemon starts no watcher — there is nothing to watch).
-It works for **all** agent types — internal, Codex, Claude Code, Kimi, Pi —
+It works for **all** agent types, both native and external,
 because it watches the filesystem directly rather than diffing git, so an
 external CLI's edits show up the same as Intendant's own. It does two jobs:
 

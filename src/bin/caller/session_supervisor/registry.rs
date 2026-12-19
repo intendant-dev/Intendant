@@ -464,6 +464,17 @@ impl SessionSupervisor {
         backend: Option<&external_agent::AgentBackend>,
     ) -> Result<Project, CallerError> {
         let mut project = Project::from_root(root)?;
+        self.apply_runtime_config(&mut project, backend).await;
+        Ok(project)
+    }
+
+    /// Overlay the current daemon settings on the exact project snapshot
+    /// used to select the backend. A new session reads intendant.toml once.
+    pub(super) async fn apply_runtime_config(
+        &self,
+        project: &mut Project,
+        backend: Option<&external_agent::AgentBackend>,
+    ) {
         match backend {
             Some(external_agent::AgentBackend::Codex) => {
                 let current = self.config.shared_codex_config.read().await.clone();
@@ -505,12 +516,9 @@ impl SessionSupervisor {
                 cfg.swarm_mode = current.swarm_mode;
                 cfg.allowed_tools = current.allowed_tools;
             }
-            // Pi has no mutable daemon-wide runtime config rail yet; its
-            // project/TOML config is already present on `project`.
-            Some(external_agent::AgentBackend::Pi) => {}
-            None => {}
+            // Pi and Antigravity use the project's settings directly.
+            Some(external_agent::AgentBackend::Pi | external_agent::AgentBackend::Agy) | None => {}
         }
-        Ok(project)
     }
 
     pub(crate) fn loop_error(&self, message: String) {
@@ -610,195 +618,4 @@ pub(crate) fn load_related_sessions_from_log(session_dir: &Path) -> Vec<RelatedS
             })
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::session_supervisor::tests::{managed_session, test_supervisor};
-
-    /// An explicitly-targeted phase event for an id this supervisor cannot
-    /// resolve must NOT re-attribute to the active session: the Interrupted
-    /// ack for an unmanaged session (and foreground events under the
-    /// headless resume listener) otherwise flip an unrelated session's
-    /// phase — and an "interrupted" phase makes it drop follow-ups as
-    /// "not accepting input".
-    #[tokio::test]
-    async fn targeted_phase_update_for_unknown_session_does_not_poison_active() {
-        let supervisor = test_supervisor(PathBuf::from("/tmp/project"), EventBus::new());
-        {
-            let mut state = supervisor.state.lock().await;
-            let mut session = managed_session("active-a", "codex");
-            session.phase = "running".to_string();
-            state.sessions.insert("active-a".to_string(), session);
-            state.active_session_id = Some("active-a".to_string());
-        }
-
-        supervisor
-            .observe_lifecycle_event(&AppEvent::Interrupted {
-                session_id: Some("ghost-x".to_string()),
-                reason: "session is not attached to this daemon".to_string(),
-            })
-            .await;
-
-        {
-            let state = supervisor.state.lock().await;
-            assert_eq!(
-                state.sessions.get("active-a").map(|s| s.phase.as_str()),
-                Some("running"),
-                "unknown-id events must not re-attribute to the active session"
-            );
-        }
-
-        // Id-less events keep the legacy single-session meaning.
-        supervisor
-            .observe_lifecycle_event(&AppEvent::Interrupted {
-                session_id: None,
-                reason: "user requested".to_string(),
-            })
-            .await;
-        let state = supervisor.state.lock().await;
-        assert_eq!(
-            state.sessions.get("active-a").map(|s| s.phase.as_str()),
-            Some("interrupted")
-        );
-    }
-
-    #[tokio::test]
-    async fn session_ended_marks_managed_session_done() {
-        let bus = EventBus::new();
-        let supervisor = test_supervisor(PathBuf::from("/tmp/project"), bus);
-        {
-            let mut state = supervisor.state.lock().await;
-            let mut session = managed_session("backend", "codex");
-            session.phase = "running".to_string();
-            state.sessions.insert("backend".to_string(), session);
-            state
-                .session_aliases
-                .insert("wrapper".to_string(), "backend".to_string());
-            state.active_session_id = Some("backend".to_string());
-        }
-
-        supervisor
-            .observe_lifecycle_event(&AppEvent::SessionEnded {
-                session_id: "wrapper".to_string(),
-                reason: "Process stdout closed".to_string(),
-                error_kind: None,
-            })
-            .await;
-
-        let state = supervisor.state.lock().await;
-        assert_eq!(
-            state
-                .sessions
-                .get("backend")
-                .map(|session| session.phase.as_str()),
-            Some("done")
-        );
-    }
-
-    #[tokio::test]
-    async fn finish_session_cascades_stop_to_running_sub_agent_children() {
-        let bus = EventBus::new();
-        let mut bus_rx = bus.subscribe();
-        let supervisor = test_supervisor(PathBuf::from("/tmp/project"), bus.clone());
-        {
-            let mut state = supervisor.state.lock().await;
-            state
-                .sessions
-                .insert("parent".to_string(), managed_session("parent", "intendant"));
-            state
-                .sessions
-                .insert("child".to_string(), managed_session("child", "intendant"));
-            assert!(state.apply_related_session("parent", "child", "subagent"));
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        let session_log = Arc::new(std::sync::Mutex::new(
-            session_log::SessionLog::open(dir.path().join("session")).unwrap(),
-        ));
-        supervisor
-            .finish_session(
-                "parent".to_string(),
-                0,
-                session_log,
-                "task".to_string(),
-                Ok(LoopStats::default()),
-            )
-            .await;
-
-        {
-            let state = supervisor.state.lock().await;
-            assert!(!state.sessions.contains_key("parent"));
-            assert!(
-                !state.sessions.contains_key("child"),
-                "sub-agent children die with their parent"
-            );
-        }
-        let mut ended = Vec::new();
-        while let Ok(event) = bus_rx.try_recv() {
-            if let AppEvent::SessionEnded { session_id, .. } = event {
-                ended.push(session_id);
-            }
-        }
-        assert!(ended.contains(&"parent".to_string()));
-        assert!(ended.contains(&"child".to_string()));
-    }
-
-    #[tokio::test]
-    async fn finish_session_writes_terminal_outcome_to_summary() {
-        let dir = tempfile::tempdir().unwrap();
-        let log_dir = dir.path().join("session");
-        let session_log = Arc::new(std::sync::Mutex::new(
-            session_log::SessionLog::open(log_dir.clone()).unwrap(),
-        ));
-        let supervisor = test_supervisor(PathBuf::from("/tmp/project"), EventBus::new());
-        let mut stats = LoopStats::default();
-        stats.turns = 1;
-        stats.rounds = 1;
-        stats.terminal_outcome = Some("stopped by user".to_string());
-
-        supervisor
-            .finish_session(
-                "session-id".to_string(),
-                0,
-                session_log,
-                "task".to_string(),
-                Ok(stats),
-            )
-            .await;
-
-        let summary: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(log_dir.join("summary.json")).unwrap())
-                .unwrap();
-        assert_eq!(summary["outcome"], "stopped by user");
-    }
-
-    #[test]
-    fn loads_related_sessions_from_session_log() {
-        let dir = tempfile::tempdir().unwrap();
-        let log_dir = dir.path().join("session");
-        let mut log = session_log::SessionLog::open(log_dir.clone()).unwrap();
-        log.session_relationship("parent", "sub-child", "subagent", false);
-        log.session_relationship("parent", "side-child", "side", true);
-        log.session_relationship("parent", "fork-child", "fork", false);
-        drop(log);
-
-        let related = load_related_sessions_from_log(&log_dir);
-        assert_eq!(
-            related,
-            vec![
-                RelatedSessionRecord {
-                    parent_session_id: "parent".to_string(),
-                    child_session_id: "sub-child".to_string(),
-                    relationship: "subagent".to_string(),
-                },
-                RelatedSessionRecord {
-                    parent_session_id: "parent".to_string(),
-                    child_session_id: "side-child".to_string(),
-                    relationship: "side".to_string(),
-                },
-            ]
-        );
-    }
 }

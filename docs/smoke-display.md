@@ -5,7 +5,7 @@
 > streaming landed; exact log strings and topology assumptions belong to
 > their named checkpoints. For the maintained architecture and current QA
 > entry points, start with [`docs/src/display-pipeline.md`](src/display-pipeline.md)
-> and `skills/station-e2e-qa/SKILL.md`.
+> and `skills-internal/station-e2e-qa/SKILL.md`.
 
 Canonical end-to-end smoke for the display paths:
 

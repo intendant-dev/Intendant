@@ -272,13 +272,10 @@ At Full, the current implementation returns `AutoApprove` **before** reading
 the category rule, so an external approval request bypasses an explicit
 `deny`; the `external_approval_full_overrides_deny` test codifies that
 precedence. A per-session dial at `autonomy = "full"` inherits the same
-caveat inside exactly that session. Separately, the external event drain
-consults its per-session approve-all flag before the current policy
-decision, so a category changed to `deny` after that grant is also
-auto-approved for the remainder of the session. External-agent denials are
-therefore not absolute under those two conditions. This differs from the
-native runtime/controller path and is a current implementation caveat, not
-an authority guarantee.
+caveat inside exactly that session. For an external session, Intendant
+looks up this dial by the wrapper ID even when the dashboard addresses the
+native thread. At levels below Full, a policy rejection still wins after
+**Approve all**. Intendant checks the live rule for every request it receives.
 
 ## Action classification
 
@@ -443,7 +440,7 @@ blast radii. What each one actually grants:
 |---|---|---|---|
 | Native session approvals | Escalates the card's session to **Full** via its dial override (`apply_user_approval` → `set_session_autonomy_full`); the daemon-wide level and every other session are untouched. Daemon-wide Full moves only through Settings / `ctl settings autonomy` / `SetAutonomy` | **That one native session** | In-memory: until the session ends or the daemon restarts (a restart re-attaches only spawn-signed dials, not this grant) |
 | Native single-session shapes (no session id — headless JSON stdin, standalone stdio MCP) | Sets the autonomy level to **Full** — those shapes ARE the whole daemon, so a pseudo-session scope would lie | Daemon-wide (= the one session) | In-memory: until lowered again or restart |
-| External agents (Codex / Claude Code / Kimi Code / Pi) | Auto-approves that backend's subsequent approval requests (`approve_all_session`) | **That one external session only** — deliberately never touches native autonomy | The external session's lifetime |
+| External agents (Codex / Claude Code / Kimi Code / Pi / Antigravity CLI) | Accepts later prompts subject to the current policy | **That one external session only** — deliberately never touches native autonomy | The active turn, plus any grant the backend itself retains for the session |
 | Live audio | Does not exist. Every live-audio spawn requires its own explicit human approval; with no approver surface the spawn is denied outright | Per spawn | One consent per spawn |
 | Questions (`ask_user` and kin) | Nothing. Questions are not permissions: no level or approve-all grant answers one, and an `Answer` aimed at a command approval fails closed (denied) | — | — |
 | Display requests (`user_session` rail) | Nothing. The rail lives outside the approval id space; approve/approve-all can never mint a display grant there. (Approving a **DisplayControl-category runtime action** is different: the first such approval grants agent-visible user-display access session-wide — that approval *is* the opt-in) | Rail: per request | Grant durations are the rail's own (this session / 15 min / until revoked) |

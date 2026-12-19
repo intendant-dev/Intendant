@@ -704,7 +704,7 @@ function updateLogEmptyState() {
 const LOG_EMPTY_DEFAULT_TITLE = 'No activity yet';
 const LOG_EMPTY_DEFAULT_HINT = 'Send a task below to start the agent, or pick a session from Sessions.';
 
-/* External-agent availability (Codex / Claude Code / Kimi Code / Pi): which backends this
+/* External-agent availability: which backends this
    daemon can actually spawn. External agents run on their own accounts,
    so while one is signed in or leased the fueling nudge leads with a
    "ready to work" headline instead of a blocker — and the new-session
@@ -1079,9 +1079,14 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
   const incomplete = installed.filter(
     agent => !agent.leased && agent.local_login === true && agent.login_incomplete === true
   );
-  const signedOut = installed.filter(agent => !agent.leased && agent.local_login === false);
+  // Antigravity authenticates on the daemon. No Vault OAuth lease or
+  // dashboard sign-in ceremony is available for it.
+  const needsAgyLogin = installed.some(agent => agent.id === 'agy' && agent.local_login !== true);
+  const signedOut = installed.filter(
+    agent => agent.id !== 'agy' && !agent.leased && agent.local_login === false
+  );
   const ownLogin = installed.filter(
-    agent => !agent.leased && agent.local_login !== true && agent.local_login !== false
+    agent => agent.id !== 'agy' && !agent.leased && agent.local_login !== true && agent.local_login !== false
   );
   const parts = [];
   if (!omitReady && leased.length) {
@@ -1110,6 +1115,9 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
     parts.push(ownLogin.length === 1
       ? `${names(ownLogin)} is installed and runs on its own login — or a subscription lease from your vault`
       : `${names(ownLogin)} are installed and run on their own logins — or a subscription lease from your vault`);
+  }
+  if (needsAgyLogin) {
+    parts.push('Antigravity uses its own login. Run agy on the daemon host to sign in');
   }
   let note = document.getElementById('log-empty-external-agents');
   if (!parts.length) {
@@ -1358,13 +1366,11 @@ const SESSIONS_MSG_SUPERSEDED_KEY = 'intendant_sessions_msg_superseded';
 const SESSIONS_DEEP_FILTER_PROJECT_KEY = 'intendant_sessions_deep_filter_project';
 const SESSIONS_DEEP_FILTER_SOURCE_KEY = 'intendant_sessions_deep_filter_source';
 const SESSIONS_DEEP_FILTER_STATUS_KEY = 'intendant_sessions_deep_filter_status';
-const SESSION_SOURCE_FILTER_OPTIONS = [
-  { value: 'intendant', label: 'Intendant', plural: 'sources' },
-  { value: 'external', label: 'External agents', plural: 'sources' },
-  { value: 'codex', label: 'Codex', plural: 'sources' },
-  { value: 'claude-code', label: 'Claude', plural: 'sources' },
-  { value: 'kimi', label: 'Kimi', plural: 'sources' },
-];
+// Keep persisted source filters in sync with the rendered checkboxes.
+const SESSION_SOURCE_FILTER_OPTIONS = Array.from(
+  document.querySelectorAll('#filter-session-source-menu input[type="checkbox"]'),
+  input => ({ value: input.value, label: input.closest('label').textContent.trim(), plural: 'sources' })
+);
 const SESSION_STATUS_FILTER_OPTIONS = [
   { value: 'active', label: 'Active', plural: 'statuses' },
   { value: 'idle', label: 'Idle', plural: 'statuses' },

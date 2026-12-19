@@ -904,7 +904,7 @@ directory is safe to delete; it rebuilds on the next scan.
   never becomes a sticky default.
 
 **Settings → Providers & models** exposes the daemon's global Codex, Claude,
-Kimi, and Pi defaults independently of whichever backend is currently selected.
+Kimi, Pi, and Antigravity defaults independently of whichever backend is selected.
 With an attached project, Save writes that project's `intendant.toml`; a projectless
 daemon writes `<state-root>/intendant.toml` (normally
 `~/.intendant/intendant.toml`) while `/api/project-root` remains `null`. These
@@ -913,6 +913,11 @@ continues to control its next attach/resume. Pi's Settings fields persist
 directly to `[agent.pi]` rather than creating a daemon-wide Pi runtime-config
 mirror. Reattached Pi sessions merge the current TOML base with their persisted
 overlay (the overlay wins), while supported live changes use RPC.
+
+To run [Antigravity CLI](./external-agent-orchestration.md#antigravity-cli),
+sign in with `agy` on the daemon host and select **Antigravity** in **New
+Session**. Set the binary path, optional model ID, and terminal sandbox in
+**Settings → Providers & models**. Changes take effect at launch.
 
 Internal sessions' window menus additionally expose **Delegate…** — spawn a
 supervised sub-agent (task, optional name, role, backend, worktree isolation)
@@ -2269,7 +2274,7 @@ response omits the header.
 | POST | `/api/kimi-auth/start` | CredentialsManage | own origin | ≤ 4 KiB | Start the Kimi Code sign-in ceremony (`kimi login` on a daemon-private PTY) |
 | GET | `/api/kimi-auth/status` | CredentialsManage | own origin | none | Kimi Code sign-in ceremony state (verification URL + one-time code) |
 | POST | `/api/kimi-auth/cancel` | CredentialsManage | own origin | none | Cancel the Kimi Code sign-in ceremony (non-destructive; prior login keeps working) |
-| GET | `/api/external-agents` | SessionInspect | own origin | none | Detected external coding agents (codex, claude, kimi, pi) |
+| GET | `/api/external-agents` | SessionInspect | own origin | none | Detected external coding agents |
 | POST | `/api/external-agents/install` | Settings | own origin | ≤ 1 KiB | Propose installing one external agent CLI (approval-gated; the exact command from the daemon's install matrix) |
 | POST | `/api/diagnostics/visual-freshness` | DisplayInput | own origin | ≤ 16 MiB | Visual-freshness diagnostics transcript sink (NDJSON body) |
 | GET | `/api/displays` | DisplayView | own origin | none | Enumerate active displays |

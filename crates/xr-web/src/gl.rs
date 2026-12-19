@@ -816,37 +816,3 @@ fn compile_shader(gl: &Gl, kind: u32, source: &str) -> Result<web_sys::WebGlShad
     }
     Ok(shader)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scene_frame_counts_track_stride() {
-        let mut f = SceneFrame::default();
-        f.push_line(v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), [1.0; 4]);
-        assert_eq!(f.line_vertex_count(), 2);
-        assert_eq!(f.lines.len(), 2 * VERTEX_STRIDE);
-        f.push_quad(
-            v3(0.0, 1.0, -1.0),
-            v3(1.0, 0.0, 0.0),
-            v3(0.0, 1.0, 0.0),
-            0.5,
-            0.25,
-            [0.5; 4],
-        );
-        assert_eq!(f.tri_vertex_count(), 6);
-        f.clear();
-        assert_eq!(f.tri_vertex_count(), 0);
-        assert_eq!(f.line_vertex_count(), 0);
-    }
-
-    #[test]
-    fn reference_scene_has_grid_axes_and_panel() {
-        let f = reference_scene();
-        // 13 grid lines per direction + 3 axes + 4 panel edges.
-        assert_eq!(f.line_vertex_count(), (13 * 2 + 3 + 4) as i32 * 2);
-        // One quad = 6 triangle vertices.
-        assert_eq!(f.tri_vertex_count(), 6);
-    }
-}

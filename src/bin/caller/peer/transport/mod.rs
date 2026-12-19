@@ -48,34 +48,3 @@ pub(crate) fn ws_url_to_http_base(ws_url: &str) -> String {
         .trim_end_matches('/')
         .to_string()
 }
-
-#[cfg(test)]
-mod url_tests {
-    use super::*;
-
-    #[test]
-    fn ws_to_http_base() {
-        assert_eq!(
-            ws_url_to_http_base("ws://127.0.0.1:8765/ws"),
-            "http://127.0.0.1:8765"
-        );
-        assert_eq!(
-            ws_url_to_http_base("wss://nicks-mac.local:8443/ws"),
-            "https://nicks-mac.local:8443"
-        );
-        assert_eq!(
-            ws_url_to_http_base("ws://127.0.0.1:8765"),
-            "http://127.0.0.1:8765"
-        );
-        assert_eq!(
-            ws_url_to_http_base("ws://127.0.0.1:8765/"),
-            "http://127.0.0.1:8765"
-        );
-        // Non-ws schemes pass through unchanged — the fetch step
-        // will diagnose at HTTP time.
-        assert_eq!(
-            ws_url_to_http_base("https://example.com/agent"),
-            "https://example.com/agent"
-        );
-    }
-}

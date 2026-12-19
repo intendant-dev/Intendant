@@ -16124,7 +16124,7 @@ html.ui-v2 #tab-access .access-model-table .access-empty {
 }
 
 /* Direct phone pairing */
-#phone-pair-card[hidden], #phone-pair-form [hidden] { display: none !important; }
+#phone-pair-card[hidden], #phone-pair-card [hidden], #phone-pair-form [hidden] { display: none !important; }
 #phone-pair-dialog {
   margin: auto; padding: 0; width: min(410px, 94vw); max-height: 94dvh;
   color: var(--text); background: var(--surface); border: 1px solid var(--line-2);
@@ -31509,6 +31509,7 @@ html.ui-v2 #tab-stats #agent-usage-grid .period { color: var(--text-3); font-wei
 
 /* ── token activity (existing renderer, re-skinned) ── */
 html.ui-v2 #tab-stats .token-activity-segment {
+  flex-wrap: wrap;
   gap: 3px;
   padding: 3px;
   border: 1px solid var(--line);
@@ -32011,7 +32012,7 @@ html.ui-v2 #tab-settings .ui2-seg-btn.is-accent {
   box-shadow: inset 0 0 0 1px rgba(var(--iris-rgb), .3);
 }
 /* full-width choice segments (managed backend) */
-html.ui-v2 #tab-settings .ui2-seg-wide { display: flex; width: 100%; margin: 12px 0 2px; }
+html.ui-v2 #tab-settings .ui2-seg-wide { display: flex; flex-wrap: wrap; width: 100%; margin: 12px 0 2px; }
 html.ui-v2 #tab-settings .ui2-seg-wide .ui2-seg-btn { flex: 1; padding: 9px 13px; }
 /* labeled seg row (Live voice) */
 html.ui-v2 #tab-settings .ui2-seg-row {
@@ -34024,8 +34025,11 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                 </div>
               </fieldset>
             </div>
+            <div id="control-agy-section" class="control-hint" style="display:none">
+              Antigravity uses the local <code>agy</code> login. Change its model and terminal sandbox in Settings &rarr; Providers &amp; models. The changes apply on the next launch.
+            </div>
             <div id="control-no-backend" class="control-disabled-overlay" style="display:none">
-              Pick Codex, Claude Code, Kimi Code, or Pi in Settings &rarr; Agent to configure backend-specific knobs.
+              Choose an external agent in Settings &rarr; Providers &amp; models to see its controls.
             </div>
           </div>
         </div>
@@ -34167,6 +34171,8 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                 <button type="button" data-agent="all">All</button>
                 <button type="button" data-agent="claude">Claude</button>
                 <button type="button" data-agent="kimi">Kimi</button>
+                <button type="button" data-agent="pi">Pi</button>
+                <button type="button" data-agent="agy">Antigravity</button>
               </div>
               <div class="token-activity-segment" id="token-activity-view" role="tablist" aria-label="Token activity view">
                 <button type="button" data-view="daily">Daily</button>
@@ -34488,6 +34494,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                     <label><input type="checkbox" value="claude-code"> Claude</label>
                     <label><input type="checkbox" value="kimi"> Kimi</label>
                     <label><input type="checkbox" value="pi"> Pi</label>
+                    <label><input type="checkbox" value="agy"> Antigravity</label>
                   </div>
                 </div>
                 <div class="sessions-control sessions-multi-filter" data-session-filter="status">
@@ -34630,6 +34637,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                     <label><input type="checkbox" value="claude-code"> Claude</label>
                     <label><input type="checkbox" value="kimi"> Kimi</label>
                     <label><input type="checkbox" value="pi"> Pi</label>
+                    <label><input type="checkbox" value="agy"> Antigravity</label>
                   </div>
                 </div>
                 <div class="sessions-control sessions-multi-filter" data-session-filter="deep-status">
@@ -34787,6 +34795,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                       <option value="claude-code">Claude Code</option>
                       <option value="kimi">Kimi Code</option>
                       <option value="pi">Pi</option>
+                      <option value="agy">Antigravity</option>
                     </select>
                   </label>
                   <label class="sessions-new-session-field hidden" for="new-session-claude-auth-mode" id="new-session-claude-auth-mode-wrap"
@@ -34814,14 +34823,14 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                   <span class="sessions-fueled-text" id="new-session-fueled-text">Fueled &mdash; provider credentials active for the internal agent, ready to launch.</span>
                 </div>
                 <div id="new-session-unfueled-banner" class="sessions-unfueled-banner hidden">
-                  <span class="sessions-unfueled-text">No model credentials on this daemon &mdash; the internal agent can&rsquo;t start. External agents (Codex, Claude Code, Kimi Code, Pi) sign in with their own accounts and still work.</span>
+                  <span class="sessions-unfueled-text">No model credentials on this daemon &mdash; the internal agent can&rsquo;t start. External agents can still run with their own accounts.</span>
                   <button type="button" class="ui-btn sessions-unfueled-add-keys" onclick="focusSettingsApiKeys()">Add API keys</button>
                   <button type="button" class="ui-btn sessions-unfueled-signin" onclick="focusSettingsAgentSignin()">Sign in an agent</button>
                 </div>
                 <details class="ui-fold sessions-new-external-fold" id="new-session-external-fold">
                   <summary>External agent options</summary>
                   <div class="ui-fold-body">
-                    <p class="ui-fold-hint">These apply to external agents — pick Codex, Claude Code, Kimi Code, or Pi above to enable.</p>
+                    <p class="ui-fold-hint">Choose an external agent above to enable its options.</p>
                     <div class="sessions-new-agent-row sessions-new-external-grid">
                       <div class="sessions-new-session-field">
                         <label for="new-session-agent-command">Binary path</label>
@@ -35214,7 +35223,11 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
             <section id="phone-pair-card" class="acc-section-head" hidden>
               <div class="acc-section-title">Phone app</div>
               <div class="acc-section-sub">Give your iPhone or Android phone full control. Revoke access in People &amp; Devices.</div>
-              <div class="acc-section-actions"><button class="acc-btn primary" id="phone-pair-open" type="button">Pair phone</button></div>
+              <div class="acc-section-actions">
+                <button class="acc-btn primary" id="phone-pair-open" type="button">Pair phone</button>
+                <button class="acc-btn" id="phone-connect-toggle" type="button" hidden></button>
+              </div>
+              <div class="acc-section-sub" id="phone-connect-state" hidden></div>
             </section>
             <dialog id="phone-pair-dialog" aria-labelledby="phone-pair-title">
               <form id="phone-pair-form">
@@ -35621,6 +35634,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                   <option value="claude-code">Claude Code (Anthropic)</option>
                   <option value="kimi">Kimi Code (Moonshot AI)</option>
                   <option value="pi">Pi coding agent</option>
+                  <option value="agy">Antigravity (Google)</option>
                 </select>
               </div>
               <div class="settings-row">
@@ -35762,6 +35776,14 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                 <textarea id="set-pi-allowed-tools" rows="3" autocomplete="off" spellcheck="false" placeholder="one per line, e.g. read"></textarea>
               </div>
               <div class="settings-row">
+                <label for="set-agy-model">Antigravity model</label>
+                <input id="set-agy-model" type="text" placeholder="Account default, or model ID" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="settings-row">
+                <label for="set-agy-sandbox">Antigravity terminal sandbox</label>
+                <input id="set-agy-sandbox" type="checkbox">
+              </div>
+              <div class="settings-row">
                 <label>Codex binary</label>
                 <input id="set-codex-command" type="text" placeholder="codex or /usr/local/bin/codex" autocomplete="off">
               </div>
@@ -35780,6 +35802,10 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
               <div class="settings-row">
                 <label>Pi binary</label>
                 <input id="set-pi-command" type="text" placeholder="pi or /usr/local/bin/pi" autocomplete="off">
+              </div>
+              <div class="settings-row">
+                <label for="set-agy-command">Antigravity binary</label>
+                <input id="set-agy-command" type="text" placeholder="agy or /usr/local/bin/agy" autocomplete="off" spellcheck="false">
               </div>
               <div class="settings-row">
                 <label>Codex tier</label>
@@ -36002,7 +36028,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                 <textarea id="set-sandbox-extra-paths" rows="3" placeholder="/absolute/path/one&#10;or/relative/to/the/project" spellcheck="false"></textarea>
               </div>
               <p class="settings-note">One path per line — absolute, or relative to the project root. Applies to new commands immediately.</p>
-              <p class="settings-note">External agents (Codex, Claude Code, Kimi Code, Pi) use their own permission/sandbox settings — see the session config.</p>
+              <p class="settings-note">External agents use their own permissions and sandbox settings.</p>
             </section>
           </div>
         </div>
@@ -36386,6 +36412,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
         <option value="claude-code">Claude Code</option>
         <option value="kimi">Kimi</option>
         <option value="pi">Pi</option>
+        <option value="agy">Antigravity</option>
       </select>
     </div>
     <div class="session-config-row">
@@ -39137,7 +39164,7 @@ function ui2TagEntry(e) {
   if (e.classList.contains('ui2-raw-checked')) return;
   e.classList.add('ui2-raw-checked');
   const text = (e.querySelector('.log-content')?.textContent || '').trim();
-  if (/^\[(codex|claude(-code)?|kimi(-code)?|pi|backend) stderr\]/i.test(text)) {
+  if (/^\[(codex|claude(-code)?|kimi(-code)?|pi|agy|antigravity|backend) stderr\]/i.test(text)) {
     e.classList.add('ui2-stderr');
   }
   if (e.classList.contains('source-steer')) {
@@ -39524,7 +39551,7 @@ import * as THREE from '/three.module.min.js';
 // daemon upgrade, tabs left open would otherwise keep running old code
 // against the new daemon indefinitely (the "stale photograph" multi-tab
 // failure class).
-const INTENDANT_APP_BUILD = '1719b166997b60a2';
+const INTENDANT_APP_BUILD = '68af816909c8bce0';
 
 let staleBuildNudged = false;
 function maybeNudgeStaleBuild(serverBuild) {
@@ -40215,7 +40242,7 @@ function updateLogEmptyState() {
 const LOG_EMPTY_DEFAULT_TITLE = 'No activity yet';
 const LOG_EMPTY_DEFAULT_HINT = 'Send a task below to start the agent, or pick a session from Sessions.';
 
-/* External-agent availability (Codex / Claude Code / Kimi Code / Pi): which backends this
+/* External-agent availability: which backends this
    daemon can actually spawn. External agents run on their own accounts,
    so while one is signed in or leased the fueling nudge leads with a
    "ready to work" headline instead of a blocker — and the new-session
@@ -40590,9 +40617,14 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
   const incomplete = installed.filter(
     agent => !agent.leased && agent.local_login === true && agent.login_incomplete === true
   );
-  const signedOut = installed.filter(agent => !agent.leased && agent.local_login === false);
+  // Antigravity authenticates on the daemon. No Vault OAuth lease or
+  // dashboard sign-in ceremony is available for it.
+  const needsAgyLogin = installed.some(agent => agent.id === 'agy' && agent.local_login !== true);
+  const signedOut = installed.filter(
+    agent => agent.id !== 'agy' && !agent.leased && agent.local_login === false
+  );
   const ownLogin = installed.filter(
-    agent => !agent.leased && agent.local_login !== true && agent.local_login !== false
+    agent => agent.id !== 'agy' && !agent.leased && agent.local_login !== true && agent.local_login !== false
   );
   const parts = [];
   if (!omitReady && leased.length) {
@@ -40621,6 +40653,9 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
     parts.push(ownLogin.length === 1
       ? `${names(ownLogin)} is installed and runs on its own login — or a subscription lease from your vault`
       : `${names(ownLogin)} are installed and run on their own logins — or a subscription lease from your vault`);
+  }
+  if (needsAgyLogin) {
+    parts.push('Antigravity uses its own login. Run agy on the daemon host to sign in');
   }
   let note = document.getElementById('log-empty-external-agents');
   if (!parts.length) {
@@ -40869,13 +40904,11 @@ const SESSIONS_MSG_SUPERSEDED_KEY = 'intendant_sessions_msg_superseded';
 const SESSIONS_DEEP_FILTER_PROJECT_KEY = 'intendant_sessions_deep_filter_project';
 const SESSIONS_DEEP_FILTER_SOURCE_KEY = 'intendant_sessions_deep_filter_source';
 const SESSIONS_DEEP_FILTER_STATUS_KEY = 'intendant_sessions_deep_filter_status';
-const SESSION_SOURCE_FILTER_OPTIONS = [
-  { value: 'intendant', label: 'Intendant', plural: 'sources' },
-  { value: 'external', label: 'External agents', plural: 'sources' },
-  { value: 'codex', label: 'Codex', plural: 'sources' },
-  { value: 'claude-code', label: 'Claude', plural: 'sources' },
-  { value: 'kimi', label: 'Kimi', plural: 'sources' },
-];
+// Keep persisted source filters in sync with the rendered checkboxes.
+const SESSION_SOURCE_FILTER_OPTIONS = Array.from(
+  document.querySelectorAll('#filter-session-source-menu input[type="checkbox"]'),
+  input => ({ value: input.value, label: input.closest('label').textContent.trim(), plural: 'sources' })
+);
 const SESSION_STATUS_FILTER_OPTIONS = [
   { value: 'active', label: 'Active', plural: 'statuses' },
   { value: 'idle', label: 'Idle', plural: 'statuses' },
@@ -53607,7 +53640,7 @@ function stationHandleControlsAction(action) {
   if (op.startsWith('backend:')) {
     const agent = op.slice('backend:'.length).trim();
     const value = agent === 'internal' ? null : agent;
-    if (value && !['codex', 'claude-code', 'kimi', 'pi'].includes(value)) return;
+    if (value && normalizeAgentId(value) !== value) return;
     dispatchControlMsg({ action: 'set_external_agent', agent: value });
     showControlToast?.('success', `Backend: ${value || 'intendant'}`);
     return;
@@ -59604,6 +59637,7 @@ let newSessionAgentCommands = {
   'claude-code': 'claude',
   kimi: 'kimi',
   pi: 'pi',
+  agy: 'agy',
 };
 let newSessionCodexManagedContext = 'vanilla';
 let newSessionCodexContextArchive = 'summary';
@@ -59749,17 +59783,20 @@ function renderControlPane() {
   const claudeSection = document.getElementById('control-claude-section');
   const kimiSection = document.getElementById('control-kimi-section');
   const piSection = document.getElementById('control-pi-section');
+  const agySection = document.getElementById('control-agy-section');
   const emptyMsg = document.getElementById('control-no-backend');
   const isCodex = controlCurrentBackend === 'codex';
   const isClaude = controlCurrentBackend === 'claude-code';
   const isKimi = controlCurrentBackend === 'kimi';
   const isPi = controlCurrentBackend === 'pi';
+  const isAgy = controlCurrentBackend === 'agy';
   if (badge) badge.textContent = controlCurrentBackend || 'none';
   if (codexSection) codexSection.style.display = isCodex ? '' : 'none';
   if (claudeSection) claudeSection.style.display = isClaude ? '' : 'none';
   if (kimiSection) kimiSection.style.display = isKimi ? '' : 'none';
   if (piSection) piSection.style.display = isPi ? '' : 'none';
-  if (emptyMsg) emptyMsg.style.display = (isCodex || isClaude || isKimi || isPi) ? 'none' : '';
+  if (agySection) agySection.style.display = isAgy ? '' : 'none';
+  if (emptyMsg) emptyMsg.style.display = (isCodex || isClaude || isKimi || isPi || isAgy) ? 'none' : '';
   const $ = id => document.getElementById(id);
   if (isClaude) {
     const modelInp = $('control-claude-model');
@@ -65786,6 +65823,7 @@ const VITALS_SYMBOLS = {
         return lines;
       }
       if (v.state === 'signed-out') {
+        if (v.authBackend === 'agy') return ['Run agy on the daemon host to sign in to Antigravity, then resume the session.'];
         return [
           v.authFailure || 'This agent’s backend is signed out — sign in under Settings → Agent accounts.',
           'The raw failure lines are in the session log; nothing will work until the account is signed in again (or its vault lease renewed).',
@@ -65803,6 +65841,7 @@ const VITALS_SYMBOLS = {
           ? `A background task died with ${v.diedCause} — re-run is one tap away`
           : `${v.diedCount} background tasks died with ${v.diedCause} — re-run is one tap away`;
       }
+      if (v.state === 'signed-out' && v.authBackend === 'agy') return 'Run agy on the daemon host to sign in';
       if (v.state === 'signed-out') return v.authFailure || 'Backend signed out — sign in under Settings → Agent accounts';
       return '';
     },
@@ -65812,6 +65851,7 @@ const VITALS_SYMBOLS = {
     // routes to the Settings sign-in card instead (the classified remedy).
     action: (v, sessionId) => {
       if (v.state === 'signed-out') {
+        if (v.authBackend === 'agy') return null;
         return {
           label: 'Sign in to agent',
           run: () => focusSettingsAgentSignin(v.authBackend || undefined),
@@ -65856,8 +65896,8 @@ const VITALS_SYMBOLS = {
     action: (v, sessionId) => {
       const actions = [];
       const sid = String(sessionId || '').trim();
-      if (sid && sessionConfigSource(sessionConfigMetadata(sid))
-          && typeof window.openSessionConfigModal === 'function') {
+      const backend = sid && sessionConfigSource(sessionConfigMetadata(sid));
+      if (backend && backend !== 'agy' && typeof window.openSessionConfigModal === 'function') {
         actions.push({
           label: 'Change for this session — Launch config...',
           run: () => window.openSessionConfigModal(sid),
@@ -78128,8 +78168,8 @@ function updateStatusBar(d, opts = {}) {
   }
   if (d.external_agent !== undefined) {
     // Accept any of the serialization forms we might see on the wire:
-    //   short:      "codex" | "claude-code" | "kimi" | "pi"
-    //   display:    "Codex" | "Claude Code" | "Kimi Code" | "Pi"
+    //   short:      "codex" | "claude-code" | "kimi" | "pi" | "agy"
+    //   display:    "Codex" | "Claude Code" | "Kimi Code" | "Pi" | "Antigravity"
     //   serde enum: "claude_code"
     // Normalize to the canonical short form used by the dropdown
     // <option value> attributes, then derive a pretty label from that.
@@ -78167,6 +78207,7 @@ function normalizeAgentId(raw) {
       v === 'kimicode' || v === 'kimi code' || v === 'moonshot') return 'kimi';
   if (v === 'pi' || v === 'pi-coding-agent' || v === 'pi_coding_agent' ||
       v === 'pi coding agent') return 'pi';
+  if (v === 'agy' || v === 'antigravity' || v === 'antigravity-cli' || v === 'antigravity cli') return 'agy';
   return '';
 }
 
@@ -78176,7 +78217,26 @@ function prettyAgentName(shortId) {
     'claude-code': 'Claude Code',
     'kimi': 'Kimi Code',
     'pi': 'Pi',
+    'agy': 'Antigravity',
   }[shortId] || shortId;
+}
+
+// A wrapper can be the only transcript (e.g. Antigravity). Attribute
+// its work to the backend while keeping source + session_id unchanged
+// for opening, searching, and deleting the Intendant log.
+function sessionAgentId(session) {
+  return normalizeAgentId(session?.backend_source || session?.backendSource)
+    || normalizeAgentId(session?.source)
+    || session?.source || 'intendant';
+}
+
+function sessionAgentLabel(session) {
+  const agent = sessionAgentId(session);
+  if (agent !== (session.source || 'intendant')) {
+    return session.backend_source_label || session.backendSourceLabel || prettyAgentName(agent);
+  }
+  return session.source_label || session.sourceLabel ||
+    (agent === 'intendant' ? 'Intendant' : prettyAgentName(agent));
 }
 
 function normalizeAutonomyLabel(raw) {
@@ -80853,6 +80913,7 @@ async function accessDecideEnrollment(fingerprint, approve, roleId) {
    manage-gated fetch (`accessConnectFetchClaimCode`), pulled only on an
    explicit reveal click. */
 let accessConnectStatus = null;
+let phoneConnectRefresh;
 
 async function refreshAccessConnectStatus(options = {}) {
   try {
@@ -80865,6 +80926,11 @@ async function refreshAccessConnectStatus(options = {}) {
     const payload = resp.body;
     const changed = JSON.stringify(payload) !== JSON.stringify(accessConnectStatus);
     accessConnectStatus = payload;
+    clearTimeout(phoneConnectRefresh);
+    if (payload?.phone_service && payload.configured && !payload.registered && paneIsVisible('access')) {
+      phoneConnectRefresh = setTimeout(() => refreshAccessConnectStatus({silent: true}),
+        payload.last_error ? 10000 : 1000);
+    }
     if (changed) renderAccessAdminSummaries();
     return payload;
   } catch (err) {
@@ -80931,7 +80997,7 @@ async function accessConnectSetEnabled(enabled, rendezvousUrl) {
     const data = resp.body;
     if (!resp.ok) throw new Error(data?.error || `request failed (${resp.status})`);
     showControlToast?.('success', enabled
-      ? 'Connect enabled — this daemon is registering with the rendezvous'
+      ? 'Connecting…'
       : 'Connect disabled');
   } catch (err) {
     showControlToast?.('error', err?.message || 'Connect config change failed');
@@ -84677,6 +84743,25 @@ function renderAccessConnectCard() {
   if (!mount) return;
   mount.innerHTML = '';
   const status = accessConnectStatus;
+  // Native phone pairing does not use the account-link ceremony.
+  const toggle = document.getElementById('phone-connect-toggle');
+  const label = document.getElementById('phone-connect-state');
+  toggle.hidden = label.hidden = !status?.phone_service;
+  if (status?.phone_service) {
+    toggle.textContent = status.configured ? 'Turn off Connect' : 'Turn on Connect';
+    toggle.disabled = status.env_forced || !daemonApi.availability('api_access_connect_config').ok;
+    toggle.onclick = async () => {
+      toggle.disabled = true;
+      await accessConnectSetEnabled(!status.configured, status.rendezvous_url);
+      if (toggle.isConnected) toggle.disabled = status.env_forced || !daemonApi.availability('api_access_connect_config').ok;
+    };
+    label.textContent = !status.configured
+      ? 'Local pairing only. Turn on Connect to pair and use your phone over mobile data.'
+      : status.registered ? 'Connect is on. You can pair over mobile data or Wi-Fi.'
+      : status.last_error ? 'Connect is unavailable. Check your internet connection or pair locally.'
+      : 'Connecting… You can also pair locally.';
+    return;
+  }
   // Older daemon or a principal without AccessInspect: stay invisible.
   if (!status || typeof status !== 'object') return;
   if (accessConnectRevealed) {
@@ -86342,6 +86427,15 @@ function setShellHost(hostId) {
     el('status').textContent = 'Preparing a private connection…';
     el('ip').disabled = true;
     try {
+      // The first click can arrive while the host is still registering.
+      // Give Connect a chance before offering a local-only QR.
+      if (allow_relay && accessConnectStatus?.phone_service && accessConnectStatus.configured) {
+        for (let i = 0; i < 12 && !accessConnectStatus.registered && !accessConnectStatus.last_error; i++) {
+          el('status').textContent = 'Connecting…';
+          await new Promise(resolve => setTimeout(resolve, 500));
+          if (serial !== generation) return;
+        }
+      }
       const data = await request({action:'start', ip, allow_relay});
       if (serial !== generation) {
         request({action:'cancel', id:data.id}).catch(() => {});
@@ -98525,6 +98619,13 @@ function agendaStartExecutionSummary(mode) {
   return `${execution} · supervised, normal approvals`;
 }
 
+// All three executor pickers share the parity-tested New Session menu.
+// Availability is checked at launch, which can be on a later date.
+function agendaBackendOptions(defaultLabel = 'Daemon default') {
+  return Array.from(document.getElementById('new-session-agent').options,
+    option => [option.value, option.value ? option.textContent : defaultLabel]);
+}
+
 // The sheet's per-backend config vocabulary, from the daemon's served
 // settings (derive-don't-mirror: codex models/efforts come from the
 // settings payload, kimi models from the daemon-learned catalog on the
@@ -98588,6 +98689,11 @@ function agendaStartBackendConfig(settings, backendOverride) {
   if (backend === 'internal') {
     return { backend: 'internal', label: 'Internal agent' };
   }
+  if (backend === 'pi') {
+    // Preserve existing manifest pins even without a model picker.
+    return { backend, label: 'Pi', modelKey: 'pi_model', effortKey: 'pi_thinking' };
+  }
+  if (normalizeAgentId(backend)) return { backend, label: prettyAgentName(backend) };
   return { backend: '', label: 'Internal agent' };
 }
 
@@ -98696,10 +98802,7 @@ function agendaOpenStartSheet(itemId, anchor) {
   // DAEMON defaults (fetched fresh on open), with honest provenance —
   // an untouched select inherits ("daemon default (max)") and sends
   // nothing; an explicit pick is recorded on the manifest and applied.
-  // The Backend select uses the AgentLaunchConfig vocabulary the daemon
-  // documents ("internal", "codex", "claude-code", "kimi"); picking one
-  // explicitly pins the reviewed backend on the manifest. Pi is launchable
-  // as the daemon default but has no model catalog wired here yet.
+  // An explicit backend choice pins the executor on the manifest.
   const config = agendaStartSheetEl('div', 'ags-config');
   panel.appendChild(config);
   const configState = { spec: null, backendSel: null, modelSel: null, effortSel: null, backendOverride: '' };
@@ -98742,13 +98845,7 @@ function agendaOpenStartSheet(itemId, anchor) {
       config.appendChild(row);
       return select;
     };
-    const backendOptions = [['', `Daemon default (${dfltSpec.label})`]];
-    for (const [value, text] of [
-      ['internal', 'Internal agent'], ['codex', 'Codex'],
-      ['claude-code', 'Claude Code'], ['kimi', 'Kimi Code'],
-    ]) {
-      backendOptions.push([value, text]);
-    }
+    const backendOptions = agendaBackendOptions(`Daemon default (${dfltSpec.label})`);
     configState.backendSel = addSelect('Backend', 'ags-config-backend',
       backendOptions, configState.backendOverride);
     configState.backendSel.addEventListener('change', () => {
@@ -98760,7 +98857,7 @@ function agendaOpenStartSheet(itemId, anchor) {
         'Model and provider follow the daemon’s native configuration.'));
       return;
     }
-    if (!spec.modelKey) return;
+    if (!spec.models) return;
     const inheritLabel = (defaultValue) => defaultValue
       ? `Daemon default (${defaultValue})` : 'Daemon default (backend default)';
     const modelValues = [...spec.models];
@@ -99398,15 +99495,14 @@ function agendaOpenAutomationSheet(anchor, preselect) {
       config.appendChild(row);
       return select;
     };
-    const backendOptions = [['', 'Daemon default'], ['internal', 'Internal agent'],
-      ['claude-code', 'Claude Code'], ['codex', 'Codex'], ['kimi', 'Kimi Code']];
+    const backendOptions = agendaBackendOptions();
     configState.backendSel = addSelect('Backend', 'agsx-config-backend',
       backendOptions, configState.backendOverride);
     configState.backendSel.addEventListener('change', () => {
       configState.backendOverride = configState.backendSel.value;
       renderConfigControls();
     });
-    if (spec.backend && spec.backend !== 'internal') {
+    if (spec.models) {
       const modelOptions = [['', 'Daemon default']]
         .concat((spec.models || []).map((m) => [m, m]));
       configState.modelSel = addSelect('Model', 'agsx-config-model', modelOptions, spec.model || '');
@@ -103741,13 +103837,11 @@ function agendaSchedExecutorRowsHtml() {
     return `<span class="ag2-sheet-k">${escapeHtml(label)}</span>
       <select data-sheet="${key}" id="${id}" aria-label="${escapeHtml(label)}">${rows.join('')}</select>`;
   };
-  const backendRow = select('execBackend', 'ag2-sched-backend', withCurrent([
-    ['', 'Daemon default'], ['internal', 'Internal agent'],
-    ['claude-code', 'Claude Code'], ['codex', 'Codex'], ['kimi', 'Kimi Code'],
-  ], s.execBackend), s.execBackend, 'Executor');
+  const backendRow = select('execBackend', 'ag2-sched-backend',
+    withCurrent(agendaBackendOptions(), s.execBackend), s.execBackend, 'Executor');
   let modelRows = '';
-  if (s.execBackend && s.execBackend !== 'internal') {
-    const spec = agendaStartBackendConfig(settings || {}, s.execBackend);
+  const spec = agendaStartBackendConfig(settings || {}, s.execBackend);
+  if (s.execBackend && (spec.models || s.execModel || s.execEffort)) {
     const models = withCurrent(
       [['', 'Daemon default']].concat((spec.models || []).map((m) => [m, m])), s.execModel);
     const efforts = withCurrent(
@@ -103814,8 +103908,8 @@ async function agendaSchedConfirm(button) {
   if (s.execBackend) execConfig.agent = s.execBackend;
   if (s.execBackend && s.execBackend !== 'internal') {
     const spec = agendaStartBackendConfig(agendaStartSheetSettings || {}, s.execBackend);
-    if (s.execModel) execConfig[spec.modelKey] = s.execModel;
-    if (s.execEffort) execConfig[spec.effortKey] = s.execEffort;
+    if (s.execModel && spec.modelKey) execConfig[spec.modelKey] = s.execModel;
+    if (s.execEffort && spec.effortKey) execConfig[spec.effortKey] = s.execEffort;
   }
   if (Object.keys(execConfig).length) params.agent_config = execConfig;
   if (button) button.disabled = true;
@@ -125722,6 +125816,9 @@ async function loadSettings() {
     document.getElementById('set-claude-command').value = d.claude_command || 'claude';
     document.getElementById('set-kimi-command').value = d.kimi_command || 'kimi';
     document.getElementById('set-pi-command').value = d.pi_command || 'pi';
+    document.getElementById('set-agy-command').value = d.agy_command || 'agy';
+    document.getElementById('set-agy-model').value = d.agy_model || '';
+    document.getElementById('set-agy-sandbox').checked = !!d.agy_sandbox;
     document.getElementById('set-codex-service-tier').value = normalizeCodexServiceTier(d.codex_service_tier || '');
     controlCodexConfig = {
       command: d.codex_command || 'codex',
@@ -125913,6 +126010,9 @@ async function saveSettings() {
     pi_thinking: selectedPiThinking,
     pi_allowed_tools: selectedPiAllowedTools,
     pi_allowed_tools_cleared: selectedPiAllowedTools === null,
+    agy_command: g('set-agy-command').value.trim() || 'agy',
+    agy_model: g('set-agy-model').value.trim(),
+    agy_sandbox: g('set-agy-sandbox').checked,
   };
   let settingsSaved = false;
   try {
@@ -125988,6 +126088,7 @@ async function saveSettings() {
   newSessionKimiGlobalSwarmMode = selectedKimiSwarmMode;
   newSessionKimiGlobalAllowedTools = selectedKimiAllowedTools;
   newSessionAgentCommands.pi = selectedPiCommand;
+  newSessionAgentCommands.agy = payload.agy_command;
   newSessionPiGlobalModel = selectedPiModel;
   newSessionPiGlobalThinking = selectedPiThinking;
   newSessionPiGlobalAllowedTools = selectedPiAllowedTools;
@@ -126045,10 +126146,8 @@ async function saveSettings() {
   dispatchControlMsg({ action: 'set_kimi_plan_mode', enabled: selectedKimiPlanMode });
   dispatchControlMsg({ action: 'set_kimi_swarm_mode', enabled: selectedKimiSwarmMode });
   dispatchControlMsg({ action: 'set_kimi_allowed_tools', tools: selectedKimiAllowedTools });
-  // Pi has no daemon-wide config mirror by design. The POST above persists
-  // `[agent.pi]` for new sessions and as the base beneath reattached session
-  // overlays; active Pi sessions expose model and thinking through their
-  // per-session Configure controls.
+  // Pi and Antigravity read their launch defaults from the persisted
+  // project config on next attach. Neither has a daemon-wide mirror.
   // The save may have recomputed the live write-grant set (extra grants
   // resolve and dedup daemon-side) — re-pull just this card's view so
   // "where it can write" stays truthful.
@@ -126723,10 +126822,9 @@ function summarizeSessionUsage(sessions) {
 }
 
 function agentUsageKey(session) {
-  const source = (session && session.source) || 'intendant';
+  const source = sessionAgentId(session);
   if (source === 'claude-code') return 'claude';
-  if (source === 'codex' || source === 'kimi' || source === 'pi' || source === 'intendant') return source;
-  return 'other';
+  return source === 'intendant' ? source : normalizeAgentId(source) || 'other';
 }
 
 function agentUsageLabel(key) {
@@ -126735,6 +126833,7 @@ function agentUsageLabel(key) {
     claude: 'Claude Code',
     kimi: 'Kimi Code',
     pi: 'Pi',
+    agy: 'Antigravity',
     intendant: 'Intendant Internal',
     other: 'Other',
   }[key] || key;
@@ -126778,7 +126877,7 @@ function addEntryToAgentUsageBucket(bucket, sessionId, entry) {
 }
 
 function summarizeUsageByAgent(sessions) {
-  const order = ['codex', 'claude', 'kimi', 'pi', 'intendant', 'other'];
+  const order = ['codex', 'claude', 'kimi', 'pi', 'agy', 'intendant', 'other'];
   const periods = [
     { key: 'today', label: 'Today' },
     { key: 'week', label: 'Last 7 Days' },
@@ -126837,6 +126936,7 @@ function tokenActivityAgentLabel(key) {
     claude: 'Claude',
     kimi: 'Kimi',
     pi: 'Pi',
+    agy: 'Antigravity',
     intendant: 'Intendant',
     other: 'Other',
   }[key] || key;
@@ -127675,7 +127775,7 @@ const UI2_BY_MODEL_CARD_LIMIT = 8;
 
 // Session-source chip for a model card. Honest labels only: the corpus
 // knows which backend ran a session (source), not which live role
-// (main/presence) a model played — so the chip says native/codex/claude/kimi/pi,
+// (main/presence) a model played — so the chip names the agent,
 // never a role the data can't prove.
 function ui2ModelSourceChipHtml(bucket) {
   const sources = Array.from(bucket.sources);
@@ -127686,6 +127786,7 @@ function ui2ModelSourceChipHtml(bucket) {
     claude: 'claude code',
     kimi: 'kimi code',
     pi: 'pi',
+    agy: 'antigravity',
     other: 'other',
     mixed: 'mixed',
   }[key] || key;
@@ -128330,24 +128431,25 @@ function ui2SettingsBuild() {
     }
 
     // External agent → "Managed backend" with a segmented proxy over the
-    // existing select, daemon-wide model defaults for both backends, and an
+    // existing select, daemon-wide model defaults, and an
     // Advanced fold for binaries and tier.
     const ext = cardOf('settings-external-agent-heading');
     if (ext) {
       panes.providers.appendChild(ext);
-      const seg = ui2SettingsSegProxy('set-external-agent', [
-        { value: '', label: 'Native', note: 'Intendant’s internal agent loop' },
-        { value: 'codex', label: 'Codex', note: 'Supervise OpenAI Codex as the backend' },
-        { value: 'claude-code', label: 'Claude Code', note: 'Supervise Claude Code as the backend' },
-        { value: 'kimi', label: 'Kimi Code', note: 'Supervise Moonshot AI Kimi Code as the backend' },
-        { value: 'pi', label: 'Pi', note: 'Supervise Pi RPC as the backend' },
-      ], 'Managed backend');
+      // The server's parity test checks the select against AgentBackend.
+      // Derive the visible buttons from it so a new agent can't go missing.
+      const choices = Array.from(document.getElementById('set-external-agent').options, option => ({
+        value: option.value,
+        label: option.value ? prettyAgentName(option.value) : 'Native',
+        note: option.value ? option.textContent : 'Intendant’s internal agent loop',
+      }));
+      const seg = ui2SettingsSegProxy('set-external-agent', choices, 'Managed backend');
       if (seg) {
         const carrier = document.getElementById('set-external-agent').closest('.settings-row');
         carrier.parentNode.insertBefore(seg, carrier);
       }
       ui2SettingsFoldRows(ext, 'Binaries & service tier', [
-        'set-codex-command', 'set-codex-managed-command', 'set-claude-command', 'set-kimi-command', 'set-pi-command', 'set-codex-service-tier',
+        'set-codex-command', 'set-codex-managed-command', 'set-claude-command', 'set-kimi-command', 'set-pi-command', 'set-agy-command', 'set-codex-service-tier',
       ]);
       const link = ui2SettingsEl('p', 'settings-note ui2-crosslink');
       link.innerHTML = 'Advanced live controls — sandbox, approval policy, allowed tools, and thread actions — are in <a href="#activity/control">Activity → Control</a>.';
@@ -135868,6 +135970,7 @@ function setNewSessionAgentDefaults(settings) {
     'claude-code': settings.claude_command || 'claude',
     kimi: settings.kimi_command || 'kimi',
     pi: settings.pi_command || 'pi',
+    agy: settings.agy_command || 'agy',
   };
   newSessionCodexManagedContext =
     settings.codex_managed_context === 'managed' ? 'managed' : 'vanilla';
@@ -135919,6 +136022,7 @@ function commandDefaultForNewSessionAgent(agentId) {
     'claude-code': 'claude',
     kimi: 'kimi',
     pi: 'pi',
+    agy: 'agy',
   }[agentId] || '');
 }
 
@@ -136225,7 +136329,7 @@ function newSessionUnfueledActions() {
 // link lands on that card); .env and vault leases stay as secondary paths.
 const NEW_SESSION_UNFUELED_MESSAGE =
   'No model credentials for the internal agent yet — add a key in Settings → API Keys (applies immediately, no restart). ' +
-  'A .env key on the daemon or a vault credential lease works too; external agents (Codex, Claude Code, Kimi Code, Pi) sign in with their own accounts.';
+  'A .env key on the daemon or a vault credential lease works too; external agents sign in with their own accounts.';
 
 // ── Projectless preflight ──
 // A daemon launched outside any project reports project_root: null and has
@@ -138997,7 +139101,7 @@ function sessionsAggregateCostTile(totalCost, loading) {
 function renderSessionsAggregate(sessions, el) {
   if (!el) return;
   const totalSessions = sessions.length;
-  const externalSessions = sessions.filter(s => (s.source || 'intendant') !== 'intendant').length;
+  const externalSessions = sessions.filter(s => sessionAgentId(s) !== 'intendant').length;
   const detailsLoading = sessions.some(s => s && s.partial === true);
   const totalTokens = sessions.reduce((sum, s) => sum + (s.total_tokens || 0), 0);
   const totalInput = sessions.reduce((sum, s) => sum + (s.prompt_tokens || 0), 0);
@@ -139325,12 +139429,13 @@ function collectSessionsListMatches(sessions, options, ctx) {
     // Cheap filters first; sessionConfigMetadata (object merges per row)
     // only runs for rows that survive them.
     if (!sessionMatchesProjectFilter(s, projectFilter)) continue;
-    if (!sessionMatchesSourceFilter(source, sourceFilter)) continue;
+    const agent = sessionAgentId(s);
+    if (!sessionMatchesSourceFilter(agent, sourceFilter)) continue;
     if (!sessionMatchesStatusFilter(displayStatus, statusFilter)) continue;
     // Union with the message lane (flagged): a row whose messages match
     // stays visible even when the metadata haystack misses the query.
     const msgHit = ctx.msgSearch ? sessionMessageSearchHitFor(source, s.session_id) : null;
-    if (!sessionMatchesSearch(s, query, displayStatus, source, shortId, isCurrent) && !msgHit) continue;
+    if (!sessionMatchesSearch(s, query, displayStatus, agent, shortId, isCurrent) && !msgHit) continue;
     const logHit = ctx.deepSearchOnly ? sessionDeepSearchHit(s, source) : null;
     if (ctx.deepSearchActive && !logHit) continue;
     if (ctx.hideSubagents && sessionRelationshipKindForRow(s) === 'subagent') {
@@ -139795,23 +139900,13 @@ function buildSessionCard(m, derived, ctx) {
   top.appendChild(statusEl);
 
   const sourceEl = document.createElement('span');
-  sourceEl.className = 'ui-badge sc-source' + (isExternal ? '' : ' local');
-  sourceEl.textContent = isExternal
-    ? (
-      s.source_label ||
-      s.sourceLabel ||
-      s.backend_source_label ||
-      s.backendSourceLabel ||
-      prettyAgentName(source) ||
-      source
-    )
-    : (s.source_label || s.sourceLabel || 'Intendant');
+  const agent = sessionAgentId(s);
+  sourceEl.className = 'ui-badge sc-source' + (agent === 'intendant' ? ' local' : '');
+  sourceEl.textContent = sessionAgentLabel(s);
   if (!isExternal && hasExternalBackend && backendSource && backendSource !== 'intendant') {
     sourceEl.title = `${prettyAgentName(backendSource) || backendSource} backend`;
   }
-  // Badge tint is CSS-keyed off the normalized source id (native=iris,
-  // codex=neutral, claude-code=amber, kimi=sky; Pi uses the external default).
-  sourceEl.dataset.src = source;
+  sourceEl.dataset.src = agent;
   top.appendChild(sourceEl);
 
   if (rowIsPartial) {
@@ -142203,12 +142298,11 @@ function renderSessionDetailTitle(session) {
   const titleEl = document.getElementById('session-detail-title');
   if (!titleEl || !session) return;
   const sessionId = session.session_id || session.resume_id || '';
-  const source = session.source || 'intendant';
   const sessionName = compactSessionText(session.name);
   const task = compactSessionText(session.task);
   const isResident = session.role === 'resident' || session.status === 'resident';
   const primaryText = sessionName || task || (isResident ? 'Daemon session' : 'Untitled session');
-  const sourceLabel = session.source_label || (source === 'intendant' ? 'Intendant' : prettyAgentName(source) || source);
+  const sourceLabel = sessionAgentLabel(session);
   const titleKindLabel = sessionName ? 'name' : task ? 'initial' : isResident ? 'resident' : 'untitled';
   const titleKindHelp = sessionName
     ? 'User-assigned session name'
@@ -143810,10 +143904,11 @@ function sessionMessageSearchParams() {
   // Source filter: concrete ids ride the API's `source` csv; the synthetic
   // 'external' value has no server vocabulary, so it widens to 'all' and
   // the client-side sessionMatchesSourceFilter pass keeps the honest set.
+  // Antigravity only has an Intendant log, so request that index shard.
   const sourceFilter = sessionSourceFilterValue();
   const source = (!sourceFilter.length || sourceFilter.includes('external'))
     ? 'all'
-    : sourceFilter.join(',');
+    : [...new Set(sourceFilter.map(id => id === 'agy' ? 'intendant' : id))].join(',');
   return {
     q: query,
     source,

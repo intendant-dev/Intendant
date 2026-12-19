@@ -254,7 +254,7 @@ html.ui-v2 #tab-settings .ui2-seg-btn.is-accent {
   box-shadow: inset 0 0 0 1px rgba(var(--iris-rgb), .3);
 }
 /* full-width choice segments (managed backend) */
-html.ui-v2 #tab-settings .ui2-seg-wide { display: flex; width: 100%; margin: 12px 0 2px; }
+html.ui-v2 #tab-settings .ui2-seg-wide { display: flex; flex-wrap: wrap; width: 100%; margin: 12px 0 2px; }
 html.ui-v2 #tab-settings .ui2-seg-wide .ui2-seg-btn { flex: 1; padding: 9px 13px; }
 /* labeled seg row (Live voice) */
 html.ui-v2 #tab-settings .ui2-seg-row {

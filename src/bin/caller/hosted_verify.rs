@@ -2399,7 +2399,9 @@ pub(crate) async fn check_once() {
 
 async fn check_once_inner() {
     let status = crate::connect_rendezvous::status_snapshot();
-    if !status.configured {
+    // The phone relay serves no hosted web bundle. Keep its verdict
+    // unset. The explicit hosted-verify CLI still verifies any requested URL.
+    if !status.configured || status.phone_service() {
         note_connect_config(false, None);
         return;
     }

@@ -169,10 +169,11 @@ Intendant is a Rust workspace. At minimum you need:
   `cargo install wasm-pack --version 0.14.0 --locked` (the build
   auto-rebuilds stale browser WASM, see [WASM](#wasm-builds-automatically))
 - **ffmpeg** — display recording and software H.264 encoding
-- Provider **credentials** — an API key in `.env` for at least one of OpenAI,
-  Anthropic, or Gemini; an Intendant-owned ChatGPT login; or nothing on disk at
-  all, because an authorized daemon can run on
-  [vault leases](./credential-custody.md)
+- **Native sessions** use an OpenAI, Anthropic, or Gemini API key in `.env`,
+  an Intendant-owned ChatGPT login, or [vault leases](./credential-custody.md).
+- **External agents** can use their own login. For
+  [Antigravity CLI](./external-agent-orchestration.md#antigravity-cli), sign
+  in once with `agy` on the daemon host before running `intendant --agent agy "task"`.
 
 Platform-specific runtime dependencies (display capture, input injection, audio
 routing) are best installed with the setup script for your OS.
@@ -712,7 +713,7 @@ value is missing.
 | `--mtls-ca` | `<path>` | PEM CA bundle for `--mtls` client certificate verification |
 | `--transcription` | — | Enable server-side speech transcription (overrides `[transcription] enabled`) |
 | `--record-display` | `<id>` | Record an existing X11 display, e.g. `50` for `:50` (repeatable) |
-| `--agent` | `<backend>` | Use an external coding-agent backend: `codex`, `claude-code`, `kimi`, or `pi` |
+| `--agent` | `<backend>` | Use an external coding-agent backend: `codex`, `claude-code`, `kimi`, `pi`, or `agy` |
 | `--advertise-url` | `<url>` | WebSocket URL to advertise to federation peers in this daemon's Agent Card (repeatable, preference order; overrides `[server.advertise]`) |
 | `--help`, `-h` | — | Print help and exit |
 | `--version`, `-V` | — | Print version + build provenance (package version, commit short SHA with `-dirty` marker, build timestamp, target triple) and exit. Also accepted by `intendant-runtime`; the daemon reports the same line as `daemon_version` in `intendant ctl status` |

@@ -1884,6 +1884,10 @@ async function runDashboardClaudeBillingSelfTests() {
   const appDir = path.resolve(__dirname, '..', 'static', 'app');
   const launch = fs.readFileSync(path.join(appDir, '40-session-launch.js'), 'utf8');
   const fresh = fs.readFileSync(path.join(appDir, '55b-session-launch.js'), 'utf8');
+  const actions = fs.readFileSync(path.join(appDir, '41-session-window-actions.js'), 'utf8');
+  const replay = fs.readFileSync(path.join(appDir, '57-sessions-replay.js'), 'utf8');
+  const usage = fs.readFileSync(path.join(appDir, '53-stats-settings.js'), 'utf8');
+  const agenda = fs.readFileSync(path.join(appDir, 'ui2-agenda.js'), 'utf8');
   const shell = fs.readFileSync(path.join(appDir, '20-shell.html'), 'utf8');
   const dialogs = fs.readFileSync(path.join(appDir, '21-access-dialogs.html'), 'utf8');
   const windowSource = fs.readFileSync(path.join(appDir, '39-session-windows.js'), 'utf8');
@@ -1903,6 +1907,10 @@ async function runDashboardClaudeBillingSelfTests() {
     sourceBetween(launch, 'function sessionConfigClaudeFormValues', 'function sessionConfigKimiFormValues'),
     sourceBetween(launch, 'function saveSessionConfigModal', 'window.openSessionConfigModal'),
     sourceBetween(launch, 'function restartSessionWindowAction', 'function attachSessionWindowAction'),
+    sourceBetween(actions, 'function normalizeAgentId', 'function normalizeAutonomyLabel'),
+    sourceBetween(replay, 'function resumeSession(', 'function showSessionDeleteStatus'),
+    sourceBetween(usage, 'function agentUsageKey(', 'function agentUsagePeriodBucket'),
+    sourceBetween(agenda, 'function agendaStartBackendConfig', 'function agendaPresentStartSheet'),
     sourceBetween(fresh, 'function onNewSessionClaudeAuthModeChange', 'function setNewSessionAgentDefaults'),
     sourceBetween(fresh, 'function commandDefaultForNewSessionAgent', 'function setNewSessionStartButtonPending'),
     sourceBetween(fresh, 'async function startNewSession', '// Reveal the optional branch-name input'),
@@ -1982,8 +1990,7 @@ async function runDashboardClaudeBillingSelfTests() {
     managedContextNormalizeSessionMeta: meta => meta,
     sessionConfigSource: meta => meta.source,
     sessionConfigCommand: meta => meta.agent_command || '',
-    prettyAgentName: source => source === 'claude-code' ? 'Claude Code' : source,
-    normalizeAgentId: value => ['codex', 'claude-code', 'kimi', 'pi'].includes(value) ? value : '',
+    focusSessionWindow: noop, stationRenderedPrimaryActive: () => false, routeTo: noop,
     normalizeOptionalCodexSandbox: value => value,
     normalizeOptionalCodexApprovalPolicy: value => value,
     normalizeContextArchiveModeOptional: value => value,
@@ -2049,16 +2056,41 @@ async function runDashboardClaudeBillingSelfTests() {
   sandbox.setClaudeAuthModeDefaults(modes);
   assert.strictEqual(newBilling.value, 'api-key', 'a settings refresh preserves a draft billing choice');
   get('new-session-input').value = 'Run a hermetic launch fixture';
-  for (const agent of ['claude-code', 'codex', 'internal', 'kimi', 'pi']) {
+  for (const agent of ['claude-code', 'codex', 'internal', 'kimi', 'pi', 'agy']) {
     get('new-session-agent').value = agent;
     sandbox.renderNewSessionAgentControls();
     assert.strictEqual(get('new-session-claude-auth-mode-wrap').classList.contains('hidden'), agent !== 'claude-code');
     await sandbox.startNewSession();
     const message = sent.pop();
     assert.strictEqual(message.action, 'create_session');
+    assert.strictEqual(message.agent, agent);
     assert.strictEqual(message.claude_auth_mode, agent === 'claude-code' ? 'api-key' : undefined);
     assert.ok(Object.keys(message).every(key => !/api_key|secret|token/.test(key)), 'only the mode travels to the daemon');
   }
+  // Real launcher, no Claude billing or Pi options on an Antigravity turn.
+  for (const name of ['agy', 'Antigravity', 'antigravity-cli', 'Antigravity CLI']) {
+    assert.strictEqual(sandbox.normalizeAgentId(name), 'agy');
+  }
+  assert.strictEqual(sandbox.normalizeAgentId('gemini'), '');
+  assert.strictEqual(get('new-session-agent-command').placeholder, 'agy');
+  get('new-session-agent-command').value = ' /opt/agy ';
+  await sandbox.startNewSession();
+  assert.deepStrictEqual(sent.pop(), {
+    action: 'create_session', task: get('new-session-input').value, agent: 'agy', agent_command: '/opt/agy',
+  });
+  const agy = {
+    session_id: 'wrapper', source: 'intendant', source_label: 'Intendant',
+    backend_session_id: 'thread', backend_source: 'agy',
+  };
+  assert.strictEqual(sandbox.sessionAgentLabel(agy), 'Antigravity');
+  assert.strictEqual(sandbox.agentUsageKey(agy), 'agy');
+  assert.strictEqual(sandbox.agendaStartBackendConfig({ external_agent: 'agy' }).label, 'Antigravity');
+  sandbox.resumeSession(agy);
+  assert.deepStrictEqual(sent.pop(), {
+    action: 'resume_session', source: 'agy', session_id: 'wrapper',
+    resume_id: 'thread', project_root: null, direct: true,
+  });
+  assert.strictEqual(agy.source, 'intendant', 'resume must preserve the wrapper transcript key');
   sandbox.newSessionConfiguredAgent = 'claude-code';
   get('new-session-agent').value = '';
   await sandbox.startNewSession();

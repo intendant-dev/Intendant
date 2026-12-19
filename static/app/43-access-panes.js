@@ -1094,6 +1094,25 @@ function renderAccessConnectCard() {
   if (!mount) return;
   mount.innerHTML = '';
   const status = accessConnectStatus;
+  // Native phone pairing does not use the account-link ceremony.
+  const toggle = document.getElementById('phone-connect-toggle');
+  const label = document.getElementById('phone-connect-state');
+  toggle.hidden = label.hidden = !status?.phone_service;
+  if (status?.phone_service) {
+    toggle.textContent = status.configured ? 'Turn off Connect' : 'Turn on Connect';
+    toggle.disabled = status.env_forced || !daemonApi.availability('api_access_connect_config').ok;
+    toggle.onclick = async () => {
+      toggle.disabled = true;
+      await accessConnectSetEnabled(!status.configured, status.rendezvous_url);
+      if (toggle.isConnected) toggle.disabled = status.env_forced || !daemonApi.availability('api_access_connect_config').ok;
+    };
+    label.textContent = !status.configured
+      ? 'Local pairing only. Turn on Connect to pair and use your phone over mobile data.'
+      : status.registered ? 'Connect is on. You can pair over mobile data or Wi-Fi.'
+      : status.last_error ? 'Connect is unavailable. Check your internet connection or pair locally.'
+      : 'Connecting… You can also pair locally.';
+    return;
+  }
   // Older daemon or a principal without AccessInspect: stay invisible.
   if (!status || typeof status !== 'object') return;
   if (accessConnectRevealed) {

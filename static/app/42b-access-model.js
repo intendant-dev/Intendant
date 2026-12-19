@@ -518,6 +518,7 @@ async function accessDecideEnrollment(fingerprint, approve, roleId) {
    manage-gated fetch (`accessConnectFetchClaimCode`), pulled only on an
    explicit reveal click. */
 let accessConnectStatus = null;
+let phoneConnectRefresh;
 
 async function refreshAccessConnectStatus(options = {}) {
   try {
@@ -530,6 +531,11 @@ async function refreshAccessConnectStatus(options = {}) {
     const payload = resp.body;
     const changed = JSON.stringify(payload) !== JSON.stringify(accessConnectStatus);
     accessConnectStatus = payload;
+    clearTimeout(phoneConnectRefresh);
+    if (payload?.phone_service && payload.configured && !payload.registered && paneIsVisible('access')) {
+      phoneConnectRefresh = setTimeout(() => refreshAccessConnectStatus({silent: true}),
+        payload.last_error ? 10000 : 1000);
+    }
     if (changed) renderAccessAdminSummaries();
     return payload;
   } catch (err) {
@@ -596,7 +602,7 @@ async function accessConnectSetEnabled(enabled, rendezvousUrl) {
     const data = resp.body;
     if (!resp.ok) throw new Error(data?.error || `request failed (${resp.status})`);
     showControlToast?.('success', enabled
-      ? 'Connect enabled — this daemon is registering with the rendezvous'
+      ? 'Connecting…'
       : 'Connect disabled');
   } catch (err) {
     showControlToast?.('error', err?.message || 'Connect config change failed');

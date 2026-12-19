@@ -98,10 +98,11 @@ function sessionMessageSearchParams() {
   // Source filter: concrete ids ride the API's `source` csv; the synthetic
   // 'external' value has no server vocabulary, so it widens to 'all' and
   // the client-side sessionMatchesSourceFilter pass keeps the honest set.
+  // Antigravity only has an Intendant log, so request that index shard.
   const sourceFilter = sessionSourceFilterValue();
   const source = (!sourceFilter.length || sourceFilter.includes('external'))
     ? 'all'
-    : sourceFilter.join(',');
+    : [...new Set(sourceFilter.map(id => id === 'agy' ? 'intendant' : id))].join(',');
   return {
     q: query,
     source,

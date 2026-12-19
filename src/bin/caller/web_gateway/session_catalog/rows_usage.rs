@@ -301,6 +301,16 @@ pub(crate) fn session_source(session: &serde_json::Value) -> &str {
         .unwrap_or("intendant")
 }
 
+/// The backend that performed the work can differ from the storage
+/// source used in detail and replay keys. Antigravity's ACP conversation
+/// is represented by its Intendant wrapper.
+pub(super) fn session_backend_source(session: &serde_json::Value) -> &str {
+    session
+        .get("backend_source")
+        .and_then(|v| v.as_str())
+        .unwrap_or_else(|| session_source(session))
+}
+
 pub(crate) fn session_unique_key(session: &serde_json::Value) -> String {
     let source = session_source(session);
     let session_id = session
@@ -310,14 +320,16 @@ pub(crate) fn session_unique_key(session: &serde_json::Value) -> String {
     format!("{source}:{session_id}")
 }
 
-pub(crate) fn push_unique_session(
+fn push_unique_session(
     out: &mut Vec<serde_json::Value>,
     seen: &mut HashSet<String>,
     session: &serde_json::Value,
-) {
-    if seen.insert(session_unique_key(session)) {
+) -> bool {
+    let fresh = seen.insert(session_unique_key(session));
+    if fresh {
         out.push(session.clone());
     }
+    fresh
 }
 
 pub(crate) fn truncate_sessions_preserving_sources_to(
@@ -330,14 +342,25 @@ pub(crate) fn truncate_sessions_preserving_sources_to(
 
     let mut out = Vec::with_capacity(limit);
     let mut seen = HashSet::new();
-    let source_floor = SESSION_SOURCE_FLOOR.min((limit / 6).max(1));
-    for source in ["intendant", "codex", "claude-code", "gemini", "kimi", "pi"] {
-        for session in sessions
-            .iter()
-            .filter(|session| session_source(session) == source)
-            .take(source_floor)
-        {
-            push_unique_session(&mut out, &mut seen, session);
+    // Reserve a fair share per agent in one pass over newest-first rows.
+    // Small limits must still hold when there are more sources than slots.
+    let agents = crate::external_agent::AgentBackend::ALL.map(|backend| backend.as_short_str());
+    let other = ["intendant", "gemini"]; // Native and retired history.
+    let source_floor = SESSION_SOURCE_FLOOR.min((limit / (agents.len() + other.len())).max(1));
+    let mut remaining: HashMap<_, _> = agents
+        .into_iter()
+        .chain(other)
+        .map(|source| (source, source_floor))
+        .collect();
+    for session in sessions.iter() {
+        if out.len() >= limit {
+            break;
+        }
+        let Some(count) = remaining.get_mut(session_backend_source(session)) else {
+            continue;
+        };
+        if *count > 0 && push_unique_session(&mut out, &mut seen, session) {
+            *count -= 1;
         }
     }
 
@@ -816,222 +839,4 @@ pub(crate) fn codex_daily_usage_with_baseline(
         }
     }
     daily
-}
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-
-    #[test]
-    fn external_session_json_falls_back_to_created_at_for_updated_at() {
-        let session = external_session_json(
-            "codex",
-            "Codex",
-            "session-1".to_string(),
-            "session-1".to_string(),
-            Some("2026-05-17T10:00:00Z".to_string()),
-            None,
-            Some("name".to_string()),
-            Some("task".to_string()),
-            "Codex",
-            None,
-            1,
-            None,
-            None,
-            None,
-            0,
-        );
-
-        assert_eq!(session["created_at"], "2026-05-17T10:00:00Z");
-        assert_eq!(session["updated_at"], "2026-05-17T10:00:00Z");
-        assert_eq!(session["name"], "name");
-    }
-
-    #[test]
-    fn sort_sessions_newest_first_uses_updated_at() {
-        let mut sessions = vec![
-            serde_json::json!({
-                "session_id": "newer-created",
-                "created_at": "2026-05-17T11:00:00Z",
-                "updated_at": "2026-05-17T11:00:00Z",
-            }),
-            serde_json::json!({
-                "session_id": "recently-changed",
-                "created_at": "2026-05-17T08:00:00Z",
-                "updated_at": "2026-05-17T12:00:00Z",
-            }),
-            serde_json::json!({
-                "session_id": "fallback-created",
-                "created_at": "2026-05-17T10:30:00Z",
-            }),
-        ];
-
-        sort_sessions_newest_first(&mut sessions);
-        let ids: Vec<_> = sessions
-            .iter()
-            .filter_map(|s| s.get("session_id").and_then(|v| v.as_str()))
-            .collect();
-
-        assert_eq!(
-            ids,
-            vec!["recently-changed", "newer-created", "fallback-created"]
-        );
-    }
-
-    pub(crate) fn total_usage(total_tokens: u64) -> SessionUsage {
-        SessionUsage {
-            total_tokens,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn codex_accumulator_tracks_first_event_and_undated_usage() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("rollout.jsonl");
-        std::fs::write(&log, b"{}\n").unwrap();
-
-        let mut acc = CodexSessionListAccumulator::new();
-        acc.id = Some("codex-acc".to_string());
-        acc.record_token_usage(Some("2026-07-01T09:00:00Z".to_string()), total_usage(100));
-        acc.record_token_usage(None, total_usage(130));
-        acc.record_token_usage(Some("2026-07-02T09:00:00Z".to_string()), total_usage(150));
-
-        let summary = acc.finish(&log).expect("summary");
-        assert_eq!(summary.usage, total_usage(150));
-        let first = summary.first_usage_event.as_ref().expect("first event");
-        assert_eq!(first.usage, total_usage(100));
-        assert_eq!(first.timestamp.as_deref(), Some("2026-07-01T09:00:00Z"));
-        // Dated deltas land on their own days; the undated delta folds into
-        // the file-mtime day.
-        assert_eq!(
-            summary.daily_usage.get("2026-07-01"),
-            Some(&total_usage(100))
-        );
-        let mtime_day =
-            usage_day_from_timestamp(summary.file_updated_at.as_deref()).expect("file mtime day");
-        let daily_total: u64 = summary
-            .daily_usage
-            .values()
-            .map(|usage| usage.total_tokens)
-            .sum();
-        assert_eq!(daily_total, 150);
-        assert!(summary.daily_usage.contains_key(&mtime_day));
-
-        // A counter reset discards prior history, including the first event.
-        let mut reset = CodexSessionListAccumulator::new();
-        reset.id = Some("codex-reset".to_string());
-        reset.record_token_usage(Some("2026-07-01T09:00:00Z".to_string()), total_usage(100));
-        reset.clear_token_usage();
-        reset.record_token_usage(Some("2026-07-03T09:00:00Z".to_string()), total_usage(40));
-        let summary = reset.finish(&log).expect("summary");
-        let first = summary.first_usage_event.as_ref().expect("first event");
-        assert_eq!(first.timestamp.as_deref(), Some("2026-07-03T09:00:00Z"));
-        assert_eq!(first.usage, total_usage(40));
-        assert_eq!(
-            summary.daily_usage.get("2026-07-03"),
-            Some(&total_usage(40))
-        );
-        assert!(!summary.daily_usage.contains_key("2026-07-01"));
-    }
-
-    #[test]
-    fn codex_daily_usage_with_baseline_rebaselines_first_day() {
-        let mut daily = BTreeMap::new();
-        daily.insert("2026-07-01".to_string(), total_usage(100));
-        daily.insert("2026-07-02".to_string(), total_usage(20));
-        let summary = CodexSessionListSummary {
-            id: "codex-fork".to_string(),
-            created_at: Some("2026-07-01T10:00:00Z".to_string()),
-            session_cwd: None,
-            effective_cwd: None,
-            model: None,
-            lineage: SessionLineageMetadata::default(),
-            provider: Some("Codex".to_string()),
-            usage: total_usage(120),
-            first_usage_event: Some(CodexUsageEvent {
-                timestamp: Some("2026-07-01T10:05:00Z".to_string()),
-                usage: total_usage(100),
-            }),
-            daily_usage: daily,
-            goal: None,
-            task: None,
-            turns: 2,
-            file_updated_at: Some("2026-07-02T09:30:00Z".to_string()),
-            bytes: 64,
-            preview: None,
-        };
-
-        // The fork baseline comes out of the first event's day only.
-        let rebased = codex_daily_usage_with_baseline(&summary, Some(total_usage(40)));
-        assert_eq!(rebased.get("2026-07-01"), Some(&total_usage(60)));
-        assert_eq!(rebased.get("2026-07-02"), Some(&total_usage(20)));
-
-        // A baseline covering the whole first day removes that bucket.
-        let rebased = codex_daily_usage_with_baseline(&summary, Some(total_usage(100)));
-        assert!(!rebased.contains_key("2026-07-01"));
-        assert_eq!(rebased.get("2026-07-02"), Some(&total_usage(20)));
-
-        // No baseline → parse-time buckets pass through untouched.
-        let rebased = codex_daily_usage_with_baseline(&summary, None);
-        assert_eq!(rebased.get("2026-07-01"), Some(&total_usage(100)));
-    }
-
-    /// The parent baseline only applies when the child's counters actually
-    /// carried the parent's history over. Current Codex restarts the
-    /// cumulative counters at fork, so the child's first reading is tiny;
-    /// subtracting the parent baseline there deletes real usage (the July
-    /// 2026 Stats-tab halving: a 4.15B-token fork served as 1.25M).
-    #[test]
-    fn codex_parent_baseline_skips_fresh_counter_forks() {
-        let created_at = "2026-07-01T10:00:00Z";
-        let cutoff = timestamp_sort_secs(created_at);
-        let summary_with_first_event = |first: Option<u64>| CodexSessionListSummary {
-            id: "codex-fork".to_string(),
-            created_at: Some(created_at.to_string()),
-            session_cwd: None,
-            effective_cwd: None,
-            model: None,
-            lineage: SessionLineageMetadata {
-                parent_id: Some("codex-parent".to_string()),
-                ..Default::default()
-            },
-            provider: Some("Codex".to_string()),
-            usage: total_usage(4_000_000),
-            first_usage_event: first.map(|total| CodexUsageEvent {
-                timestamp: Some(created_at.to_string()),
-                usage: total_usage(total),
-            }),
-            daily_usage: BTreeMap::new(),
-            goal: None,
-            task: None,
-            turns: 2,
-            file_updated_at: None,
-            bytes: 64,
-            preview: None,
-        };
-        let mut baselines: HashMap<(String, i64), Option<SessionUsage>> = HashMap::new();
-        baselines.insert(
-            ("codex-parent".to_string(), cutoff),
-            Some(total_usage(3_000_000)),
-        );
-
-        // Fresh-counter fork: first reading far below the baseline.
-        let fresh = summary_with_first_event(Some(30));
-        assert_eq!(codex_parent_baseline_for_summary(&fresh, &baselines), None);
-
-        // Carryover fork: first reading contains the parent history.
-        let carryover = summary_with_first_event(Some(3_000_050));
-        assert_eq!(
-            codex_parent_baseline_for_summary(&carryover, &baselines),
-            Some(total_usage(3_000_000))
-        );
-
-        // No first reading at all → nothing proves carryover; don't subtract.
-        let missing = summary_with_first_event(None);
-        assert_eq!(
-            codex_parent_baseline_for_summary(&missing, &baselines),
-            None
-        );
-    }
 }

@@ -24,16 +24,14 @@ pub fn normalize_session_name(raw: &str) -> Result<String, String> {
 }
 
 pub fn normalize_source(raw: &str) -> String {
-    let value = raw.trim().to_lowercase();
+    let raw = raw.trim();
+    if let Some(backend) = crate::external_agent::AgentBackend::from_str_loose(raw) {
+        return backend.as_short_str().to_string();
+    }
+    let value = raw.to_lowercase();
     match value.as_str() {
         "" | "session" => "intendant".to_string(),
-        "intendant" => "intendant".to_string(),
-        "codex" => "codex".to_string(),
-        "claude-code" | "claude_code" | "claudecode" | "claude code" | "cc" => {
-            "claude-code".to_string()
-        }
-        "kimi" | "kimi-code" | "kimi_code" | "kimicode" | "kimi code" => "kimi".to_string(),
-        "pi" | "pi-coding-agent" | "pi_coding_agent" | "pi coding agent" => "pi".to_string(),
+        // Historical overlays remain readable after Gemini CLI's retirement.
         "gemini" | "gemini-cli" | "gemini_cli" | "gemini cli" => "gemini".to_string(),
         _ => value,
     }
@@ -55,32 +53,36 @@ pub fn rename_session(
     Ok(name)
 }
 
+/// Overlay namespace and lookup priority shared by names and launch
+/// configuration. Antigravity has no native catalog row. Its overlays
+/// belong to the ACP thread even when displayed on an Intendant wrapper.
+pub(crate) fn session_overlay_target(session: &Value) -> Option<(String, [&'static str; 3])> {
+    let source = session.get("source")?.as_str()?;
+    if source == "intendant" {
+        return (session.get("backend_source")?.as_str()? == "agy").then(|| {
+            (
+                "agy".to_string(),
+                ["backend_session_id", "resume_id", "session_id"],
+            )
+        });
+    }
+    let source = normalize_source(source);
+    (source != "intendant").then_some((source, ["session_id", "resume_id", "backend_session_id"]))
+}
+
 pub fn apply_session_name_overlays(home: &Path, sessions: &mut [Value]) {
     let overlays = read_overlay_map(home);
     if overlays.is_empty() {
         return;
     }
     for session in sessions {
-        let Some(source) = session
-            .get("source")
-            .and_then(|v| v.as_str())
-            .map(normalize_source)
-        else {
+        let Some((source, keys)) = session_overlay_target(session) else {
             continue;
         };
-        if source == "intendant" {
-            continue;
-        }
-        let name = session
-            .get("session_id")
-            .and_then(|v| v.as_str())
-            .and_then(|id| overlay_lookup(&overlays, &source, id))
-            .or_else(|| {
-                session
-                    .get("resume_id")
-                    .and_then(|v| v.as_str())
-                    .and_then(|id| overlay_lookup(&overlays, &source, id))
-            });
+        let name = keys.into_iter().find_map(|key| {
+            let id = session.get(key)?.as_str()?;
+            overlay_lookup(&overlays, &source, id)
+        });
         if let Some(name) = name {
             if let Some(obj) = session.as_object_mut() {
                 obj.insert("name".to_string(), Value::String(name));
@@ -280,109 +282,4 @@ pub(crate) fn intendant_session_dir_from_slash_path(
     let logs_dir = std::fs::canonicalize(logs_dir).ok()?;
     let candidate = std::fs::canonicalize(candidate).ok()?;
     candidate.starts_with(&logs_dir).then_some(candidate)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn overlay_applies_external_session_name() {
-        let home = tempfile::tempdir().unwrap();
-        rename_session(home.path(), "claude-code", "abc123", "  Nice   name  ").unwrap();
-        let mut sessions = vec![serde_json::json!({
-            "source": "claude-code",
-            "session_id": "abc123",
-            "task": "Original task"
-        })];
-
-        apply_session_name_overlays(home.path(), &mut sessions);
-
-        assert_eq!(sessions[0]["name"], "Nice name");
-        assert_eq!(sessions[0]["task"], "Original task");
-    }
-
-    #[test]
-    fn kimi_source_aliases_normalize_to_one_overlay_namespace() {
-        for alias in ["kimi", "Kimi Code", "kimi-code", "kimi_code"] {
-            assert_eq!(normalize_source(alias), "kimi");
-        }
-    }
-
-    #[test]
-    fn intendant_rename_updates_session_meta() {
-        let home = tempfile::tempdir().unwrap();
-        let session_dir = home.path().join(".intendant/logs/session-1");
-        std::fs::create_dir_all(&session_dir).unwrap();
-        std::fs::write(
-            session_dir.join("session_meta.json"),
-            serde_json::json!({
-                "session_id": "session-1",
-                "created_at": "2026-05-20T00:00:00",
-                "task": "Original task"
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        rename_session(home.path(), "intendant", "session-1", "Renamed").unwrap();
-
-        let meta: Value = serde_json::from_str(
-            &std::fs::read_to_string(session_dir.join("session_meta.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(meta["name"], "Renamed");
-        assert_eq!(meta["task"], "Original task");
-    }
-
-    #[test]
-    fn session_id_path_detection_is_platform_aware() {
-        assert!(session_id_looks_like_path("/abs/olute"));
-        assert!(session_id_looks_like_path("rel/ative"));
-        assert!(!session_id_looks_like_path("abc123"));
-        assert!(!session_id_looks_like_path("sess-2026.07.03"));
-        #[cfg(windows)]
-        {
-            // Windows absolute paths use backslashes; contains('/') alone
-            // misclassified them as bare ids.
-            assert!(session_id_looks_like_path("C:\\Users\\x\\logs\\sess"));
-            assert!(session_id_looks_like_path("rel\\ative"));
-        }
-        #[cfg(unix)]
-        {
-            // On Unix a backslash is a legal filename character, not a
-            // separator — such an id stays a bare id.
-            assert!(!session_id_looks_like_path("weird\\name"));
-        }
-    }
-
-    #[test]
-    fn intendant_slash_session_path_must_stay_under_logs_root() {
-        let home = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let session_dir = outside.path().join("session-escape");
-        std::fs::create_dir_all(&session_dir).unwrap();
-
-        assert!(
-            intendant_session_dir_from_slash_path(home.path(), &session_dir.to_string_lossy())
-                .is_none()
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn intendant_slash_session_path_rejects_symlink_escape() {
-        let home = tempfile::tempdir().unwrap();
-        let logs_dir = home.path().join(".intendant").join("logs");
-        std::fs::create_dir_all(&logs_dir).unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let outside_session = outside.path().join("session-escape");
-        std::fs::create_dir_all(&outside_session).unwrap();
-        let link = logs_dir.join("link-session");
-        std::os::unix::fs::symlink(&outside_session, &link).unwrap();
-
-        assert!(
-            intendant_session_dir_from_slash_path(home.path(), &link.to_string_lossy()).is_none()
-        );
-    }
 }

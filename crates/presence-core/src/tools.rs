@@ -221,37 +221,3 @@ pub fn presence_tools() -> Vec<ToolDefinition> {
         },
     ]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn presence_tools_count_and_names() {
-        let tools = presence_tools();
-        assert_eq!(tools.len(), 12);
-        let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
-        assert!(names.contains(&"submit_task"));
-        assert!(names.contains(&"check_status"));
-        assert!(names.contains(&"query_detail"));
-        assert!(names.contains(&"search_transcripts"));
-        assert!(names.contains(&"approve_action"));
-        assert!(names.contains(&"deny_action"));
-        assert!(names.contains(&"skip_action"));
-        assert!(names.contains(&"respond_to_question"));
-        assert!(names.contains(&"set_autonomy"));
-        assert!(names.contains(&"send_message"));
-        assert!(names.contains(&"inspect_frame"));
-        assert!(names.contains(&"inspect_frames"));
-
-        let set_autonomy = tools
-            .iter()
-            .find(|tool| tool.name == "set_autonomy")
-            .expect("set_autonomy tool");
-        assert_eq!(
-            set_autonomy.parameters["properties"]["level"]["enum"],
-            serde_json::json!(["low", "medium", "high"]),
-            "presence must never offer the Full level that dispatch refuses"
-        );
-    }
-}

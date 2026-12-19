@@ -1475,7 +1475,7 @@ html.ui-v2 #tab-access .access-model-table .access-empty {
 }
 
 /* Direct phone pairing */
-#phone-pair-card[hidden], #phone-pair-form [hidden] { display: none !important; }
+#phone-pair-card[hidden], #phone-pair-card [hidden], #phone-pair-form [hidden] { display: none !important; }
 #phone-pair-dialog {
   margin: auto; padding: 0; width: min(410px, 94vw); max-height: 94dvh;
   color: var(--text); background: var(--surface); border: 1px solid var(--line-2);

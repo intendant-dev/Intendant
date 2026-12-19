@@ -1755,6 +1755,13 @@ function agendaStartExecutionSummary(mode) {
   return `${execution} · supervised, normal approvals`;
 }
 
+// All three executor pickers share the parity-tested New Session menu.
+// Availability is checked at launch, which can be on a later date.
+function agendaBackendOptions(defaultLabel = 'Daemon default') {
+  return Array.from(document.getElementById('new-session-agent').options,
+    option => [option.value, option.value ? option.textContent : defaultLabel]);
+}
+
 // The sheet's per-backend config vocabulary, from the daemon's served
 // settings (derive-don't-mirror: codex models/efforts come from the
 // settings payload, kimi models from the daemon-learned catalog on the
@@ -1818,6 +1825,11 @@ function agendaStartBackendConfig(settings, backendOverride) {
   if (backend === 'internal') {
     return { backend: 'internal', label: 'Internal agent' };
   }
+  if (backend === 'pi') {
+    // Preserve existing manifest pins even without a model picker.
+    return { backend, label: 'Pi', modelKey: 'pi_model', effortKey: 'pi_thinking' };
+  }
+  if (normalizeAgentId(backend)) return { backend, label: prettyAgentName(backend) };
   return { backend: '', label: 'Internal agent' };
 }
 
@@ -1926,10 +1938,7 @@ function agendaOpenStartSheet(itemId, anchor) {
   // DAEMON defaults (fetched fresh on open), with honest provenance —
   // an untouched select inherits ("daemon default (max)") and sends
   // nothing; an explicit pick is recorded on the manifest and applied.
-  // The Backend select uses the AgentLaunchConfig vocabulary the daemon
-  // documents ("internal", "codex", "claude-code", "kimi"); picking one
-  // explicitly pins the reviewed backend on the manifest. Pi is launchable
-  // as the daemon default but has no model catalog wired here yet.
+  // An explicit backend choice pins the executor on the manifest.
   const config = agendaStartSheetEl('div', 'ags-config');
   panel.appendChild(config);
   const configState = { spec: null, backendSel: null, modelSel: null, effortSel: null, backendOverride: '' };
@@ -1972,13 +1981,7 @@ function agendaOpenStartSheet(itemId, anchor) {
       config.appendChild(row);
       return select;
     };
-    const backendOptions = [['', `Daemon default (${dfltSpec.label})`]];
-    for (const [value, text] of [
-      ['internal', 'Internal agent'], ['codex', 'Codex'],
-      ['claude-code', 'Claude Code'], ['kimi', 'Kimi Code'],
-    ]) {
-      backendOptions.push([value, text]);
-    }
+    const backendOptions = agendaBackendOptions(`Daemon default (${dfltSpec.label})`);
     configState.backendSel = addSelect('Backend', 'ags-config-backend',
       backendOptions, configState.backendOverride);
     configState.backendSel.addEventListener('change', () => {
@@ -1990,7 +1993,7 @@ function agendaOpenStartSheet(itemId, anchor) {
         'Model and provider follow the daemon’s native configuration.'));
       return;
     }
-    if (!spec.modelKey) return;
+    if (!spec.models) return;
     const inheritLabel = (defaultValue) => defaultValue
       ? `Daemon default (${defaultValue})` : 'Daemon default (backend default)';
     const modelValues = [...spec.models];
@@ -2628,15 +2631,14 @@ function agendaOpenAutomationSheet(anchor, preselect) {
       config.appendChild(row);
       return select;
     };
-    const backendOptions = [['', 'Daemon default'], ['internal', 'Internal agent'],
-      ['claude-code', 'Claude Code'], ['codex', 'Codex'], ['kimi', 'Kimi Code']];
+    const backendOptions = agendaBackendOptions();
     configState.backendSel = addSelect('Backend', 'agsx-config-backend',
       backendOptions, configState.backendOverride);
     configState.backendSel.addEventListener('change', () => {
       configState.backendOverride = configState.backendSel.value;
       renderConfigControls();
     });
-    if (spec.backend && spec.backend !== 'internal') {
+    if (spec.models) {
       const modelOptions = [['', 'Daemon default']]
         .concat((spec.models || []).map((m) => [m, m]));
       configState.modelSel = addSelect('Model', 'agsx-config-model', modelOptions, spec.model || '');

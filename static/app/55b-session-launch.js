@@ -386,6 +386,7 @@ function setNewSessionAgentDefaults(settings) {
     'claude-code': settings.claude_command || 'claude',
     kimi: settings.kimi_command || 'kimi',
     pi: settings.pi_command || 'pi',
+    agy: settings.agy_command || 'agy',
   };
   newSessionCodexManagedContext =
     settings.codex_managed_context === 'managed' ? 'managed' : 'vanilla';
@@ -437,6 +438,7 @@ function commandDefaultForNewSessionAgent(agentId) {
     'claude-code': 'claude',
     kimi: 'kimi',
     pi: 'pi',
+    agy: 'agy',
   }[agentId] || '');
 }
 
@@ -743,7 +745,7 @@ function newSessionUnfueledActions() {
 // link lands on that card); .env and vault leases stay as secondary paths.
 const NEW_SESSION_UNFUELED_MESSAGE =
   'No model credentials for the internal agent yet — add a key in Settings → API Keys (applies immediately, no restart). ' +
-  'A .env key on the daemon or a vault credential lease works too; external agents (Codex, Claude Code, Kimi Code, Pi) sign in with their own accounts.';
+  'A .env key on the daemon or a vault credential lease works too; external agents sign in with their own accounts.';
 
 // ── Projectless preflight ──
 // A daemon launched outside any project reports project_root: null and has

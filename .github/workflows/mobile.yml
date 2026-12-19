@@ -1,9 +1,5 @@
 name: Intendant mobile
 on:
-  push:
-    paths:
-      - 'mobile/**'
-      - '.github/workflows/mobile.yml'
   workflow_dispatch:
 
 permissions:

@@ -45,6 +45,15 @@
     el('status').textContent = 'Preparing a private connection…';
     el('ip').disabled = true;
     try {
+      // The first click can arrive while the host is still registering.
+      // Give Connect a chance before offering a local-only QR.
+      if (allow_relay && accessConnectStatus?.phone_service && accessConnectStatus.configured) {
+        for (let i = 0; i < 12 && !accessConnectStatus.registered && !accessConnectStatus.last_error; i++) {
+          el('status').textContent = 'Connecting…';
+          await new Promise(resolve => setTimeout(resolve, 500));
+          if (serial !== generation) return;
+        }
+      }
       const data = await request({action:'start', ip, allow_relay});
       if (serial !== generation) {
         request({action:'cancel', id:data.id}).catch(() => {});
