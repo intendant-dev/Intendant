@@ -1,0 +1,109 @@
+import 'dart:convert';
+import 'dart:ui' show Size;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:intendant/main.dart';
+import 'package:intendant/pairing.dart';
+import 'package:intendant/remote.dart';
+
+void main() {
+  testWidgets('onboarding fits a small phone and names the host action', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize = const Size(640, 1136);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const Intendant());
+    await tester.pumpAndSettle();
+    expect(find.text('Scan QR code'), findsOneWidget);
+    expect(find.textContaining('Access → Pair phone'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('a QR must contain an explicit address, short-lived secret and pin', () {
+    final qr = {
+      'v': 'intendant-phone-1',
+      'ip': '192.168.0.1',
+      'port': 8765,
+      'pair': 18099,
+      'sha256': 'a' * 64,
+      'secret': base64Encode(List.filled(32, 1)),
+    };
+    expect(Invite.parse(jsonEncode(qr)).port, 8765);
+    for (final invalid in [
+      {'ip': '127.0.0.1'},
+      {'ip': 'wrong.invalid'},
+      {'port': 0},
+      {'pair': 65536},
+      {'secret': 'bad'},
+      {'v': 'other'},
+      {'sha256': 'abc'},
+    ]) {
+      expect(
+        () => Invite.parse(jsonEncode({...qr, ...invalid})),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test('live, archived and interrupted sessions use explicit targets', () {
+    final state = RemoteState()
+      ..catalog([
+        {
+          'session_id': 'abc',
+          'task': 'Fix',
+          'backend_session_id': 'old',
+          'source': 'codex',
+        },
+      ]);
+    final s = state.sessions['abc']!;
+    expect(s.message('hello')['resume_id'], 'old');
+    state.event({'event': 'session_started', 'session_id': 'abc'});
+    expect(s.message('hello')['action'], 'start_task');
+    expect(s.message('hello', steer: true)['session_id'], 'abc');
+    state.event({
+      'event': 'model_response_delta',
+      'session_id': 'abc',
+      'text': 'In ',
+    });
+    state.event({
+      'event': 'model_response_delta',
+      'session_id': 'abc',
+      'text': 'sync',
+    });
+    state.event({'event': 'model_response', 'session_id': 'abc'});
+    expect(s.lines.single.text, 'In sync');
+    state.event({'event': 'session_ended', 'session_id': 'abc'});
+    expect(() => s.message('hello', steer: true), throwsA(isA<PhoneError>()));
+  });
+
+  test('approvals never survive disconnect or cross computers or sessions', () {
+    final first = RemoteState(), second = RemoteState();
+    final event = {
+      'event': 'approval_required',
+      'id': 3,
+      'session_id': 'x',
+      'command': 'echo hi',
+    };
+    first.event(event);
+    second.event(event);
+    final item = first.pending[3]!;
+    expect(() => second.respond(item, true), throwsA(isA<PhoneError>()));
+    expect(first.respond(item, false), {
+      'action': 'deny',
+      'session_id': 'x',
+      'id': 3,
+    });
+    first.event({'event': 'approval_resolved', 'id': 3, 'session_id': 'y'});
+    expect(first.pending[3], item);
+    first.disconnected();
+    first.event(event);
+    expect(() => first.respond(item, true), throwsA(isA<PhoneError>()));
+    expect(second.pending, hasLength(1));
+    second.event({'event': 'approval_resolved', 'id': 3, 'session_id': 'x'});
+    expect(second.pending, isEmpty);
+  });
+}

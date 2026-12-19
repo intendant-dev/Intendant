@@ -1,0 +1,71 @@
+name: Intendant mobile
+on:
+  push:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/mobile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Install Flutter 3.50.3
+        run: |
+          git clone --quiet --branch 3.50.3 --depth 1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = 493b58a7f990b9f69491a0116208c713946ece77
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
+      - name: Build and verify an Android test APK
+        if: runner.os == 'Linux'
+        run: |
+          flutter build apk --debug --no-pub
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/Intendant-debug.apk"
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify "$RUNNER_TEMP/Intendant-debug.apk"
+      - name: Build iPhone without signing
+        if: runner.os == 'macOS'
+        run: |
+          flutter build ios --release --no-codesign --no-pub
+          ditto -c -k --keepParent build/ios/iphoneos/Runner.app "$RUNNER_TEMP/Intendant-iphone-unsigned.zip"
+      - name: Launch on an iPhone simulator
+        if: runner.os == 'macOS'
+        run: |
+          flutter build ios --simulator --debug --no-pub
+          DEVICE=$(xcrun simctl list -j devices available | python3 -c 'import json,sys; print(next(device["udid"] for devices in json.load(sys.stdin)["devices"].values() for device in devices if device["name"].startswith("iPhone")))')
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          APP=build/ios/iphonesimulator/Runner.app
+          xcrun simctl install "$DEVICE" "$APP"
+          xcrun simctl launch "$DEVICE" "$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")"
+          sleep 10
+          xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/Intendant-iphone.png"
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/Intendant-simulator.zip"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: Intendant-${{ runner.os }}
+          path: ${{ runner.temp }}/Intendant-*
+          retention-days: 7
+          if-no-files-found: error
