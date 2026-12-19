@@ -37,7 +37,7 @@
     el('retry').hidden = false;
     el('confirm').hidden = true;
   }
-  async function start(ip) {
+  async function start(ip, allow_relay = true) {
     reset();
     const serial = generation;
     el('retry').hidden = true;
@@ -45,15 +45,19 @@
     el('status').textContent = 'Preparing a private connection…';
     el('ip').disabled = true;
     try {
-      const data = await request({action:'start', ip});
+      const data = await request({action:'start', ip, allow_relay});
       if (serial !== generation) {
         request({action:'cancel', id:data.id}).catch(() => {});
         return;
       }
       invite = data;
       el('away').hidden = data.relay_available !== true;
+      el('relay').checked = data.using_relay === true;
+      el('help').textContent = data.using_relay
+        ? 'Scan with Intendant on your phone. Mobile data or Wi-Fi works.'
+        : 'Local pairing. Scan with Intendant while your phone can reach this computer directly.';
       el('ip').replaceChildren(...data.addresses.map(a => new Option(a, a, false, a === data.ip)));
-      el('network').hidden = data.addresses.length < 2;
+      el('network').hidden = data.using_relay || data.addresses.length < 2;
       const canvas = el('qr');
       const scale = 6;
       canvas.width = canvas.height = (data.rows.length + 8) * scale;
@@ -86,7 +90,8 @@
     dialog.showModal();
     start();
   };
-  el('ip').onchange = event => start(event.target.value);
+  el('ip').onchange = event => start(event.target.value, false);
+  el('relay').onchange = event => start(undefined, event.target.checked);
   el('retry').onclick = () => start(el('ip').value || undefined);
   el('cancel').onclick = () => dialog.close();
   dialog.addEventListener('cancel', event => { if (confirming) event.preventDefault(); });

@@ -11,14 +11,14 @@
             <dialog id="phone-pair-dialog" aria-labelledby="phone-pair-title">
               <form id="phone-pair-form">
                 <h2 id="phone-pair-title">Pair your phone</h2>
-                <p>Open Intendant on your phone and scan this code. Use the same Wi-Fi or a private VPN.</p>
+                <p id="phone-pair-help">Open Intendant on your phone and scan this code.</p>
                 <canvas id="phone-pair-qr" aria-label="One-time phone pairing code" hidden></canvas>
                 <div role="status" id="phone-pair-status"></div>
                 <label id="phone-pair-network" hidden>Computer address<select id="phone-pair-ip"></select></label>
                 <label>Device name<input id="phone-pair-name" maxlength="48" required value="My phone"></label>
                 <label>Code shown on your phone<input id="phone-pair-code" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="000000" pattern="[0-9]{6}" required></label>
                 <label id="phone-pair-away" hidden><input type="checkbox" id="phone-pair-relay">
-                  Allow this phone to use Connect when away from this network
+                  Use Connect to pair and control this computer from anywhere
                 </label>
                 <p class="phone-warning">Only pair a phone you own. It can run commands, access files, approve actions and manage access.</p>
                 <footer>

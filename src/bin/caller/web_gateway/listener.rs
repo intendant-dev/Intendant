@@ -1996,13 +1996,26 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                     // This marker can exempt only the public browser gate.
                     // The ordinary mTLS certificate IAM lookup, every action
                     // check and the live WebSocket revocation guard still run.
-                    relay_phone = gateway_ingress.is_reachability_relay()
+                    let native_phone = gateway_ingress.is_reachability_relay()
                         && tls_client_cert_required
                         && config.connect.relay_enabled
                         && tls_custom_domain.is_none()
                         && tls_fleet_origin.is_some()
                         && tls_stream.get_ref().1.alpn_protocol()
-                            == Some(crate::web_tls::PHONE_ALPN)
+                            == Some(crate::web_tls::PHONE_ALPN);
+                    if native_phone && peer_certs.is_empty() {
+                        // No client certificate yet. Only the pinned QR exchange
+                        // is possible here. Never parse these bytes as HTTP/WS.
+                        if let Some(name) = tls_fleet_origin.as_deref() {
+                            let _ = tokio::time::timeout_at(
+                                handshake_deadline,
+                                phone_pairing.offer_relay(name, tls_stream),
+                            )
+                            .await;
+                        }
+                        return;
+                    }
+                    relay_phone = native_phone
                         && peer_certs.first().is_some_and(|cert| {
                             crate::access::certs::phone_relay_leaf(cert.as_ref())
                         });

@@ -1,6 +1,6 @@
-//! One direct, short-lived TLS rendezvous per gateway. Only the authenticated
-//! owner can start it or turn a connected phone into an IAM principal.
-//! The normal listener never gains a public enrollment or token-auth route.
+//! One short-lived pairing per gateway. A QR secret reaches the same exchange
+//! over direct TLS or the native Connect tunnel. Only a direct owner can
+//! approve a phone. Neither the relay nor a QR alone creates a grant.
 use super::{ApiResponse, JsonBody};
 use crate::access::{certs, iam};
 use crate::web_tls::{build_single_cert_acceptor, TlsCertSource};
@@ -26,6 +26,8 @@ type Result<T> = std::result::Result<T, String>;
 enum Action {
     Start {
         ip: Option<IpAddr>,
+        #[serde(default)]
+        allow_relay: bool,
     },
     Confirm {
         id: String,
@@ -71,11 +73,28 @@ struct Approval {
     reply: oneshot::Sender<Result<Value>>,
 }
 
+type PairSocket = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
+
 struct Invitation {
     relay: Option<RelayRoute>,
+    secret: [u8; 32],
+    incoming: Option<oneshot::Sender<PairSocket>>,
     id: String,
     actor: String,
     approval: oneshot::Sender<Approval>,
+}
+
+impl Invitation {
+    fn claim_relay(
+        &mut self,
+        name: &str,
+        secret: &[u8; 32],
+    ) -> Option<oneshot::Sender<PairSocket>> {
+        if self.relay.as_ref()?.server_name != name || self.secret != *secret {
+            return None;
+        }
+        self.incoming.take()
+    }
 }
 
 pub(super) struct PhonePairing {
@@ -101,6 +120,21 @@ impl PhonePairing {
             endpoint,
             address,
             pending: Mutex::new(None),
+        }
+    }
+
+    /// A certificate-less native connection can only present a QR secret.
+    /// Do not consume the invitation until both name and secret match.
+    pub(super) async fn offer_relay(&self, name: &str, mut socket: PairSocket) {
+        let mut presented = [0; 32];
+        if socket.read_exact(&mut presented).await.is_err() {
+            return;
+        }
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(invitation) = pending.as_mut() {
+            if let Some(tx) = invitation.claim_relay(name, &presented) {
+                let _ = tx.send(socket);
+            }
         }
     }
 
@@ -195,7 +229,7 @@ impl PhonePairing {
                     .map_err(|_| expired())?
                     .map_err(|_| expired())?
             }
-            Action::Start { ip } => {
+            Action::Start { ip, allow_relay } => {
                 let bound = self
                     .address
                     .ok_or_else(|| "Dashboard address unavailable.".to_string())?;
@@ -214,11 +248,25 @@ impl PhonePairing {
                     IpAddr::V4(_) => 1,
                     IpAddr::V6(_) => 2,
                 });
-                let Some(&ip) = addresses.iter().find(|a| ip.is_none_or(|ip| **a == ip)) else {
-                    return Err("No reachable address. Connect to Wi-Fi or a private VPN and check the dashboard bind address.".into());
+                let available = self.current_relay();
+                let relay_available = available.is_some();
+                let relay = available.filter(|_| allow_relay);
+                let address = match ip {
+                    Some(ip) if addresses.contains(&ip) => ip,
+                    Some(_) => return Err("Choose an address on this computer.".into()),
+                    None if !addresses.is_empty() => addresses[0],
+                    None if relay.is_some() => bound.ip(),
+                    None => return Err("Connect is unavailable. Enable the relay or select a reachable network interface.".into()),
                 };
-                self.start(actor, dir, SocketAddr::new(ip, bound.port()), addresses)
-                    .await
+                self.start(
+                    actor,
+                    dir,
+                    SocketAddr::new(address, bound.port()),
+                    addresses,
+                    relay,
+                    relay_available,
+                )
+                .await
             }
         }
     }
@@ -229,21 +277,34 @@ impl PhonePairing {
         dir: PathBuf,
         gateway: SocketAddr,
         addresses: Vec<IpAddr>,
+        relay: Option<RelayRoute>,
+        relay_available: bool,
     ) -> Result<Value> {
         let pin = certs::read_server_cert_fingerprint(&dir)
             .ok_or_else(|| "Run intendant access setup first.".to_string())?;
-        let acceptor = build_single_cert_acceptor(&TlsCertSource::Files {
-            cert_path: dir.join("server.crt"),
-            key_path: dir.join("server.key"),
-        })?;
-        let listener = TcpListener::bind((gateway.ip(), 0))
-            .await
-            .map_err(|_| "Cannot listen on this network.".to_string())?;
-        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        // Remote pairing needs no inbound port at the computer. The choice is
+        // fixed for the life of the QR. Changing the switch replaces it.
+        let direct = if relay.is_none() {
+            let acceptor = build_single_cert_acceptor(&TlsCertSource::Files {
+                cert_path: dir.join("server.crt"),
+                key_path: dir.join("server.key"),
+            })?;
+            let listener = TcpListener::bind((gateway.ip(), 0))
+                .await
+                .map_err(|_| "Cannot listen on this network.".to_string())?;
+            Some((listener, acceptor))
+        } else {
+            None
+        };
+        let port = match &direct {
+            Some((listener, _)) => listener.local_addr().map_err(|e| e.to_string())?.port(),
+            None => 0,
+        };
         let id = uuid::Uuid::new_v4().to_string();
         let secret: [u8; 32] = rand::random();
         let qr = json!({
-            "v":"intendant-phone-1", "ip":gateway.ip(), "port":gateway.port(),
+            "v": if relay.is_some() { "intendant-phone-2" } else { "intendant-phone-1" },
+            "ip":gateway.ip(), "port":gateway.port(), "relay":relay,
             "pair":port, "sha256":pin, "secret":STANDARD.encode(secret)
         })
         .to_string();
@@ -262,12 +323,14 @@ impl PhonePairing {
             })
             .collect();
         let (approval, mut receiver) = oneshot::channel();
-        let relay = self.current_relay();
-        let relay_available = relay.is_some();
+        let (incoming, incoming_rx) = oneshot::channel();
+        let using_relay = relay.is_some();
         // Replacing or cancelling drops the previous sender, closing the
         // listener even if a client is stalled in its handshake.
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(Invitation {
             id: id.clone(),
+            secret,
+            incoming: using_relay.then_some(incoming),
             relay,
             actor: actor.id.clone(),
             approval,
@@ -276,7 +339,12 @@ impl PhonePairing {
             let wait = async {
                 let mut socket = tokio::select! {
                     _ = &mut receiver => return None,
-                    socket = accept_phone(listener, acceptor, &secret) => socket.ok()?,
+                    socket = async {
+                        match direct {
+                            Some((listener,acceptor)) => accept_phone(listener,acceptor,&secret).await.ok(),
+                            None => incoming_rx.await.ok(),
+                        }
+                    } => socket?,
                 };
                 let code = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000));
                 socket.write_all(code.as_bytes()).await.ok()?;
@@ -289,13 +357,15 @@ impl PhonePairing {
             };
             let outcome = if code != approval.code {
                 Err("The code did not match. Scan a new QR code.".into())
+            } else if using_relay != approval.relay.is_some() {
+                Err("The connection option changed. Scan a new code.".into())
             } else {
                 provision(&mut socket, &dir, &approval).await
             };
             let _ = approval.reply.send(outcome);
         });
         Ok(
-            json!({"id":id,"ip":gateway.ip(),"addresses":addresses,"rows":rows,"seconds":WINDOW.as_secs(),"relay_available":relay_available}),
+            json!({"id":id,"ip":gateway.ip(),"addresses":addresses,"rows":rows,"seconds":WINDOW.as_secs(),"relay_available":relay_available,"using_relay":using_relay}),
         )
     }
 }
@@ -440,6 +510,26 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn remote_pairing_needs_the_exact_invitation_and_cannot_replay_it() {
+        let name = "d-0123456789abcdef0123.fleet.example.test";
+        let (tx, _rx) = oneshot::channel();
+        let mut invite = Invitation {
+            relay: relay_route("relay.example.test:8443", name),
+            id: "test".into(),
+            secret: [3; 32],
+            actor: owner().id,
+            incoming: Some(tx),
+            approval: oneshot::channel().0,
+        };
+        assert!(invite.claim_relay(name, &[4; 32]).is_none());
+        assert!(invite
+            .claim_relay("different.example.test", &[3; 32])
+            .is_none());
+        assert!(invite.claim_relay(name, &[3; 32]).is_some());
+        assert!(invite.claim_relay(name, &[3; 32]).is_none());
+    }
+
     #[tokio::test]
     async fn only_direct_owners_can_start_pairing() {
         let dir = tempfile::tempdir().unwrap();
@@ -460,6 +550,8 @@ mod tests {
         let (approval, mut receiver) = oneshot::channel();
         *service.pending.lock().unwrap() = Some(Invitation {
             id: "abc".into(),
+            secret: [0; 32],
+            incoming: None,
             relay: None,
             actor: owner().id,
             approval,
