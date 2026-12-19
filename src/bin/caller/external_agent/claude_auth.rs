@@ -176,14 +176,62 @@ impl PreparedClaudeAuth {
             dns_credential_env,
             dns_credential_store,
         )
-        .map_err(|_| {
-            "Could not start Claude Code to verify the selected billing mode.".to_string()
+        .map_err(|error| {
+            let resolved =
+                super::resolve_backend_command_path(&super::AgentBackend::ClaudeCode, executable);
+            format_spawn_error(executable, resolved.as_deref(), working_dir, &error)
         })?;
         let output = tokio::time::timeout(AUTH_PROBE_TIMEOUT, child.wait_with_output())
             .await
             .map_err(|_| "Claude Code billing verification timed out. Try again.".to_string())?
-            .map_err(|_| "Could not read Claude Code billing verification.".to_string())?;
+            .map_err(|error| format!("Could not read Claude Code billing verification: {error}"))?;
         verify_auth_status(self.mode, output.status.success(), &output.stdout)
+    }
+}
+
+fn format_spawn_error(
+    executable: &str,
+    resolved_program: Option<&Path>,
+    working_dir: &Path,
+    error: &std::io::Error,
+) -> String {
+    let target = match resolved_program {
+        Some(path) if path != Path::new(executable) => {
+            format!("'{executable}' (resolved to '{}')", path.display())
+        }
+        _ => format!("'{executable}'"),
+    };
+    // Windows can report an invalid directory (267) instead of NotFound.
+    // Check the directory itself only after spawn fails.
+    let directory_problem = match working_dir.metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some("does not exist"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => {
+            Some("has a non-directory component")
+        }
+        Ok(meta) if !meta.is_dir() => Some("is not a directory"),
+        _ => None,
+    };
+    if let Some(problem) = directory_problem {
+        return format!(
+            "Could not start Claude Code ({target}): working directory '{}' {problem} ({error}).",
+            working_dir.display()
+        );
+    }
+    match error.kind() {
+        std::io::ErrorKind::NotFound if resolved_program.is_some() => {
+            format!("Could not start Claude Code ({target}): {error}.")
+        }
+        std::io::ErrorKind::NotFound => format!(
+            "Could not start Claude Code: command {target} was not found ({error}). \
+             Install the Claude Code CLI or set the Claude command path in Settings."
+        ),
+        std::io::ErrorKind::PermissionDenied => format!(
+            "Could not start Claude Code ({target}): permission denied ({error}). \
+             Check that the binary is executable."
+        ),
+        _ => format!(
+            "Could not start Claude Code ({target}) to verify the selected billing mode: {error}"
+        ),
     }
 }
 
@@ -380,5 +428,76 @@ mod tests {
                 assert!(!error.contains(DUMMY_KEY));
             }
         }
+    }
+
+    #[test]
+    fn spawn_errors_distinguish_missing_binary_missing_workdir_and_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing_dir = dir.path().join("does-not-exist");
+        let not_found = std::io::Error::new(std::io::ErrorKind::NotFound, "no such file");
+
+        let missing_cmd = format_spawn_error("claude", None, dir.path(), &not_found);
+        assert!(missing_cmd.contains("command 'claude' was not found"));
+        assert!(missing_cmd.contains("Install the Claude Code CLI"));
+
+        let resolved = Path::new("/opt/bin/claude");
+        let missing_workdir =
+            format_spawn_error("claude", Some(resolved), &missing_dir, &not_found);
+        assert!(missing_workdir.contains("working directory"));
+        assert!(missing_workdir.contains(&missing_dir.display().to_string()));
+        assert!(missing_workdir.contains("/opt/bin/claude"));
+
+        let invalid_dir = std::io::Error::from(std::io::ErrorKind::NotADirectory);
+        let missing = format_spawn_error("claude", None, &missing_dir, &invalid_dir);
+        assert!(missing.contains("working directory"));
+        assert!(missing.contains("does not exist"));
+        assert!(!missing.contains("Install the Claude Code CLI"));
+
+        let file = dir.path().join("regular-file");
+        std::fs::write(&file, b"").unwrap();
+        let wrong_type = format_spawn_error("claude", None, &file, &invalid_dir);
+        assert!(wrong_type.contains("is not a directory"));
+
+        let bad_interp = format_spawn_error("claude", Some(resolved), dir.path(), &not_found);
+        assert!(bad_interp.contains("/opt/bin/claude"));
+        assert!(bad_interp.contains("no such file"));
+        assert!(!bad_interp.contains("Install the Claude Code CLI"));
+
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "access denied");
+        let perm_err = format_spawn_error("/tmp/claude", None, dir.path(), &denied);
+        assert!(perm_err.contains("permission denied"));
+        assert!(perm_err.contains("executable"));
+
+        let other = std::io::Error::other("resource temporarily unavailable");
+        let other_err = format_spawn_error("claude", None, dir.path(), &other);
+        assert!(other_err.contains("resource temporarily unavailable"));
+    }
+
+    #[tokio::test]
+    async fn verify_reports_missing_command_and_working_dir_without_echoing_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing_bin = dir.path().join("missing-claude-binary");
+        let missing_bin_str = missing_bin.to_string_lossy().into_owned();
+        let auth = prepared(ClaudeAuthMode::ApiKey, None);
+
+        let cmd_err = auth
+            .verify(&missing_bin_str, dir.path(), None, None)
+            .await
+            .unwrap_err();
+        assert!(cmd_err.contains(&missing_bin_str), "got: {cmd_err}");
+        assert!(cmd_err.contains("was not found"), "got: {cmd_err}");
+        assert!(!cmd_err.contains(DUMMY_KEY));
+
+        let missing_dir = dir.path().join("missing-workdir");
+        let dir_err = auth
+            .verify(&missing_bin_str, &missing_dir, None, None)
+            .await
+            .unwrap_err();
+        assert!(dir_err.contains("working directory"), "got: {dir_err}");
+        assert!(
+            dir_err.contains(&missing_dir.display().to_string()),
+            "got: {dir_err}"
+        );
+        assert!(!dir_err.contains(DUMMY_KEY));
     }
 }
