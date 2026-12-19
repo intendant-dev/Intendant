@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.ref }}
+  group: mobile-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:

@@ -137,11 +137,11 @@ class _SessionsState extends State<Sessions> {
                       ),
                   ],
                 ),
-                if (remote.error != null || remote.state.notice != null)
+                if (remote.error != null || remote.state.banner != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 15),
                     child: Text(
-                      remote.error ?? remote.state.notice!,
+                      remote.error ?? remote.state.banner!,
                       style: const TextStyle(color: amber),
                     ),
                   ),
@@ -408,10 +408,13 @@ class _ConversationState extends State<Conversation> {
           if (project.text.trim().isNotEmpty)
             'project_root': project.text.trim(),
         });
-        _notice(context, 'Task sent to ${remote.computer.label}.');
+        _notice(
+          context,
+          remote.state.capacity ?? 'Task sent to ${remote.computer.label}.',
+        );
         Navigator.pop(context);
       } else {
-        remote.send(session.message(text, steer: steer));
+        remote.send(session.message(text, steer: steer && session.live));
         draft.clear();
         _notice(context, steer ? 'Steering message sent.' : 'Message sent.');
       }
@@ -495,6 +498,14 @@ class _ConversationState extends State<Conversation> {
                   TextButton(
                     onPressed: remote.connect,
                     child: const Text('Reconnect'),
+                  ),
+                if (remote.state.banner != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      remote.state.banner!,
+                      style: const TextStyle(color: amber),
+                    ),
                   ),
                 if (session == null)
                   Expanded(

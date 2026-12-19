@@ -43,6 +43,9 @@ class Session {
     if (field(event, 'project_root').isNotEmpty) {
       project = field(event, 'project_root');
     }
+    if (field(event, 'resume_id').isNotEmpty) {
+      backendId = field(event, 'resume_id');
+    }
     if (field(event, 'backend_session_id').isNotEmpty) {
       backendId = field(event, 'backend_session_id');
     }
@@ -67,6 +70,32 @@ class Session {
       text: text.length > 16384 ? '${text.substring(0, 16384)}…' : text,
     ));
     if (lines.length > 150) lines.removeAt(0);
+  }
+
+  void replay(Json entry) {
+    // A transcript is display-only. In particular, an archived approval
+    // never becomes an actionable prompt.
+    if (entry['level'] == 'debug') return;
+    final type = entry['event'] ?? entry['kind'];
+    switch (type) {
+      case 'model_response':
+        append('Agent', field(entry, 'summary'));
+      case 'agent_started':
+        append('Command', field(entry, 'commands_preview'));
+      case 'agent_output':
+        append('Output', field(entry, 'stdout'));
+        append('Error', field(entry, 'stderr'));
+      case 'approval_required' || 'approval_resolved' || 'user_question':
+        return;
+      default:
+        final content = entry['content'] ?? entry['text'] ?? entry['message'];
+        if (content is String) {
+          append(
+            (entry['source'] ?? entry['kind'] ?? 'Session').toString(),
+            content,
+          );
+        }
+    }
   }
 
   Json message(String text, {bool steer = false}) {
@@ -113,19 +142,25 @@ class RemoteState {
   final sessions = <String, Session>{};
   final pending = <int, Pending>{};
   String? notice;
+  String? capacity;
+  String? get banner => notice ?? capacity;
+
   void disconnected() {
     pending.clear();
+    capacity = null;
+    notice = null;
     for (final session in sessions.values) {
       session.live = false;
       session.phase = '';
       session.delta = '';
+      session.hydrated = false;
     }
   }
 
   void catalog(List rows) {
     for (final row in rows.whereType<Json>()) {
       final id = field(row, 'session_id');
-      if (id.isEmpty) continue;
+      if (id.isEmpty || field(row, 'role') == 'resident') continue;
       sessions.putIfAbsent(id, () => Session(id)).update(row);
     }
   }
@@ -133,6 +168,16 @@ class RemoteState {
   void event(Json data) {
     final kind = field(data, 'event');
     final id = field(data, 'session_id');
+    if (kind == 'capacity_state' && data['view'] is Json) {
+      final view = data['view'] as Json;
+      final count = view['queued'] is int ? view['queued'] as int : 0;
+      capacity = count > 0
+          ? '$count ${count == 1 ? "task is" : "tasks are"} waiting for space on this computer. Work starts automatically.'
+          : view['admissions_deferred'] == true
+          ? 'This computer is busy. New tasks will wait in the queue.'
+          : null;
+      return;
+    }
     final number = data['id'];
     if (kind == 'approval_resolved' && number is int) {
       if (id.isEmpty || pending[number]?.session == id) pending.remove(number);
@@ -141,8 +186,9 @@ class RemoteState {
     if (kind == 'approval_required' || kind == 'user_question') {
       if (number is! int) return;
       final command = field(data, 'command');
-      final questions =
-          (data['questions'] as List?)?.whereType<Json>().toList() ?? [];
+      final questions = data['questions'] is List
+          ? (data['questions'] as List).whereType<Json>().toList()
+          : <Json>[];
       if (command.isEmpty && questions.isEmpty) return;
       pending[number] = Pending(number, id, command, questions);
     }
@@ -364,15 +410,11 @@ class Remote extends ChangeNotifier {
     final fresh = session.lines.skip(previous).toList();
     session.lines.clear();
     for (final entry in (body['entries'] as List).whereType<Json>()) {
-      final text = entry['content'] ?? entry['text'] ?? entry['stdout'];
-      if (text is String) {
-        session.append(
-          (entry['source'] ?? entry['kind'] ?? 'Session').toString(),
-          text,
-        );
-      }
+      session.replay(entry);
     }
-    session.lines.addAll(fresh);
+    for (final line in fresh) {
+      if (!session.lines.contains(line)) session.append(line.from, line.text);
+    }
     session.hydrated = true;
     _notify();
   }
@@ -381,6 +423,7 @@ class Remote extends ChangeNotifier {
     if (!connected) {
       throw const PhoneError('Reconnect before sending. Nothing was queued.');
     }
+    state.notice = null;
     _events!.add(jsonEncode(message));
   }
 

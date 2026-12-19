@@ -8,6 +8,33 @@ import 'package:intendant/pairing.dart';
 import 'package:intendant/remote.dart';
 
 void main() {
+  test('host backpressure is visible until the queue drains', () {
+    final state = RemoteState();
+    state.event({
+      'event': 'capacity_state',
+      'view': {'queued': 2, 'admissions_deferred': true},
+    });
+    expect(state.banner, contains('2 tasks'));
+    state.event({
+      'event': 'capacity_state',
+      'view': {'queued': 0, 'admissions_deferred': false},
+    });
+    expect(state.banner, isNull);
+  });
+
+  test('resident logs are hidden and replayed approvals never become live', () {
+    final state = RemoteState()
+      ..catalog([
+        {'session_id': 'host', 'role': 'resident'},
+        {'session_id': 'task', 'source': 'intendant'},
+      ]);
+    expect(state.sessions.keys, ['task']);
+    final s = state.sessions['task']!;
+    s.replay({'event': 'approval_required', 'command': 'echo', 'id': 1});
+    s.replay({'event': 'model_response', 'summary': 'Completed'});
+    expect(s.lines.single.text, 'Completed');
+    expect(state.pending, isEmpty);
+  });
   testWidgets('onboarding fits a small phone and names the host action', (
     tester,
   ) async {
