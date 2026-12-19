@@ -1459,7 +1459,14 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
         let mut relay_ingress_listener = relay_ingress_listener;
         let mut session_mcp_listener = session_mcp_listener;
         let bind_addr = listener.local_addr().ok();
-        let phone_pairing = Arc::new(phone_pairing::PhonePairing::new(bind_addr));
+        let phone_pairing = Arc::new(phone_pairing::PhonePairing::new(
+            bind_addr,
+            config
+                .connect
+                .relay_endpoint
+                .clone()
+                .filter(|_| config.connect.relay_enabled && relay_ingress_listener.is_some()),
+        ));
         let port = bind_addr.map(|a| a.port()).unwrap_or(0);
 
         if let Some(p) = tcp_advertised_port {
@@ -1926,6 +1933,7 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                 let tls_server_name: Option<String>;
                 let tls_fleet_origin: Option<String>;
                 let tls_custom_domain: Option<String>;
+                let relay_phone: bool;
                 let tls_client_cert_present: bool;
                 let tls_client_cert_fingerprint: Option<String>;
                 if is_tls {
@@ -1985,6 +1993,19 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                         .peer_certificates()
                         .map(|certs| certs.to_vec())
                         .unwrap_or_default();
+                    // This marker can exempt only the public browser gate.
+                    // The ordinary mTLS certificate IAM lookup, every action
+                    // check and the live WebSocket revocation guard still run.
+                    relay_phone = gateway_ingress.is_reachability_relay()
+                        && tls_client_cert_required
+                        && config.connect.relay_enabled
+                        && tls_custom_domain.is_none()
+                        && tls_fleet_origin.is_some()
+                        && tls_stream.get_ref().1.alpn_protocol()
+                            == Some(crate::web_tls::PHONE_ALPN)
+                        && peer_certs.first().is_some_and(|cert| {
+                            crate::access::certs::phone_relay_leaf(cert.as_ref())
+                        });
                     tls_client_cert_present = !peer_certs.is_empty();
                     tls_client_cert_fingerprint = peer_certs
                         .first()
@@ -2025,6 +2046,7 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                     tls_server_name = None;
                     tls_fleet_origin = None;
                     tls_custom_domain = None;
+                    relay_phone = false;
                     tls_client_cert_present = false;
                     tls_client_cert_fingerprint = None;
                     stream = DemuxStream::new(Box::pin(crate::web_tls::PrefixedStream::new(
@@ -2144,6 +2166,7 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                     );
                     let http_ctx = HttpRequestCtx {
                         phone_pairing: Arc::clone(&phone_pairing),
+                        relay_phone,
                         access_cert_dir: access_cert_dir.clone(),
                         hosted_control: Arc::clone(&hosted_control),
                         custom_domain: Arc::clone(&custom_domain),
@@ -2382,7 +2405,11 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                     } else {
                         None
                     };
-                    if public_lease_ws && hosted_ws_authority.is_none() && !admitted_relay_peer_ws {
+                    if public_lease_ws
+                        && hosted_ws_authority.is_none()
+                        && !admitted_relay_peer_ws
+                        && !relay_phone
+                    {
                         use tokio::io::AsyncWriteExt;
                         let error = if custom_domain_selected {
                             "this public endpoint requires a valid bounded lease; use a trusted direct surface for root administration"

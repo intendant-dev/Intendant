@@ -1490,6 +1490,8 @@ html.ui-v2 #tab-access .access-model-table .access-empty {
   width: 100%; box-sizing: border-box; border-radius: var(--r-ctl); border: 1px solid var(--line-2);
   background: var(--bg-1); color: var(--text); padding: 9px; font-size: 16px;
 }
+#phone-pair-form #phone-pair-away { display: flex; align-items: center; gap: 10px; }
+#phone-pair-form #phone-pair-relay { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--iris); }
 #phone-pair-form :focus-visible { outline: 2px solid var(--iris); }
 #phone-pair-qr { width: min(248px,100%); image-rendering: pixelated; justify-self: center; border-radius: 9px; }
 #phone-pair-code { letter-spacing: .32em; font-family: var(--mono); }

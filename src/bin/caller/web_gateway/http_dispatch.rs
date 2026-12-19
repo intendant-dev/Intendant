@@ -11,6 +11,7 @@ use super::*;
 /// cloned once per connection at the call site.
 pub(crate) struct HttpRequestCtx {
     pub(super) phone_pairing: Arc<phone_pairing::PhonePairing>,
+    pub(super) relay_phone: bool,
     /// Gateway-scoped access/IAM store resolved once at the transport edge.
     /// Tests inject a temp store so request authentication never consults the
     /// runner's real account.
@@ -104,6 +105,7 @@ pub(crate) async fn serve_http_request(
 ) {
     let HttpRequestCtx {
         phone_pairing,
+        relay_phone,
         access_cert_dir,
         hosted_control,
         custom_domain,
@@ -485,6 +487,7 @@ pub(crate) async fn serve_http_request(
         && !authority_free_request
         && hosted_verified.is_none()
         && !admitted_relay_peer
+        && (!relay_phone || req_path == "/mcp")
     {
         use tokio::io::AsyncWriteExt;
         let error = if custom_domain_selected {

@@ -42,7 +42,7 @@ Add `--connect https://intendant.dev` (`-Connect …` — or your self-hosted re
 
 ## Zero-install discovery, explicit authority
 
-For full remote control, use the [iPhone or Android app](mobile/README.md) with a matching host build. Open **Access → Pair phone** on the computer. A phone on the same network or a private VPN can scan the QR code and show six digits for you to confirm. Each phone has separate owner access. Revoke it in **Access → People & Devices**.
+For full remote control, use the [iPhone or Android app](mobile/README.md) with a matching host build. Open **Access → Pair phone** on the computer. A phone on the same network or a private VPN can scan the QR code and show six digits for you to confirm. Hosts with an active Connect registration and relay can also allow away-from-home access for that phone. Each phone has separate owner access. Revoke it in **Access → People & Devices**.
 
 The Connect directory is for discovery. The separate [hosted browser option](docs/src/hosted-control.md) is off by default and uses restricted, temporary access. Agent sign-in is under **Settings → Agent accounts**. Vault manages stored secrets and leases.
 

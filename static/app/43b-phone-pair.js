@@ -25,6 +25,8 @@
     invite = null;
     el('qr').width = 0;
     el('network').hidden = true;
+    el('away').hidden = true;
+    el('relay').checked = false;
     el('qr').hidden = true;
     el('code').value = '';
     el('confirm').disabled = true;
@@ -49,6 +51,7 @@
         return;
       }
       invite = data;
+      el('away').hidden = data.relay_available !== true;
       el('ip').replaceChildren(...data.addresses.map(a => new Option(a, a, false, a === data.ip)));
       el('network').hidden = data.addresses.length < 2;
       const canvas = el('qr');
@@ -103,7 +106,7 @@
     for (const field of el('form').elements) field.disabled = true;
     el('status').textContent = 'Connecting your phone…';
     try {
-      await request({action:'confirm', id, name, code});
+      await request({action:'confirm', id, name, code, allow_relay:el('relay').checked});
       dialog.close();
       showControlToast('success', 'Phone paired. Manage access in People & Devices.');
       refreshAccessOverviewFromApi({silent:true}).catch(() => {});

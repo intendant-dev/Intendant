@@ -31,13 +31,40 @@ enum Action {
         id: String,
         code: String,
         name: String,
+        #[serde(default)]
+        allow_relay: bool,
     },
     Cancel {
         id: String,
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+struct RelayRoute {
+    host: String,
+    port: u16,
+    server_name: String,
+}
+
+fn relay_route(endpoint: &str, name: &str) -> Option<RelayRoute> {
+    let authority = endpoint.parse::<axum::http::uri::Authority>().ok()?;
+    let port = authority.port_u16().filter(|port| *port != 0)?;
+    let host = authority
+        .host()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    if host.is_empty() || endpoint.contains('@') || name.is_empty() {
+        return None;
+    }
+    Some(RelayRoute {
+        host: host.into(),
+        port,
+        server_name: name.into(),
+    })
+}
+
 struct Approval {
+    relay: Option<RelayRoute>,
     code: String,
     name: String,
     actor: iam::AccessPrincipal,
@@ -45,19 +72,33 @@ struct Approval {
 }
 
 struct Invitation {
+    relay: Option<RelayRoute>,
     id: String,
     actor: String,
     approval: oneshot::Sender<Approval>,
 }
 
 pub(super) struct PhonePairing {
+    endpoint: Option<String>,
     address: Option<SocketAddr>,
     pending: Mutex<Option<Invitation>>,
 }
 
 impl PhonePairing {
-    pub(super) fn new(address: Option<SocketAddr>) -> Self {
+    fn current_relay(&self) -> Option<RelayRoute> {
+        let endpoint = self.endpoint.as_deref()?;
+        let name = crate::fleet_cert::status_snapshot().name?;
+        if !crate::web_tls::is_fleet_server_name(Some(&name))
+            || !crate::connect_rendezvous::status_snapshot().registered
+        {
+            return None;
+        }
+        relay_route(endpoint, &name)
+    }
+
+    pub(super) fn new(address: Option<SocketAddr>, endpoint: Option<String>) -> Self {
         Self {
+            endpoint,
             address,
             pending: Mutex::new(None),
         }
@@ -108,7 +149,12 @@ impl PhonePairing {
                 self.take(&id, actor)?;
                 Ok(json!({"cancelled":true}))
             }
-            Action::Confirm { id, code, name } => {
+            Action::Confirm {
+                id,
+                code,
+                name,
+                allow_relay,
+            } => {
                 let name = name.trim();
                 if name.is_empty()
                     || name.chars().count() > 48
@@ -121,6 +167,18 @@ impl PhonePairing {
                     );
                 }
                 let invitation = self.take(&id, actor)?;
+                let relay = if allow_relay {
+                    Some(
+                        invitation
+                            .relay
+                            .filter(|route| self.current_relay().as_ref() == Some(route))
+                            .ok_or_else(|| {
+                                "Connect changed. Scan a new code to pair.".to_string()
+                            })?,
+                    )
+                } else {
+                    None
+                };
                 let (reply, result) = oneshot::channel();
                 invitation
                     .approval
@@ -128,6 +186,7 @@ impl PhonePairing {
                         code,
                         name: name.into(),
                         actor: actor.clone(),
+                        relay,
                         reply,
                     })
                     .map_err(|_| expired())?;
@@ -203,10 +262,13 @@ impl PhonePairing {
             })
             .collect();
         let (approval, mut receiver) = oneshot::channel();
+        let relay = self.current_relay();
+        let relay_available = relay.is_some();
         // Replacing or cancelling drops the previous sender, closing the
         // listener even if a client is stalled in its handshake.
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(Invitation {
             id: id.clone(),
+            relay,
             actor: actor.id.clone(),
             approval,
         });
@@ -233,7 +295,7 @@ impl PhonePairing {
             let _ = approval.reply.send(outcome);
         });
         Ok(
-            json!({"id":id,"ip":gateway.ip(),"addresses":addresses,"rows":rows,"seconds":WINDOW.as_secs()}),
+            json!({"id":id,"ip":gateway.ip(),"addresses":addresses,"rows":rows,"seconds":WINDOW.as_secs(),"relay_available":relay_available}),
         )
     }
 }
@@ -255,7 +317,7 @@ async fn accept_phone(
             socket.read_exact(&mut presented).await.ok()?;
             (presented == *secret).then_some(socket)
         };
-        if let Ok(Some(socket)) = timeout(Duration::from_secs(4), attempt).await {
+        if let Ok(Some(socket)) = timeout(Duration::from_secs(10), attempt).await {
             return Ok(socket);
         }
     }
@@ -268,13 +330,15 @@ async fn provision<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
 ) -> Result<Value> {
     let root = dir.to_owned();
     let label = approval.name.clone();
-    let (fingerprint, bundle, password) =
-        tokio::task::spawn_blocking(move || certs::issue_phone_identity(&root, &label))
-            .await
-            .map_err(|_| expired())?
-            .map_err(|e| e.to_string())?;
+    let allow_relay = approval.relay.is_some();
+    let (fingerprint, bundle, password) = tokio::task::spawn_blocking(move || {
+        certs::issue_phone_identity(&root, &label, allow_relay)
+    })
+    .await
+    .map_err(|_| expired())?
+    .map_err(|e| e.to_string())?;
     let payload = json!({
-        "p12":STANDARD.encode(bundle), "password":password,
+        "p12":STANDARD.encode(bundle), "password":password,"relay":approval.relay,
         "fingerprint":fingerprint, "label":crate::access::state::read_host_label(dir).unwrap_or_default(),
     }).to_string();
     // Don't grant authority until the phone reports a successful secure
@@ -350,10 +414,36 @@ mod tests {
         iam::AccessPrincipal::root_dashboard_session("test", "dashboard")
     }
 
+    #[test]
+    fn pairing_accepts_only_a_configured_relay_authority_and_defaults_to_direct() {
+        let route = relay_route("relay.example.test:8443", "d-123.fleet.example.test").unwrap();
+        assert_eq!(route.port, 8443);
+        assert_eq!(route.host, "relay.example.test");
+        assert_eq!(route.server_name, "d-123.fleet.example.test");
+        for value in [
+            "relay.example.test",
+            "https://relay.example.test",
+            "bad@host:8443",
+            "test:0",
+        ] {
+            assert!(relay_route(value, "d-123.fleet.example.test").is_none());
+        }
+        let confirm: Action =
+            serde_json::from_str(r#"{"action":"confirm","id":"a","name":"phone","code":"012345"}"#)
+                .unwrap();
+        assert!(matches!(
+            confirm,
+            Action::Confirm {
+                allow_relay: false,
+                ..
+            }
+        ));
+    }
+
     #[tokio::test]
     async fn only_direct_owners_can_start_pairing() {
         let dir = tempfile::tempdir().unwrap();
-        let service = PhonePairing::new(None);
+        let service = PhonePairing::new(None, None);
         let other = iam::AccessPrincipal::ungranted_browser_mtls(None, "https");
         for (direct, actor) in [(false, owner()), (true, other)] {
             let result = service
@@ -366,10 +456,11 @@ mod tests {
 
     #[tokio::test]
     async fn one_attempt_is_bound_to_the_approving_owner_and_id() {
-        let service = PhonePairing::new(None);
+        let service = PhonePairing::new(None, None);
         let (approval, mut receiver) = oneshot::channel();
         *service.pending.lock().unwrap() = Some(Invitation {
             id: "abc".into(),
+            relay: None,
             actor: owner().id,
             approval,
         });

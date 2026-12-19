@@ -267,16 +267,50 @@ pub fn issue_client_identity(cert_dir: &Path, label: &str) -> AccessResult<Issue
     })
 }
 
+const PHONE_RELAY_SAN: &str = "urn:intendant:phone:relay:v1";
+
+/// Only meaningful on the verified client leaf from the mTLS handshake.
+/// This is a transport restriction, never a substitute for the IAM grant.
+pub(crate) fn phone_relay_leaf(der: &[u8]) -> bool {
+    use x509_parser::{extensions::GeneralName, prelude::*};
+    let Ok((_, cert)) = X509Certificate::from_der(der) else {
+        return false;
+    };
+    cert.subject_alternative_name()
+        .ok()
+        .flatten()
+        .is_some_and(|san| {
+            san.value
+                .general_names
+                .iter()
+                .any(|name| matches!(name, GeneralName::URI(uri) if *uri == PHONE_RELAY_SAN))
+        })
+}
+
+fn phone_cert_params(label: &str, relay: bool) -> AccessResult<CertificateParams> {
+    let mut params = client_cert_params(label)?;
+    if relay {
+        params
+            .subject_alt_names
+            .push(SanType::URI(Ia5String::try_from(PHONE_RELAY_SAN).map_err(
+                |e| AccessError(format!("phone relay identity: {e}")),
+            )?));
+    }
+    Ok(params)
+}
+
 /// A fresh identity for one phone. No shared owner key or CA signing
 /// material leaves the computer. The PKCS#12 is never staged on disk.
 pub(crate) fn issue_phone_identity(
     cert_dir: &Path,
     label: &str,
+    relay: bool,
 ) -> AccessResult<(String, Vec<u8>, String)> {
     let ca_pem = std::fs::read_to_string(cert_dir.join(CA_CRT))?;
     let ca_key = KeyPair::from_pem(&read_ca_key_pem(&cert_dir.join(CA_KEY))?)?;
     let issuer = issuer_from_pem(&ca_pem, ca_key)?;
-    let (cert, key) = generate_client_cert(&issuer, label)?;
+    let key = generate_rsa_key_pair()?;
+    let cert = phone_cert_params(label, relay)?.signed_by(&key, &issuer)?;
     let password = random_password(32);
     let bundle = build_apple_compatible_p12(&key, &cert, &[], "Intendant", &password)?;
     Ok((
@@ -747,6 +781,24 @@ mod tests {
         ensure_certs(tmp.path(), &names("10.0.0.42"), "label", false).unwrap();
         let ip = current_cert_ip(tmp.path()).unwrap();
         assert_eq!(ip, "10.0.0.42");
+    }
+
+    #[test]
+    fn only_explicitly_approved_phone_certs_have_the_relay_marker() {
+        let key = KeyPair::generate().unwrap();
+        for relay in [false, true] {
+            let cert = phone_cert_params("test", relay)
+                .unwrap()
+                .self_signed(&key)
+                .unwrap();
+            assert_eq!(phone_relay_leaf(cert.der()), relay);
+        }
+        let ordinary = client_cert_params(PHONE_RELAY_SAN)
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        assert!(!phone_relay_leaf(ordinary.der()));
+        assert!(!phone_relay_leaf(b"not a certificate"));
     }
 
     #[test]

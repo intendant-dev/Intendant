@@ -45,8 +45,27 @@ impl DaemonIdentity {
                 let rng = ring::rand::SystemRandom::new();
                 let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng)
                     .map_err(|_| "generate daemon identity key".to_string())?;
-                write_private_key(path, pkcs8.as_ref())?;
-                Self::from_pkcs8(pkcs8.as_ref())
+                // Registration and the relay can start concurrently on a new
+                // computer. Publish a complete identity exactly once; a losing
+                // writer must use the winner's key, including across processes.
+                use std::io::Write as _;
+                let mut staged = tempfile::NamedTempFile::new_in(parent)
+                    .map_err(|e| format!("stage daemon identity: {e}"))?;
+                staged
+                    .write_all(pkcs8.as_ref())
+                    .and_then(|()| staged.as_file().sync_all())
+                    .map_err(|e| format!("write daemon identity: {e}"))?;
+                match staged.persist_noclobber(path) {
+                    Ok(_) => Self::from_pkcs8(pkcs8.as_ref()),
+                    Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let material = crate::key_custody::read_key_material_opt(path)?
+                            .ok_or_else(|| {
+                                "daemon identity disappeared during creation".to_string()
+                            })?;
+                        Self::from_pkcs8(material.as_bytes())
+                    }
+                    Err(e) => Err(format!("create daemon identity {}: {e}", path.display())),
+                }
             }
         }
     }
@@ -134,31 +153,30 @@ pub fn default_identity_key_path() -> PathBuf {
     default_identity_path()
 }
 
-#[cfg(unix)]
-fn write_private_key(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| format!("create daemon identity {}: {e}", path.display()))?;
-    file.write_all(bytes)
-        .map_err(|e| format!("write daemon identity {}: {e}", path.display()))?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn write_private_key(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    std::fs::write(path, bytes)
-        .map_err(|e| format!("write daemon identity {}: {e}", path.display()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_first_launch_publishes_one_complete_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.pk8");
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        DaemonIdentity::load_or_create(&path)
+                            .unwrap()
+                            .public_key_b64u()
+                    })
+                })
+                .collect();
+            let keys: Vec<_> = workers.into_iter().map(|t| t.join().unwrap()).collect();
+            assert!(keys.iter().all(|k| k == &keys[0]));
+        });
+    }
 
     #[test]
     fn identity_persists_and_signatures_verify() {

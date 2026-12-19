@@ -224,6 +224,11 @@ fn load_cert_source(
     Ok((cert_chain, key))
 }
 
+/// The installed client speaks HTTP/1.1 inside pinned mTLS. It uses the
+/// fleet name only for routing. This ALPN selects the access leaf and
+/// grants nothing without a verified, relay-enabled phone certificate.
+pub(crate) const PHONE_ALPN: &[u8] = b"intendant-phone/1";
+
 /// Assemble a [`rustls::ServerConfig`] from a parsed cert chain + key.
 ///
 /// Pins the `ring` crypto provider explicitly (rather than relying on the
@@ -293,6 +298,9 @@ fn server_config_from(
     // would mean migrating the whole hand-rolled server stack (demux, WS
     // upgrade, streaming lanes), a separate program, not a config flip.
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    if allow_fleet_sni && !matches!(client_auth, ClientAuth::None) {
+        config.alpn_protocols.push(PHONE_ALPN.to_vec());
+    }
     Ok(config)
 }
 
@@ -402,6 +410,11 @@ impl rustls::server::ResolvesServerCert for FleetSniResolver {
         &self,
         client_hello: rustls::server::ClientHello<'_>,
     ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        if client_hello.alpn().is_some_and(|mut protocols| {
+            protocols.next() == Some(PHONE_ALPN) && protocols.next().is_none()
+        }) {
+            return self.base.read().expect("tls resolver poisoned").clone();
+        }
         if let Some(server_name) = client_hello.server_name() {
             let normalized = server_name.trim_end_matches('.').to_ascii_lowercase();
             if let Some(key) = self

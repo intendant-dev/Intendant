@@ -16139,6 +16139,8 @@ html.ui-v2 #tab-access .access-model-table .access-empty {
   width: 100%; box-sizing: border-box; border-radius: var(--r-ctl); border: 1px solid var(--line-2);
   background: var(--bg-1); color: var(--text); padding: 9px; font-size: 16px;
 }
+#phone-pair-form #phone-pair-away { display: flex; align-items: center; gap: 10px; }
+#phone-pair-form #phone-pair-relay { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--iris); }
 #phone-pair-form :focus-visible { outline: 2px solid var(--iris); }
 #phone-pair-qr { width: min(248px,100%); image-rendering: pixelated; justify-self: center; border-radius: 9px; }
 #phone-pair-code { letter-spacing: .32em; font-family: var(--mono); }
@@ -35223,6 +35225,9 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                 <label id="phone-pair-network" hidden>Computer address<select id="phone-pair-ip"></select></label>
                 <label>Device name<input id="phone-pair-name" maxlength="48" required value="My phone"></label>
                 <label>Code shown on your phone<input id="phone-pair-code" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="000000" pattern="[0-9]{6}" required></label>
+                <label id="phone-pair-away" hidden><input type="checkbox" id="phone-pair-relay">
+                  Allow this phone to use Connect when away from this network
+                </label>
                 <p class="phone-warning">Only pair a phone you own. It can run commands, access files, approve actions and manage access.</p>
                 <footer>
                   <button id="phone-pair-cancel" type="button" class="acc-btn">Cancel</button>
@@ -39519,7 +39524,7 @@ import * as THREE from '/three.module.min.js';
 // daemon upgrade, tabs left open would otherwise keep running old code
 // against the new daemon indefinitely (the "stale photograph" multi-tab
 // failure class).
-const INTENDANT_APP_BUILD = 'e38beb8aeeeeb7ea';
+const INTENDANT_APP_BUILD = '1dfacb8169847643';
 
 let staleBuildNudged = false;
 function maybeNudgeStaleBuild(serverBuild) {
@@ -86317,6 +86322,8 @@ function setShellHost(hostId) {
     invite = null;
     el('qr').width = 0;
     el('network').hidden = true;
+    el('away').hidden = true;
+    el('relay').checked = false;
     el('qr').hidden = true;
     el('code').value = '';
     el('confirm').disabled = true;
@@ -86341,6 +86348,7 @@ function setShellHost(hostId) {
         return;
       }
       invite = data;
+      el('away').hidden = data.relay_available !== true;
       el('ip').replaceChildren(...data.addresses.map(a => new Option(a, a, false, a === data.ip)));
       el('network').hidden = data.addresses.length < 2;
       const canvas = el('qr');
@@ -86395,7 +86403,7 @@ function setShellHost(hostId) {
     for (const field of el('form').elements) field.disabled = true;
     el('status').textContent = 'Connecting your phone…';
     try {
-      await request({action:'confirm', id, name, code});
+      await request({action:'confirm', id, name, code, allow_relay:el('relay').checked});
       dialog.close();
       showControlToast('success', 'Phone paired. Manage access in People & Devices.');
       refreshAccessOverviewFromApi({silent:true}).catch(() => {});

@@ -348,7 +348,7 @@ The relay is **availability-only**: it terminates no TLS, holds no
 certificate, mints no authority, and logs no plaintext. The gateway
 records which listener accepted each connection before it parses TLS or
 HTTP. Connections from the relay-only ingress remain anonymous `role:none`
-unless one of two independent per-daemon opt-ins validates its own
+unless an independent opt-in validates its own
 credential class. The optional hosted-control lane validates a fresh lease
 proof: that carve admits only explicitly classified HTTPS routes, while
 `/mcp`, direct signaling, trusted-local fallback, unknown routes, and every
@@ -362,6 +362,30 @@ encrypted request contains `Host: localhost`; fleet-SNI classification is an
 independent second gate. Non-TLS bytes are dropped before the gateway's raw
 ICE-TCP and cleartext-MCP demultiplexer, so the relay-only listener cannot
 reach either local lane.
+
+### Paired phones
+
+Pair locally from **Access → Pair phone**. A host with a configured relay
+and a registered fleet name offers **Allow this phone to use Connect**.
+This checkbox starts off. The invitation captures the relay address and
+fleet name. A changed route requires a new invitation. Only the confirmed
+phone receives that route and a client certificate marked for relay use.
+
+The installed app names the fleet host in SNI for passthrough routing and
+offers the `intendant-phone/1` ALPN for HTTP/1.1 over pinned mutual TLS.
+The gateway presents its pinned access leaf instead of a rotating public
+fleet certificate. The relay never gets the phone key. The ALPN is public
+and never grants access. A relay request needs that negotiated protocol,
+a recognized fleet name, a verified client leaf with the phone relay URI,
+and the normal per-operation IAM grant. The dashboard WebSocket continues
+to recheck revocation. Neither a generic owner certificate nor a direct-only
+phone is admitted by this path. Pairing another phone and the MCP endpoint
+remain unavailable over this route.
+
+The phone uses the configured relay address and port. Pick an endpoint
+reachable by both the host and phones. When changing that endpoint or the
+access leaf, pair again. Connect must be operational and the host must
+be awake. A separate media path can still be necessary for WebRTC displays.
 
 ### Relay peer admission (daemon-to-daemon federation through the relay)
 
