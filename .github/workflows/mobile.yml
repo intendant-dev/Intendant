@@ -51,12 +51,21 @@ jobs:
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           image="system-images;android-35;google_apis;x86_64"
           sdkmanager "$image" "emulator" > "$RUNNER_TEMP/android-sdk.log"
-          echo no | avdmanager create avd -n Phone -k "$image" -d pixel_6
+          # avdmanager and emulator can use different home defaults.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          device="$ANDROID_AVD_HOME/phone_test.avd"
+          echo no | avdmanager create avd -n phone_test -k "$image" -d pixel_6 -p "$device"
+          test -s "$device/config.ini"
+          if [ ! -s "$ANDROID_AVD_HOME/phone_test.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$device" > "$ANDROID_AVD_HOME/phone_test.ini"
+          fi
+          emulator -list-avds | grep -Fx phone_test
           if [ ! -w /dev/kvm ]; then
             sudo chgrp "$(id -g)" /dev/kvm
             sudo chmod g+rw /dev/kvm
           fi
-          emulator -avd Phone -no-window -no-boot-anim -no-snapshot -no-audio -gpu swiftshader -camera-back none -camera-front none > "$RUNNER_TEMP/android-emulator.log" 2>&1 &
+          emulator -avd phone_test -no-window -no-boot-anim -no-snapshot -no-audio -gpu swiftshader -camera-back none -camera-front none > "$RUNNER_TEMP/android-emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" || true' EXIT
           for i in {1..100}; do
@@ -69,7 +78,10 @@ jobs:
           adb shell wm dismiss-keyguard
           adb install -t "$RUNNER_TEMP/Intendant-debug.apk"
           adb shell am start -W -n dev.intendant.mobile/.MainActivity
-          sleep 8
+          for i in {1..15}; do
+            if adb shell uiautomator dump /sdcard/screen.xml >/dev/null && adb exec-out cat /sdcard/screen.xml | grep -q 'Scan QR code'; then break; fi
+            sleep 2
+          done
           adb exec-out screencap -p > "$RUNNER_TEMP/Intendant-android.png"
           adb shell pidof dev.intendant.mobile
       - name: Build iPhone without signing
