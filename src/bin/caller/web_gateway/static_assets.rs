@@ -2539,7 +2539,9 @@ mod tests {
         assert!(
             APP_HTML.contains(".some(provider => agentSigninPhase(provider) === 'awaiting_user')")
         );
-        assert!(APP_HTML.contains("paneIsVisible('vault')"));
+        assert!(APP_HTML.contains("#tab-settings.active #settings-pane-accounts.active"));
+        assert!(APP_HTML.contains("if (document.hidden || !agentAccountsVisible()) return;"));
+        assert!(APP_HTML.contains("if (!agentAccountsVisible()) return;"));
     }
 
     #[test]

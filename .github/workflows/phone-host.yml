@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - "src/bin/caller/web_gateway/phone_pairing.rs"
+      - "src/bin/caller/web_gateway/static_assets.rs"
       - "static/app/43b-phone-pair.js"
       - ".github/workflows/phone-host.yml"
   workflow_dispatch:
