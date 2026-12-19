@@ -6,8 +6,34 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intendant/main.dart';
 import 'package:intendant/pairing.dart';
 import 'package:intendant/remote.dart';
+import 'package:intendant/settings.dart';
 
 void main() {
+  test('open only HTTPS links for the active agent in the system browser', () {
+    expect(
+      providerLink('codex', 'https://auth.openai.com/codex/device'),
+      isNotNull,
+    );
+    expect(
+      providerLink('kimi', 'https://www.kimi.com/code/authorize_device'),
+      isNotNull,
+    );
+    expect(
+      providerLink('claude', 'https://claude.ai/oauth/authorize'),
+      isNotNull,
+    );
+    for (final link in [
+      'http://auth.openai.com',
+      'https://auth.openai.com.example',
+      'https://user@auth.openai.com',
+      'https://auth.openai.com:8080',
+      'https://claude.ai/oauth/authorize',
+      'intendant://backend/',
+      'http://127.0.0.1',
+    ]) {
+      expect(providerLink('codex', link), isNull);
+    }
+  });
   test('host backpressure is visible until the queue drains', () {
     final state = RemoteState();
     state.event({

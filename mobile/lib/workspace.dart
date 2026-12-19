@@ -12,7 +12,8 @@ import 'dashboard.dart';
 import 'pairing.dart';
 
 class Workspace extends StatefulWidget {
-  const Workspace(this.computer, {super.key});
+  const Workspace(this.computer, {super.key, this.route});
+  final String? route;
   final Computer computer;
 
   @override
@@ -211,7 +212,10 @@ class _WorkspaceState extends State<Workspace> {
       }
       if (!mounted || session != bridge) return;
       setState(() => controller = web);
-      await web.loadRequest(bridge.origin, headers: bridge.initialHeaders);
+      await web.loadRequest(
+        bridge.origin.replace(fragment: widget.route),
+        headers: bridge.initialHeaders,
+      );
     } catch (failure) {
       endSession();
       if (mounted) setState(() => error = describeFailure(failure));

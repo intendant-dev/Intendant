@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'remote.dart';
+import 'settings.dart';
 import 'workspace.dart';
 
 const accent = Color(0xffa6aeff);
@@ -102,6 +103,16 @@ class _SessionsState extends State<Sessions> {
         appBar: AppBar(
           title: Text(remote.computer.label, overflow: TextOverflow.ellipsis),
           actions: [
+            IconButton(
+              tooltip: 'Settings',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ComputerSettings(remote.computer),
+                ),
+              ),
+            ),
             IconButton(
               tooltip: 'Full dashboard',
               icon: const Icon(Icons.dashboard_outlined),
@@ -221,7 +232,7 @@ class _SessionsState extends State<Sessions> {
                   label: const Text('Full dashboard'),
                 ),
                 const Text(
-                  'Displays, terminal, files, settings and access',
+                  'Displays, terminal, files and more',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: secondary, fontSize: 12),
                 ),

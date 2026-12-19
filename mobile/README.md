@@ -6,7 +6,7 @@ Each phone gets a separate owner identity. Only pair devices you control. Revoke
 
 ## What runs where
 
-The phone connects independently to each saved computer. The app renders the computer list, session list, transcript, task composer, steering and action approvals. The computer runs agents and owns the access policy. **Full dashboard** opens that specific computer’s dashboard for displays, files, terminals, questions, settings and administration. No dashboard is loaded at startup or when reading sessions.
+The phone connects independently to each saved computer. The app renders the computer list, session list, transcript, task composer, steering and action approvals. On a computer’s session list, tap the settings icon to open **Settings → Agent accounts**. The computer runs agents and owns the access policy. **Full dashboard** opens that specific computer’s dashboard for displays, files, terminals, questions, advanced settings and administration. No dashboard is loaded at startup or when reading sessions.
 
 Hosts must be awake and reachable. For use away from Wi-Fi, pair using a stable private VPN address. Keep the dashboard port reachable on that network. Pairing also uses one temporary TLS port for up to two minutes. A changed server certificate or address requires new pairing. No Connect registration, fleet relay, OS-wide CA install or browser opt-in is needed. Live updates run in the foreground. A suspended app reconnects on return. There is no background push service.
 

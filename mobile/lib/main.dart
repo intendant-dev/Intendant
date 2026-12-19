@@ -364,7 +364,7 @@ class _PairIllustration extends StatelessWidget {
         width: 222,
         decoration: const BoxDecoration(
           gradient: RadialGradient(
-            radius: 1.05,
+            radius: .50,
             colors: [Color(0x486b74f8), bg],
           ),
         ),

@@ -16,6 +16,7 @@ dependencies:
   webview_flutter_android: ^4.14.1
   webview_flutter_wkwebview: ^3.27.2
   file_selector: ^1.1.0
+  url_launcher: ^6.3.3
   permission_handler: ^13.1.1
 dev_dependencies:
   flutter_test:

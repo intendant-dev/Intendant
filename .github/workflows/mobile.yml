@@ -44,6 +44,34 @@ jobs:
           flutter build apk --debug --no-pub
           cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/Intendant-debug.apk"
           "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify "$RUNNER_TEMP/Intendant-debug.apk"
+      - name: Launch on an Android emulator
+        if: runner.os == 'Linux'
+        timeout-minutes: 12
+        run: |
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image="system-images;android-35;google_apis;x86_64"
+          sdkmanager "$image" "emulator" > "$RUNNER_TEMP/android-sdk.log"
+          echo no | avdmanager create avd -n Phone -k "$image" -d pixel_6
+          if [ ! -w /dev/kvm ]; then
+            sudo chgrp "$(id -g)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          emulator -avd Phone -no-window -no-boot-anim -no-snapshot -no-audio -gpu swiftshader -camera-back none -camera-front none > "$RUNNER_TEMP/android-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" || true' EXIT
+          for i in {1..100}; do
+            if ! kill -0 "$emulator_pid"; then tail -50 "$RUNNER_TEMP/android-emulator.log"; exit 1; fi
+            if adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
+            sleep 3
+          done
+          adb shell getprop sys.boot_completed | grep -q 1
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb install -t "$RUNNER_TEMP/Intendant-debug.apk"
+          adb shell am start -W -n dev.intendant.mobile/.MainActivity
+          sleep 8
+          adb exec-out screencap -p > "$RUNNER_TEMP/Intendant-android.png"
+          adb shell pidof dev.intendant.mobile
       - name: Build iPhone without signing
         if: runner.os == 'macOS'
         run: |
