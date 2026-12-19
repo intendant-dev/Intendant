@@ -26,7 +26,7 @@
 
 use super::cursor::{CursorCheck, SourceCursor};
 use super::extract_claude::extract_claude_session;
-use super::extract_codex::extract_codex_session;
+use super::extract_codex::{extract_codex_session, fold_codex_append};
 use super::extract_intendant::extract_intendant_session;
 use super::extract_kimi::extract_kimi_session;
 use super::extract_pi::extract_pi_session;
@@ -247,6 +247,10 @@ impl Indexer {
             if !log_path.is_file() || file_mtime_ms(&log_path) < horizon_ms {
                 continue;
             }
+            if is_oversized_transcript(&log_path) {
+                stats.skipped_unchanged += 1;
+                continue;
+            }
             seen_paths.insert(log_path.clone());
             if self.skip_unchanged(&log_path, cursor_by_path, stats) {
                 continue;
@@ -315,6 +319,10 @@ impl Indexer {
                 if file_mtime_ms(&path) < horizon_ms {
                     continue;
                 }
+                if is_oversized_transcript(&path) {
+                    stats.skipped_unchanged += 1;
+                    continue;
+                }
                 seen_paths.insert(path.clone());
                 let check = cursor_by_path.get(&path).map(|(_, cursor)| cursor.check());
                 if matches!(check, Some(CursorCheck::Unchanged)) {
@@ -352,6 +360,47 @@ impl Indexer {
                             .unwrap_or(0)
                     })
                     .unwrap_or(0);
+                // Incremental append path: read only newly appended bytes
+                // past `last_complete_line_offset` instead of re-parsing the
+                // entire rollout from byte 0 on every live append.
+                if matches!(check, Some(CursorCheck::Appended)) {
+                    if let (Some(prior_shard), Some((key, saved_cursor))) = (
+                        prior.as_ref().filter(|s| !s.records.is_empty()),
+                        cursor_by_path.get(&path),
+                    ) {
+                        if key == &session_key && saved_cursor.supports_incremental_resume() {
+                            match fold_codex_append(
+                                &session_id,
+                                &path,
+                                saved_cursor,
+                                prior_shard,
+                                current_generation,
+                            ) {
+                                Ok(Some((shard, new_cursor))) => {
+                                    stats.parsed += 1;
+                                    self.publish(
+                                        store,
+                                        &session_key,
+                                        shard,
+                                        vec![new_cursor],
+                                        &path,
+                                        failed_paths,
+                                        stats,
+                                    );
+                                    continue;
+                                }
+                                Ok(None) => {}
+                                Err(err) => {
+                                    eprintln!(
+                                        "[message-search] codex incremental fold {} failed \
+                                         (falling back to full parse): {err}",
+                                        path.display()
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
                 // A rewritten source is a same-thread restore: the fresh
                 // parse is a NEW branch; everything published so far is
                 // retained under its old generation numbers. On any other
@@ -508,6 +557,12 @@ impl Indexer {
                     .max()
                     .unwrap_or(0);
                 if newest_mtime < horizon_ms {
+                    continue;
+                }
+                if is_oversized_transcript(&main_path)
+                    || agent_paths.iter().any(|p| is_oversized_transcript(p))
+                {
+                    stats.skipped_unchanged += 1;
                     continue;
                 }
                 seen_paths.insert(main_path.clone());
@@ -694,6 +749,10 @@ impl Indexer {
             if newest_mtime < horizon_ms {
                 continue;
             }
+            if source_paths.iter().any(|p| is_oversized_transcript(p)) {
+                stats.skipped_unchanged += 1;
+                continue;
+            }
             for path in &source_paths {
                 seen_paths.insert(path.clone());
             }
@@ -795,6 +854,10 @@ impl Indexer {
         for location in locations {
             let path = location.path.clone();
             if file_mtime_ms(&path) < horizon_ms {
+                continue;
+            }
+            if is_oversized_transcript(&path) {
+                stats.skipped_unchanged += 1;
                 continue;
             }
             seen_paths.insert(path.clone());
@@ -1310,6 +1373,17 @@ fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// Hard size ceiling for transcript files eligible for background indexing
+/// (256 MiB). Prevents a runaway multi-GB session log from thrashing disk I/O
+/// in a continuous sweep loop. Checked via a single `stat()` before opening.
+const MAX_INDEXABLE_TRANSCRIPT_BYTES: u64 = 256 * 1024 * 1024;
+
+fn is_oversized_transcript(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .map(|meta| meta.len() > MAX_INDEXABLE_TRANSCRIPT_BYTES)
+        .unwrap_or(false)
 }
 
 fn file_mtime_ms(path: &Path) -> i64 {
