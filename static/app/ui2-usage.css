@@ -648,3 +648,10 @@ html.ui-v2 #tab-stats .ui2-fold-body .usage-cards { margin-top: 12px; }
   html.ui-v2 #tab-stats .ui2-model-stats { gap: 18px; }
   html.ui-v2 #tab-stats .ui2-fold-hint { display: none; }
 }
+
+@media (max-width: 600px) {
+  html.ui-v2 #tab-stats .ui-stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  html.ui-v2 #tab-stats .ui-stat { min-width: 0; padding: 10px 12px; gap: 4px; overflow-wrap: anywhere; }
+  html.ui-v2 #tab-stats #stats-kpi-row .ui-stat:first-child { grid-column: 1 / -1; }
+  html.ui-v2 #tab-stats .ui-stat-value { font-size: 20px; }
+}

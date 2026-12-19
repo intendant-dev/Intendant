@@ -243,7 +243,10 @@ function collectSessionsListMatches(sessions, options, ctx) {
       hiddenSubagentCount += 1;
       continue;
     }
-    matched.push({ s, source, shortId, isCurrent, displayStatus, logHit, msgHit });
+    // The on-disk in_progress flag outlives a turn. Match the aggregate
+    // tile's open/active distinction without changing the stored filters.
+    const liveTurn = !ctx.viewingPeer && displayStatus === 'in_progress' && sessionHasLiveTurn(s);
+    matched.push({ s, source, shortId, isCurrent, displayStatus, liveTurn, logHit, msgHit });
   }
   // Message-lane stubs: hits whose sessions are absent from the loaded
   // metadata corpus (mid-hydration, capped peer lists). Only the filters we
@@ -342,7 +345,7 @@ function sessionCardSig(m, derived, ctx) {
     ? `${derived.previewHit.role || ''}\u001e${derived.previewHit.text || ''}`
     : '';
   return JSON.stringify(m.s) + '\u001f' + JSON.stringify([
-    m.displayStatus, m.isCurrent, m.source, ctx.viewingPeer,
+    m.displayStatus, m.liveTurn, m.isCurrent, m.source, ctx.viewingPeer,
     derived.relationshipKind, derived.configSource, derived.backendSource,
     derived.hasExternalBackend, derived.nickname, derived.parentId,
     derived.parentLabel, childSig, hitSig, previewHitSig, msgHitSig,
@@ -664,7 +667,7 @@ function buildSessionCard(m, derived, ctx) {
       : isResident
         ? "The daemon's own resident session — becomes a task session when you message it"
         : 'No initial message found';
-  titleRow.appendChild(titleKind);
+  if (titleKindText !== 'resident') titleRow.appendChild(titleKind);
   const nameEl = document.createElement('div');
   nameEl.className = 'sc-name';
   nameEl.textContent = primaryText;
@@ -696,7 +699,8 @@ function buildSessionCard(m, derived, ctx) {
     statusEl.title = 'Parked under memory pressure: the daemon will not auto-wake this idle session while pressure holds. Nothing was killed — it unparks on activity or when headroom returns.';
   } else {
     statusEl.className = `ui-chip ${sessionStatusChipTone(displayStatus)} sc-status ${displayStatus}`;
-    statusEl.textContent = displayStatus.replace('_', ' ');
+    statusEl.textContent = displayStatus === 'in_progress' && !ctx.viewingPeer
+      ? (m.liveTurn ? 'active' : 'open') : displayStatus.replace('_', ' ');
   }
   top.appendChild(statusEl);
 
@@ -718,7 +722,7 @@ function buildSessionCard(m, derived, ctx) {
     top.appendChild(loadingEl);
   }
 
-  if (s.role) {
+  if (s.role && s.role !== statusEl.textContent) {
     const roleEl = document.createElement('span');
     roleEl.className = 'ui-chip muted sc-role';
     roleEl.textContent = s.role;

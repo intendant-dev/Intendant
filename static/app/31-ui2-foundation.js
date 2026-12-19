@@ -44,6 +44,7 @@ const UI2_ICON_PATHS = {
   moon: '<path d="M20.2 13.2A8.2 8.2 0 0 1 10.8 3.8a8.2 8.2 0 1 0 9.4 9.4Z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>',
   send: '<path d="M12 20V5"/><path d="M6 11l6-6 6 6"/>',
+  menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
   plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
   attach: '<path d="M18.4 8.6l-7.7 7.7a3 3 0 0 1-4.3-4.3l7.8-7.7a2 2 0 0 1 2.9 2.9l-7.8 7.7"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v3"/>',

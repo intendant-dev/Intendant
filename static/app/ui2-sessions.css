@@ -269,13 +269,13 @@ html.ui-v2 #tab-sessions .sessions-search-status.error { color: var(--rose); }
 /* ══ KPI strip (Recent + Worktrees aggregates) ══════════════════════ */
 
 html.ui-v2 #tab-sessions .sessions-aggregate {
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
   margin: 0 0 18px;
 }
 html.ui-v2 #tab-sessions .sessions-aggregate .ui-stat {
-  margin: 0;
-  padding: 14px 16px;
+  margin: 0; min-width: 0; overflow-wrap: anywhere;
+  padding: 10px 13px;
   border: 1px solid var(--line);
   border-radius: var(--r-card);
   background: var(--surface);
@@ -586,7 +586,11 @@ html.ui-v2 #tab-sessions .session-card .sc-actions {
 }
 /* sc-split cards: the actions are a flex column sibling, not an overlay —
    undo the centered-absolute positioning above. */
+html.ui-v2 #tab-sessions .session-card.sc-split { padding-right: 17px; }
+html.ui-v2 #tab-sessions .session-card.sc-split .sc-main { flex-basis: 440px; }
 html.ui-v2 #tab-sessions .session-card.sc-split .sc-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
   top: auto;
   right: auto;
   transform: none;
@@ -1676,7 +1680,6 @@ html.ui-v2 #tab-sessions .session-detail .empty-state {
 /* ══ responsive ═════════════════════════════════════════════════════ */
 
 @media (max-width: 980px) {
-  html.ui-v2 #tab-sessions .sessions-aggregate { grid-template-columns: repeat(2, 1fr); }
   /* v1's fixed five-track deep-search row clips Run/Clear off the card at
      narrow widths — let the controls wrap under the explainer instead. */
   html.ui-v2 #tab-sessions .sessions-deep-search-row {
@@ -1944,4 +1947,35 @@ html.ui-v2 #tab-sessions .session-card .sc-id { font-family: var(--mono); }
 .cloud-worker-display-stage .tile-compositor-canvas {
   max-width: 100%;
   height: auto;
+}
+
+/* Keep totals together, with the session list in view below them. */
+@media (min-width: 1200px) {
+  html.ui-v2 #tab-sessions #sessions-aggregate { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; }
+}
+html.ui-v2 #tab-sessions #sessions-aggregate .ui-stat-value { font-size: 18px; font-variant-numeric: tabular-nums; }
+html.ui-v2 #sessions-subtabs [data-sessions-tab="new"]:not(.active) { color: var(--iris-2); }
+@media (max-width: 760px) {
+  html.ui-v2 #tab-sessions .sessions-container { padding: 16px 14px 36px; }
+  html.ui-v2 #tab-sessions .sessions-container > .subtabs {
+    flex-wrap: wrap; width: 100%; margin-bottom: 14px; max-height: none;
+  }
+  html.ui-v2 #sessions-subtabs .subtab-btn { flex: auto; padding-inline: 9px; min-height: 36px; }
+  html.ui-v2 #tab-sessions .sessions-title-line { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px; }
+  html.ui-v2 #tab-sessions .sessions-title { font-size: 10px; letter-spacing: .05em; }
+  html.ui-v2 #tab-sessions #sessions-aggregate { gap: 5px; margin-bottom: 12px; }
+  html.ui-v2 #tab-sessions #sessions-aggregate .ui-stat { padding: 8px; border-radius: var(--r-ctl); }
+  html.ui-v2 #tab-sessions #sessions-aggregate .ui-stat-label { font-size: 11px; white-space: normal; }
+  html.ui-v2 #tab-sessions .session-card .sc-name {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+    white-space: normal; overflow-wrap: anywhere;
+  }
+  html.ui-v2 #tab-sessions #sessions-aggregate .ui-stat-value { font-size: 15px; margin-top: 1px; }
+  html.ui-v2 #tab-sessions .session-card .sc-id { overflow-wrap: anywhere; white-space: normal; }
+  html.ui-v2 #tab-sessions .sessions-new-panel { padding: 16px 14px; }
+  html.ui-v2 #tab-sessions .sessions-new-panel :is(input[type="text"], textarea, select) {
+    min-width: 0; max-width: 100%; font-size: 16px;
+  }
+  html.ui-v2 #tab-sessions .sessions-unfueled-banner { flex-wrap: wrap; }
+  html.ui-v2 #tab-sessions .sessions-unfueled-text { flex: 1 1 80%; }
 }

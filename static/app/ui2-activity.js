@@ -590,7 +590,7 @@ function ui2WireArrangeMenu() {
 // button's TEXT is state (Send / ↗ Steer / Save & rerun) — left alone.
 function ui2DressComposer() {
   const input = document.getElementById('activity-task-input');
-  if (input) input.placeholder = 'Reply, steer, or describe a new task…';
+  if (input) input.placeholder = 'Task or reply…';
   const attach = document.getElementById('upload-attach-btn');
   if (attach && typeof ui2Icon === 'function') attach.innerHTML = ui2Icon('attach', 15);
 }
@@ -657,6 +657,12 @@ function ui2ApplyFocusSurface() {
   // CSS is the single reader: "session" promotes the marked window and
   // retires the combined stream; "all" is the pre-existing combined view.
   root.dataset.ui2Focus = win ? 'session' : 'all';
+  const heading = document.getElementById('ui2-session-id');
+  if (heading) {
+    const label = win ? '· ' + sid.slice(0, 8) : '';
+    if (heading.textContent !== label) heading.textContent = label;
+    if (heading.title !== sid) heading.title = sid;
+  }
   // A session promoted straight into Focus may never have been opened in
   // Grid, so its window can still be empty. Hydration is idempotent (it
   // no-ops on non-empty history and on an in-flight fetch), which makes
@@ -789,7 +795,8 @@ function ui2QueueFocusSurface() {
 function ui2TagEntry(e) {
   if (e.classList.contains('ui2-raw-checked')) return;
   e.classList.add('ui2-raw-checked');
-  const text = (e.querySelector('.log-content')?.textContent || '').trim();
+  const content = e.querySelector('.log-content');
+  const text = (content?.textContent || '').trim();
   if (/^\[(codex|claude(-code)?|kimi(-code)?|pi|agy|antigravity|backend) stderr\]/i.test(text)) {
     e.classList.add('ui2-stderr');
   }
@@ -803,6 +810,14 @@ function ui2TagEntry(e) {
     /^(Round \d+ complete|Turn \d+ started|Session (started|attached)|Done signal)/.test(text)
   ) {
     e.classList.add('ui2-meta');
+    // The window already identifies the session. Preserve the original
+    // event in the tooltip and the copy button's raw-text store.
+    const label = text.replace(/^Session started: [0-9a-f-]{36}$/i, 'Session started')
+      .replace(/^(Round \d+ complete) \(1 turns\)$/, '$1 (1 turn)');
+    if (label !== text && !content.childElementCount) {
+      content.title = text;
+      content.textContent = label;
+    }
   }
 }
 
@@ -921,6 +936,8 @@ function ui2RailSetRow(id, text, titleLines, state) {
   // feeds every style-invalidation pass (the `:has()` before-mutation
   // walk) once per row per second for nothing.
   const value = row.querySelector('.ui2-rail-value');
+  const empty = !text || text === '—';
+  if (row.hidden !== empty) row.hidden = empty;
   const nextText = text || '—';
   if (value && value.textContent !== nextText) value.textContent = nextText;
   const nextTitle = Array.isArray(titleLines) ? titleLines.join('\n') : '';
@@ -1066,10 +1083,11 @@ function ui2RailTick(force) {
 
   const cache = (vitals && typeof sessionVitalsCacheSegment === 'function')
     ? sessionVitalsCacheSegment(vitals.cache) : null;
-  // cold = no cache yet — neutral, not an alarm (rose on a fresh session
-  // read as a fault); expiring joins crit like v1's red.
-  ui2RailSetRow('ui2-rail-cache', cache ? cache.text : '', cache ? cache.titleLines : null,
-    cache ? (/cache-crit|cache-expiring/.test(cache.cls) ? 'crit' : /cache-warn/.test(cache.cls) ? 'warn' : /cache-cold/.test(cache.cls) ? null : 'ok') : null);
+  // A low hit rate is normal on the first request. Reserve a warning
+  // for actual expiry pressure and keep cold caches neutral.
+  ui2RailSetRow('ui2-rail-cache', cache?.text, cache?.titleLines,
+    cache?.cls.includes('cache-expiring') ? 'warn' :
+      cache?.cls.includes('cache-ok') && !cache.cls.includes('cache-cold') ? 'ok' : null);
 
   const limits = (vitals && typeof sessionVitalsLimitsSegment === 'function')
     ? sessionVitalsLimitsSegment(vitals.limits) : null;
@@ -1080,7 +1098,7 @@ function ui2RailTick(force) {
   // oversight-bar chip reads).
   const pctSrc = document.getElementById('sb-budget-pct');
   const pctText = pctSrc ? (pctSrc.textContent || '').trim() : '';
-  ui2RailSetRow('ui2-rail-ctx', pctText || '—', null, null);
+  ui2RailSetRow('ui2-rail-ctx', pctText === '--' ? '' : pctText, null, null);
   const fill = document.getElementById('ui2-rail-ctx-fill');
   if (fill) {
     const width = Math.max(0, Math.min(100, parseFloat(pctText) || 0)) + '%';

@@ -25,7 +25,7 @@ html.ui-v2 .ag2-main {
   box-sizing: border-box;
 }
 html.ui-v2 .ag2-inner {
-  max-width: 920px;
+  max-width: 1000px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -34,7 +34,7 @@ html.ui-v2 .ag2-inner {
 /* ---- Header ---- */
 
 html.ui-v2 .ag2-head {
-  display: flex;
+  display: flex; flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
@@ -119,7 +119,7 @@ html.ui-v2 .ag2-rich-toggle.on {
   border-color: var(--iris);
   color: var(--iris-2);
 }
-html.ui-v2 .ag2-rich-row {
+html.ui-v2 .ag2-rich-row:not([hidden]) {
   flex-basis: 100%;
   display: flex;
   align-items: center;
@@ -186,7 +186,7 @@ html.ui-v2 .ag2-rich-hint {
   color: var(--text-3);
 }
 html.ui-v2 .ag2-compose input {
-  flex: 1;
+  flex: 1 1 230px;
   min-width: 0;
   background: var(--surface-2);
   border: 1px solid var(--line-2);
@@ -254,7 +254,10 @@ html.ui-v2 .ag2-seg-btn.active {
   box-shadow: inset 0 0 0 1px rgba(var(--iris-rgb), 0.4);
   font-weight: 700;
 }
-html.ui-v2 .ag2-lenses { overflow-x: auto; }
+html.ui-v2 .ag2-lenses {
+  max-width: 100%; flex-wrap: wrap; gap: 3px;
+}
+html.ui-v2 .ag2-lenses > button { flex: auto; }
 html.ui-v2 .ag2-lenses > button.active {
   background: var(--surface-3);
   color: var(--text);
@@ -272,9 +275,7 @@ html.ui-v2 .ag2-lensbar {
 }
 html.ui-v2 .ag2-spacer { flex: 1; }
 html.ui-v2 .ag2-fchip {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 700;
+  font: 600 11.5px var(--sans);
   border-radius: var(--r-pill);
   padding: 3px 10px;
   cursor: pointer;
@@ -2066,3 +2067,33 @@ html.ui-v2 .ag2-adopt-col-head {
   margin-bottom: 3px;
 }
 html.ui-v2 .ag2-adopt-col .agsx-preview { max-height: 300px; margin: 0; }
+
+/* Keep all lenses, capture and filters reachable with the inspector
+   open or on a phone. Use the column width for the inspector case. */
+html.ui-v2 .ag2-main { container-type: inline-size; }
+html.ui-v2 .ag2-head-tools { max-width: 100%; }
+html.ui-v2 .ag2-lensbar .ag2-search { flex: 1 1 180px; min-width: 0; max-width: 100%; }
+@container (max-width: 680px) {
+  html.ui-v2 .ag2-head { gap: 8px; }
+  html.ui-v2 .ag2-head-tools { width: 100%; justify-content: space-between; gap: 6px; }
+  html.ui-v2 .ag2-depth button, html.ui-v2 .ag2-lenses > button { min-height: 32px; padding-inline: 8px; }
+  html.ui-v2 .ag2-bell { min-height: 37px; padding-inline: 8px; }
+  html.ui-v2 .ag2-compose { margin-block: 12px; }
+  html.ui-v2 #ag2-kind-seg { width: 100%; }
+  html.ui-v2 #ag2-kind-seg button { flex: 1; min-height: 32px; }
+  html.ui-v2 #ag2-compose-title { flex-basis: 100%; font-size: 16px; }
+  html.ui-v2 #ag2-compose-due { flex: auto; min-height: 36px; }
+  html.ui-v2 .ag2-park { min-height: 36px; padding-inline: 22px; }
+  html.ui-v2 .ag2-lensbar { gap: 7px; }
+  html.ui-v2 .ag2-lensbar .ag2-spacer { display: none; }
+  html.ui-v2 .ag2-fchip { min-height: 32px; flex: auto; padding-inline: 6px; }
+  html.ui-v2 .ag2-search { min-height: 36px; font-size: 16px; }
+  html.ui-v2 .ag2-card-titlerow { flex-wrap: wrap; }
+  html.ui-v2 .ag2-card-title { min-width: 0; overflow-wrap: anywhere; }
+}
+@media (max-width: 760px) {
+  html.ui-v2 .ag2-main { padding: 16px 14px 32px; }
+}
+
+/* The inspector and confirmation sheets sit at layers 54–61. */
+html.ui-v2[data-ui2-tab="agenda"] .global-task-bar { z-index: 50; }

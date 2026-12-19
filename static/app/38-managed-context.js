@@ -1873,9 +1873,13 @@ function wireCollapsibleLogEntry(entry, cnt, sourceEntry = null) {
   }
   _wiredCollapsibleLogEntries.add(entry);
   entry.addEventListener('click', (event) => {
-    if (event.target?.closest?.('.log-edit-message, .log-copy-entry')) return;
+    if (event.target?.closest?.('a, button:not(.collapse-toggle), input, textarea, select')) return;
+    const selection = window.getSelection();
+    if (!event.target?.closest?.('.collapse-toggle') && selection && !selection.isCollapsed
+        && entry.contains(selection.anchorNode)) return;
     const expanding = !entry.classList.contains('expanded');
     entry.classList.toggle('expanded', expanding);
+    entry.querySelector(':scope > button.collapse-toggle')?.setAttribute('aria-expanded', String(expanding));
     if (expanding) appendDeferredLogImages(entry, cnt);
   });
 }

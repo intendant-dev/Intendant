@@ -65,7 +65,7 @@
       <span id="edit-message-label">Editing</span>
       <button type="button" id="edit-message-cancel" title="Cancel edit">x</button>
     </div>
-    <textarea id="activity-task-input" class="global-task-input" rows="1" placeholder="Enter task..."></textarea>
+    <textarea id="activity-task-input" class="global-task-input" aria-label="Task or reply" rows="1" placeholder="Enter task..."></textarea>
     <!-- File upload: hidden input triggered by the Attach button. `multiple`
          lets the user pick several at once; we fire one POST per file
          (to /api/session/current/uploads) so progress is independent per
@@ -89,7 +89,8 @@
          and the automation-definition catalog (/api/agenda/definitions). -->
     <div id="tab-plugins" class="tab-pane">
       <div class="plugins-wrap">
-        <div class="plugins-intro">Optional bundled capabilities and agent skills. Bundled plugins ship no third-party code; skills are instructions — a skill you add here installs machine-wide for every backend and every project on this machine, and can be deactivated or removed below. There are no per-skill settings: a skill is prose, and its whole configuration is whether it is active. A plugin's real knobs are the environment and config its readiness checks name, outside this page; an automation definition takes its configuration at stamp time, through the fields and knobs the Automate sheet renders from what the definition declares.</div>
+        <h2 class="plugins-title">Plugins &amp; Skills</h2>
+        <p class="plugins-intro">Manage optional plugins, agent instructions and automations on this machine.</p>
         <section class="plugins-section">
           <h3 class="ui-section-title">Plugins</h3>
           <div id="plugins-status" class="plugins-status"></div>
@@ -97,14 +98,14 @@
         </section>
         <section class="plugins-section">
           <h3 class="ui-section-title">Skills</h3>
-          <div class="plugins-section-sub">Every agent skill this daemon manages — shipped in the binary, carried by a bundled plugin, or added by you — with its install state in both machine-wide roots.</div>
+          <div class="plugins-section-sub">Skills are instructions for agents. Adding a skill installs it for every project and backend on this machine. You can deactivate or remove it here.</div>
           <div id="skills-status" class="plugins-status"></div>
           <div id="skill-add-slot"></div>
           <div id="skills-list"></div>
         </section>
         <section class="plugins-section">
           <h3 class="ui-section-title">Automation definitions</h3>
-          <div class="plugins-section-sub">SKILL.md files the Automate sheet stamps into automations. House definitions ship in the binary, read-only; a definition you add here joins the personal library — and if it takes a house name, your copy shadows the house one until you remove it. Stamping seals the file — firings execute the sealed bytes, and nothing runs until each proposed manifest is approved on its card.</div>
+          <div class="plugins-section-sub">Automate saves a fixed copy of each SKILL.md. Personal definitions override built-in ones with the same name until removed. Review and approve each proposed manifest on its card before it can run.</div>
           <div id="templates-status" class="plugins-status"></div>
           <div id="template-add-slot"></div>
           <div id="templates-list"></div>
@@ -340,7 +341,7 @@
               <button type="button" class="concurrent-log-action" id="concurrent-log-maximize" title="Maximize concurrent view" aria-label="Maximize concurrent view">&#x26F6;</button>
             </div>
             <div class="log-stream" id="log-stream"></div>
-            <div class="ui-empty log-empty-overlay" id="log-empty-state" aria-hidden="true">
+            <div class="ui-empty log-empty-overlay" id="log-empty-state">
               <div class="ui-empty-glyph">
                 <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>
@@ -482,19 +483,19 @@
                 <div class="ui-explainer-step">
                   <div class="ui-explainer-kicker">Managed context</div>
                   <div class="ui-explainer-title">Watch</div>
-                  <div class="ui-explainer-text">Density and records show how the managed context evolves as the session runs.</div>
+                  <div class="ui-explainer-text">Track how much context the session uses.</div>
                 </div>
                 <div class="ui-explainer-arrow" aria-hidden="true">&#x2192;</div>
                 <div class="ui-explainer-step">
                   <div class="ui-explainer-kicker">Managed context</div>
                   <div class="ui-explainer-title">Anchor</div>
-                  <div class="ui-explainer-text">Pick the exact conversation item to branch from — from the log or the recent-anchor list.</div>
+                  <div class="ui-explainer-text">Choose a message to branch from in the log or recent anchors.</div>
                 </div>
                 <div class="ui-explainer-arrow" aria-hidden="true">&#x2192;</div>
                 <div class="ui-explainer-step">
                   <div class="ui-explainer-kicker">Managed context</div>
                   <div class="ui-explainer-title">Rewind</div>
-                  <div class="ui-explainer-text">Crystallize a clean continuation: keep the durable facts, drop the noise.</div>
+                  <div class="ui-explainer-text">Choose what to keep when the session continues.</div>
                 </div>
               </div>
 
@@ -1862,9 +1863,9 @@
                   <span class="sessions-fueled-text" id="new-session-fueled-text">Fueled &mdash; provider credentials active for the internal agent, ready to launch.</span>
                 </div>
                 <div id="new-session-unfueled-banner" class="sessions-unfueled-banner hidden">
-                  <span class="sessions-unfueled-text">No model credentials on this daemon &mdash; the internal agent can&rsquo;t start. External agents can still run with their own accounts.</span>
+                  <span class="sessions-unfueled-text">Add an API key for the built-in agent or select a coding agent with its own account.</span>
                   <button type="button" class="ui-btn sessions-unfueled-add-keys" onclick="focusSettingsApiKeys()">Add API keys</button>
-                  <button type="button" class="ui-btn sessions-unfueled-signin" onclick="focusVaultAgentSignin()">Sign in an agent</button>
+                  <button type="button" class="ui-btn sessions-unfueled-signin" onclick="focusVaultAgentSignin()">Agent accounts</button>
                 </div>
                 <details class="ui-fold sessions-new-external-fold" id="new-session-external-fold">
                   <summary>External agent options</summary>
@@ -2117,7 +2118,7 @@
                 </div>
                 <div id="files-ide-empty" class="files-ide-empty">
                   <div class="ui-empty-title">No file open</div>
-                  <div class="ui-empty-sub">Choose a file from the browser on the left, or create one with New file. Every write is checked against this target's filesystem grants.</div>
+                  <div class="ui-empty-sub">Open a file from the list or choose New file. Writes require permission on the selected machine.</div>
                 </div>
               </div>
               <div class="files-ide-statusbar">

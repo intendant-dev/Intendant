@@ -17,7 +17,16 @@ pub(crate) const APP_HTML: &str = include_str!("../../../../static/app.html");
 /// treats an absent value as "no signal", never as a mismatch.
 pub(crate) fn app_build() -> &'static str {
     static STAMP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    STAMP.get_or_init(|| extract_app_build(APP_HTML).unwrap_or_default())
+    STAMP.get_or_init(|| {
+        // The development override reads a mutable file on every request.
+        // Advertising the embedded build would repeatedly reload hidden
+        // tabs and tell visible tabs to reload into the same mismatch.
+        if app_html_override_path().is_some() {
+            String::new()
+        } else {
+            extract_app_build(APP_HTML).unwrap_or_default()
+        }
+    })
 }
 
 fn extract_app_build(html: &str) -> Option<String> {

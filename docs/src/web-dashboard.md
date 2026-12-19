@@ -106,6 +106,24 @@ the composer — the global task input — docks at the bottom
 and reaches the daemon from any destination. New events arriving while you are
 elsewhere raise a badge on the rail item.
 
+On phones, tap the menu in the upper left to switch destinations. Tap the
+task field to reveal attachments, Direct mode and **New**. The selected
+session stays above the message field. In Focus, the initial request stays
+visible when you fold the session details. Switch to Grid to compare
+sessions. Reopening a completed task restores its history without starting
+another turn.
+
+If the built-in agent has no configured provider, Activity offers **Add API
+key** and shortcuts to installed coding agents. Each external agent uses
+its own account on the host. For example, run `agy login --no-browser` on
+that machine to sign in to Antigravity. Expand **Install a coding agent**
+to see available installers. Choosing one requests approval.
+
+To check the dashboard in Chromium against a local daemon, run
+`node scripts/validate-dashboard.cjs --port <port> --responsive-layout`.
+It visits Activity, Sessions, Agenda, Memory, Files, Access and Settings at
+320, 390, 820 and 1440 pixels without sending a task or installing anything.
+
 **Plugins & Skills** (System; the tab id stays `#plugins`, so deep links and
 routes are unchanged) is the unified management surface for everything this
 daemon teaches its agents — three daemon-derived sections: bundled plugins,

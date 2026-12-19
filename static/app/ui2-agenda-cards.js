@@ -59,9 +59,9 @@ function agendaLensSurfacesDeactivate(exceptId) {
 }
 
 const AGENDA_COMPOSE_PLACEHOLDERS = {
-  task: 'Park a task — one actionable line; details can follow in the item…',
-  note: 'Park a note — an idea, a decision, anything worth keeping…',
-  question: 'Park a question — non-blocking; answer it whenever…',
+  task: 'What needs doing?',
+  note: 'Write a note…',
+  question: 'What do you want to ask?',
 };
 
 let agendaComposeKind = 'task';
@@ -86,13 +86,13 @@ function agendaEnsureScaffold() {
         <div class="ag2-head">
           <div>
             <h2 class="ag2-title">Agenda</h2>
-            <p class="ag2-sub">Parked intent that outlives any one session — one ledger for this daemon, every project.</p>
+            <p class="ag2-sub">Tasks, notes and reminders across projects on this machine.</p>
           </div>
           <div class="ag2-head-tools">
-            <div class="ag2-seg ag2-depth" id="ag2-depth" role="group" aria-label="How much machinery to show">
-              <button type="button" data-depth="calm" title="Just what needs you — machinery folded away">Calm</button>
+            <div class="ag2-seg ag2-depth" id="ag2-depth" role="group" aria-label="Level of detail">
+              <button type="button" data-depth="calm" title="Show only items that need your attention">Calm</button>
               <button type="button" data-depth="standard" title="The working view">Standard</button>
-              <button type="button" data-depth="everything" title="Ids, digests, raw op coordinates — the whole engine room">Everything</button>
+              <button type="button" data-depth="everything" title="Include IDs, digests and operation details">Everything</button>
             </div>
             <button type="button" class="ag2-bell" id="ag2-bell" title="Reminder delivery policy — owner authority (settings.manage)">
               ${typeof ui2Icon === 'function' ? ui2Icon('bell', 14) : ''}<span>Reminders</span><span class="ag2-bell-dot" id="ag2-bell-dot" hidden title="Quiet hours are active now"></span>
@@ -124,13 +124,13 @@ function agendaEnsureScaffold() {
           <div class="ag2-seg ag2-lenses" id="ag2-lenses" role="tablist" aria-label="Agenda lens"></div>
           <span class="ag2-spacer"></span>
           <button type="button" class="ag2-fchip" id="ag2-f-blocked"
-                  title="Open items with an uncleared blocker or unmet prerequisite — derived at render, never stored"></button>
+                  title="Show items waiting on a blocker or prerequisite"></button>
           <button type="button" class="ag2-fchip" id="ag2-f-frontier"
-                  title="The un-triaged frontier: open items newer than the last triage summary, or unplaced with no triage note — the triage mandate’s scope">frontier</button>
+                  title="Show new items since the last triage and unfiled items without a triage note">Untriaged</button>
           <button type="button" class="ag2-fchip" id="ag2-automate"
-                  title="Stamp an automation definition — house or personal, action or workflow — sealing it, parking it, and proposing its schedule; you approve each digest on its card">automate…</button>
+                  title="Choose an automation and review its proposed schedule before approving it">Automate…</button>
           <input id="ag2-search" class="ag2-search" type="text" autocomplete="off"
-                 placeholder="Search the ledger — press /" aria-label="Search the agenda" />
+                 placeholder="Search agenda…" aria-label="Search the agenda" />
         </div>
         <div class="ag2-notice" id="ag2-notice" hidden></div>
         <div id="ag2-groups"></div>
@@ -327,6 +327,7 @@ async function agendaComposePark() {
   const due = document.getElementById('ag2-compose-due');
   const btn = document.getElementById('ag2-park');
   const text = (title.value || '').trim();
+  if (btn.disabled) return;
   if (!text) {
     agendaFlashError('Give it a one-line title first.');
     title.focus();
@@ -360,9 +361,18 @@ async function agendaComposePark() {
       // ask command itself deliberately carries no reminder field.
       await agendaSendOp({ op: 'patch', id: ok.id, patch: { due_ms: dueMs } });
     }
-    title.value = '';
-    due.value = '';
-    title.focus();
+    // A second draft may have been typed while the request was in flight.
+    if (title.value.trim() === text) {
+      title.value = '';
+      due.value = '';
+    }
+    // Ordinary tasks and notes do not appear in Needs you. Reveal them
+    // on success without resetting an explicit filter or another view.
+    if (!rich && agendaLens === 'now' && !agendaSearch.trim()
+        && !agendaFilterBlocked && !agendaFilterFrontier && ok.status === 'open') {
+      agendaLens = 'open';
+      agendaRenderTab();
+    }
     if (rich) {
       agendaRichOptions = [];
       agendaRichMulti = false;
@@ -578,7 +588,7 @@ function agendaLensGroupsOpen() {
   if (!items.length) return [];
   return [{
     label: 'Open items',
-    hint: 'newest first — the flat lens; filing under hubs never hides anything here',
+    hint: 'Newest first, including items filed under hubs',
     rows: items.map((x) => ({ item: x, composer: true })),
   }];
 }
@@ -1703,10 +1713,12 @@ function agendaRenderTab() {
   });
   const blockedBtn = document.getElementById('ag2-f-blocked');
   const nBlocked = (agendaItems || []).filter((x) => agendaItemIsBlocked(x)).length;
-  blockedBtn.textContent = `blocked · ${nBlocked}`;
+  blockedBtn.textContent = `Blocked · ${nBlocked}`;
+  blockedBtn.setAttribute('aria-pressed', String(agendaFilterBlocked));
   blockedBtn.classList.toggle('on-rose', agendaFilterBlocked);
   const frontierBtn = document.getElementById('ag2-f-frontier');
   frontierBtn.classList.toggle('on-iris', agendaFilterFrontier);
+  frontierBtn.setAttribute('aria-pressed', String(agendaFilterFrontier));
   const searchBox = document.getElementById('ag2-search');
   if (searchBox.value !== agendaSearch) searchBox.value = agendaSearch;
   const bellDot = document.getElementById('ag2-bell-dot');
@@ -1756,9 +1768,9 @@ function agendaRenderTab() {
       : agendaLens === 'now' ? 'Nothing needs you'
         : agendaLens === 'automations' ? 'No automations yet' : 'Nothing here yet';
     const hint = filtered
-      ? 'Loosen the search or filters — retire hides nothing from them.'
+      ? 'Try a different search or remove a filter.'
       : agendaLens === 'now'
-        ? 'The agenda is quiet — everything parked is either moving or waiting politely.'
+        ? 'Check Open for saved tasks and notes, or Upcoming for reminders.'
         : agendaLens === 'automations'
           ? 'Schedule a standing session on any item (its Schedule section, or ctl agenda schedule) and it appears here with its approval, cadence, and run history. PR cards appear once GitHub is connected and watching repositories — Vault → GitHub.'
           : 'Park something above, or let your sessions park as they work.';
