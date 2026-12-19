@@ -24,6 +24,7 @@
     if (invite) request({action:'cancel', id:invite.id}).catch(() => {});
     invite = null;
     el('qr').width = 0;
+    el('network').hidden = true;
     el('qr').hidden = true;
     el('code').value = '';
     el('confirm').disabled = true;

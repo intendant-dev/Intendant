@@ -10,7 +10,7 @@ use super::*;
 /// Everything plain-HTTP serving shares with the rest of the gateway,
 /// cloned once per connection at the call site.
 pub(crate) struct HttpRequestCtx {
-    pub(crate) phone_pairing: Arc<phone_pairing::PhonePairing>,
+    pub(super) phone_pairing: Arc<phone_pairing::PhonePairing>,
     /// Gateway-scoped access/IAM store resolved once at the transport edge.
     /// Tests inject a temp store so request authentication never consults the
     /// runner's real account.

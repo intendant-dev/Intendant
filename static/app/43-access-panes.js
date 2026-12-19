@@ -109,12 +109,22 @@ function accessRouteChip(kind, labelText, title = '') {
   return chip;
 }
 
+// A direct HTTPS dashboard can run without a WebRTC control tunnel.
+// In that case use the daemon's current caller, never a saved device row.
+function accessDashboardPrincipal() {
+  const active = dashboardControlTransport?.lastStatus?.access_principal;
+  if (active || dashboardConnectModeEnabled() || hostedControlActive()) return active;
+  return dashboardAccessOverview?.principals?.find(p =>
+    p.local === true && p.grant_id && p.role_id && p.role_id !== 'role:none'
+  );
+}
+
 /* How is THIS page reaching the daemon right now? */
 function accessCurrentRouteInfo() {
   if (dashboardConnectModeEnabled()) {
     return { kind: 'connect', label: 'Intendant Connect' };
   }
-  const principal = dashboardControlTransport?.lastStatus?.access_principal;
+  const principal = accessDashboardPrincipal();
   const kind = accessModelLabel(principal?.kind);
   const source = accessModelLabel(principal?.source);
   const transport = accessModelLabel(principal?.transport);
@@ -196,7 +206,7 @@ function accessTargetDisplayName(target, descriptor) {
 }
 
 function accessCurrentPrincipalInfo() {
-  const principal = dashboardControlTransport?.lastStatus?.access_principal;
+  const principal = accessDashboardPrincipal();
   const connectMode = dashboardConnectModeEnabled();
   const route = accessCurrentRouteInfo();
   if (principal && typeof principal === 'object') {
@@ -2541,7 +2551,8 @@ function renderAccessAdminSummaries() {
   const minuteFp = String(Math.floor(Date.now() / 60_000));
   hostedControlRenderManagementCard();
   document.getElementById('phone-pair-card').hidden =
-    hostedControlActive() || !avail('api_access_iam_update_grant');
+    hostedControlActive() || accessDashboardPrincipal()?.role_id !== 'role:root'
+      || !avail('api_access_iam_update_grant');
 
   accessGuardedRender('access-attention',
     accessSectionFp([transportFp, overviewFp, accessPendingEnrollments.length, accessOwnDeviceFingerprint]),

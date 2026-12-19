@@ -714,13 +714,13 @@ let externalAgentAvailability = null; // null = not yet known
 let externalAgentAvailabilityFetch = null;
 /* One applier for every source of fresh rows — the fetch below AND the
    daemon's `external_agents_changed` broadcast (an install/uninstall
-   observed by a re-probe) — so the picker and the Vault sign-in cards
+   observed by a re-probe) — so the picker and the Settings sign-in cards
    repaint together wherever the update came from. */
 function applyExternalAgentAvailability(list) {
   if (!Array.isArray(list)) return;
   externalAgentAvailability = list;
   applyExternalAgentAvailabilityToNewSessionPicker();
-  // The Vault sign-in pre-flight (32-vault-custody.js) reads the same
+  // The Settings sign-in pre-flight (32-vault-custody.js) reads the same
   // store; repaint its cards so a freshly detected CLI unmutes without
   // a tab re-entry. Renders are focus-guarded and cheap.
   if (typeof renderAgentSigninSection === 'function') renderAgentSigninSection();
@@ -865,7 +865,7 @@ function populateKimiModelSelect(select, { inheritValue = '', inheritLabel = 'De
 let externalAgentAvailabilitySeq = 0;
 function refreshExternalAgentAvailability(options = {}) {
   const refresh = options.refresh === true;
-  // An explicit re-probe (picker open, Vault tab open) must not be
+  // An explicit re-probe (picker open, Agent accounts open) must not be
   // swallowed by a plain fetch already in flight — the daemon coalesces
   // via its bounded-TTL cache, so a second request is cheap and exact.
   if (!externalAgentAvailabilityFetch || refresh) {
@@ -1024,7 +1024,7 @@ function applyUnfueledEmptyState(unfueled) {
 }
 
 /* The unfueled CTAs, as peers: add a provider API key, or sign an external
-   agent into its subscription account (the Vault tab's "Agent accounts"
+   agent into its subscription account (the Settings “Agent accounts”
    section). Per page load the row's content is constant — connect mode
    never changes mid-load, and both direct variants share the same two
    buttons — so it is built once and removed when fuel lands. */
@@ -1050,8 +1050,8 @@ function ensureUnfueledActions(hint) {
       else routeTo('settings');
     }));
     row.appendChild(makeButton('log-empty-signin', 'Sign in an agent', () => {
-      if (typeof focusVaultAgentSignin === 'function') focusVaultAgentSignin();
-      else routeTo('vault');
+      if (typeof focusSettingsAgentSignin === 'function') focusSettingsAgentSignin();
+      else routeTo('settings', 'accounts');
     }));
   }
   hint.insertAdjacentElement('afterend', row);
@@ -1167,7 +1167,7 @@ function applyUnfueledInstallActions(empty) {
       // Refresh lane: adopt the just-proposed install state exactly, not
       // the bounded-TTL cache's up-to-30s-stale rows.
       await refreshExternalAgentAvailability({ refresh: true });
-      if (typeof focusVaultAgentSignin === 'function') focusVaultAgentSignin(agent.id);
+      if (typeof focusSettingsAgentSignin === 'function') focusSettingsAgentSignin(agent.id);
       if (typeof agentInstallEnsurePoll === 'function') agentInstallEnsurePoll();
     });
     row.appendChild(btn);

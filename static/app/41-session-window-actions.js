@@ -573,7 +573,7 @@ function sessionWindowPhaseDisplayLabel(sessionId, phase) {
         if (died) return died;
       }
       // The classified auth failure: "Signed out" instead of a bare
-      // "Idle" — the Vault sign-in remedy is one tap away on the chip.
+      // "Idle" — the Settings sign-in remedy is one tap away on the chip.
       if (typeof sessionSignedOutPillLabel === 'function') {
         const signedOut = sessionSignedOutPillLabel(act);
         if (signedOut) return signedOut;

@@ -2007,7 +2007,7 @@ pub(crate) fn backend_auth_failure_attention_activity(
 /// 2026-08-07T00:00Z nightly's fix): the raw 401/credential lines keep
 /// flowing to the session LOG untouched — log truth — while the
 /// user-facing surfaces get ONE named honest state ("Codex is signed out
-/// — sign in from the Vault tab"; credential-file-missing flavor when the
+/// — sign in under Settings → Agent accounts"; credential-file-missing flavor when the
 /// probe can prove absence). Emits one error log row in Intendant's
 /// voice plus the sticky attention snapshot for the session chip, and
 /// latches the copy in `noticed` — the caller's per-lane dedup — so a
@@ -2689,7 +2689,7 @@ mod tests {
     #[test]
     fn real_completion_supersede_rule_keeps_echoes_and_empty_giveups() {
         let fatal = FatalRoundError {
-            reason: "Codex is signed out — sign in from the Vault tab".to_string(),
+            reason: "Codex is signed out — sign in under Settings → Agent accounts".to_string(),
             raw_message: "unexpected status 401 Unauthorized: Missing bearer or basic \
                           authentication in header"
                 .to_string(),

@@ -5,7 +5,7 @@
             <div id="access-identity-hero" class="acc-hero-grid"></div>
             <section id="phone-pair-card" class="acc-section-head" hidden>
               <div class="acc-section-title">Phone app</div>
-              <div class="acc-section-sub">Give your iPhone or Android phone full control of this computer.</div>
+              <div class="acc-section-sub">Give your iPhone or Android phone full control. Revoke access in People &amp; Devices.</div>
               <div class="acc-section-actions"><button class="acc-btn primary" id="phone-pair-open" type="button">Pair phone</button></div>
             </section>
             <dialog id="phone-pair-dialog" aria-labelledby="phone-pair-title">
@@ -269,11 +269,9 @@
             </div>
             <div id="access-vault-section"></div>
 
-            <div class="acc-section-head">
-              <div class="acc-section-title">Agent accounts — this daemon</div>
-              <div class="acc-section-sub">Sign this machine's coding-agent CLIs (Claude Code, Codex, Kimi Code) into their accounts without touching a terminal. The daemon drives each official sign-in on a private terminal it never shows to agents; the token exchange stays inside the CLI, and the credential lands in the CLI's own store on this machine. One sign-in ceremony runs at a time.</div>
-            </div>
-            <div id="agent-signin-section"></div>
+            <p id="agent-account-access-link" class="settings-note">
+              Sign in to a coding agent in <a href="/#settings/accounts">Settings → Agent accounts</a>.
+            </p>
 
             <div class="acc-section-head">
               <div class="acc-section-title">Custody trail</div>
@@ -334,6 +332,7 @@
       <div class="vault-pane-body" id="vault-pane-body">
         <div class="ui2-vault-pagehead" id="ui2-vault-pagehead" hidden>
           <h1 class="ui2-acc-title">Vault</h1>
+          <p class="settings-note ui2-crosslink">Store credentials and control how long agents can use them. For account sign-in, open <a href="#settings/accounts">Agent accounts</a>.</p>
         </div>
         <div class="vault-note" id="vault-v1-note">
           The credential vault lives in <a href="#access/advanced">Access &rarr; Advanced</a>.
@@ -355,6 +354,14 @@
         <!-- Account pane: API keys + anything else that identifies the user -->
         <div class="subtab-pane active" id="settings-pane-account">
           <div class="settings-pane-body">
+            <section class="ui-card" aria-labelledby="settings-accounts-heading">
+              <div class="ui-section-head">
+                <h3 class="ui-section-title" id="settings-accounts-heading">Agent accounts</h3>
+                <div class="ui-section-sub">Sign in to Claude Code, Codex or Kimi Code on this computer. Each agent keeps its own login. Finish one sign-in before starting another.</div>
+              </div>
+              <div id="agent-signin-section"></div>
+              <p class="settings-note ui2-crosslink">Using a provider key? <a href="#settings/providers">Manage API keys and models</a>.</p>
+            </section>
             <section class="ui-card" aria-labelledby="settings-keys-heading">
               <div class="ui-section-head">
                 <h3 class="ui-section-title" id="settings-keys-heading">API Keys</h3>

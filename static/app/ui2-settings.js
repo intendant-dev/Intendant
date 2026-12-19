@@ -1,7 +1,6 @@
-// ── ui-v2 Settings: 4-section layout + autonomy & approvals ────────────
+// ── ui-v2 Settings: section navigation + autonomy & approvals ────────────
 // Design-overhaul P2. Under the ui-v2 flag the Settings tab becomes the
-// design's four sections (Autonomy & approvals / Providers & models /
-// Presence & voice / Account & advanced) with a left section nav. The
+// section layout with a left navigation column. The
 // EXISTING v1 cards and inputs are RE-PARENTED into the new panes — ids,
 // listeners, and the /api/settings save path survive untouched; deep
 // catalog rows (binaries, CU backend, transcription granularity, …) fold
@@ -25,12 +24,14 @@
 //     PROVIDER/MODEL_NAME at launch; there is no persisted setting).
 
 const UI2_SET_SECTIONS = [
+  { id: 'accounts', label: 'Agent accounts' },
+  { id: 'providers', label: 'Models & API keys' },
   { id: 'autonomy', label: 'Autonomy & approvals' },
   { id: 'security', label: 'Security' },
-  { id: 'providers', label: 'Providers & models' },
+  { id: 'computer', label: 'Computer use' },
   { id: 'presence', label: 'Presence & voice' },
   { id: 'appearance', label: 'Appearance' },
-  { id: 'advanced', label: 'Account & advanced' },
+  { id: 'advanced', label: 'Diagnostics' },
 ];
 
 // Truthful per-level descriptions, from autonomy.rs::needs_approval():
@@ -274,6 +275,7 @@ function ui2SettingsOnSubtabShown(name) {
   // like focusSettingsApiKeys run after this, in their own rAF.)
   const tab = document.getElementById('tab-settings');
   if (tab) tab.scrollTop = 0;
+  if (name === 'accounts') refreshAgentAccounts();
   if (name === 'autonomy') {
     // Re-pull the live rules (shared refreshControlPane path) each visit.
     refreshControlPane();
@@ -326,6 +328,9 @@ function ui2SettingsBuild() {
 
   const cardOf = (headingId) =>
     document.getElementById(headingId)?.closest('section.ui-card') || null;
+
+  const accounts = cardOf('settings-accounts-heading');
+  if (accounts) panes.accounts.appendChild(accounts);
 
   // ── Autonomy & approvals (new, v2-only controls over shipped state) ──
   {
@@ -394,6 +399,9 @@ function ui2SettingsBuild() {
   {
     const sandboxCard = cardOf('settings-sandbox-heading');
     if (sandboxCard) panes.security.appendChild(sandboxCard);
+    const devices = ui2SettingsEl('p', 'settings-note ui2-crosslink');
+    devices.innerHTML = 'To pair a phone, open <a href="#access/overview">Access</a>. To revoke access, open <a href="#access/people">People &amp; Devices</a>.';
+    panes.security.prepend(devices);
   }
 
   // ── Providers & models ──
@@ -428,7 +436,12 @@ function ui2SettingsBuild() {
     // API keys card, re-parented whole (Save Keys + status ticks intact;
     // the focusSettingsApiKeys deep link scrolls to this same node).
     const keys = cardOf('settings-keys-heading');
-    if (keys) panes.providers.appendChild(keys);
+    if (keys) {
+      const accountLink = ui2SettingsEl('p', 'settings-note ui2-crosslink');
+      accountLink.innerHTML = 'Have a subscription? <a href="#settings/accounts">Sign in to an agent account</a>.';
+      keys.appendChild(accountLink);
+      panes.providers.appendChild(keys);
+    }
 
     // External agent → "Managed backend" with a segmented proxy over the
     // existing select, daemon-wide model defaults for both backends, and an
@@ -459,7 +472,7 @@ function ui2SettingsBuild() {
     // whose visibility loadSettings still drives) fold as advanced.
     const cu = cardOf('settings-cu-heading');
     if (cu) {
-      panes.providers.appendChild(cu);
+      panes.computer.appendChild(cu);
       const fold = ui2SettingsFoldRows(cu, 'Backend & routing', ['set-cu-backend']);
       const routingRows = document.getElementById('cu-routing-rows');
       if (fold && routingRows) fold.querySelector('.ui2-fold-body').prepend(routingRows);
@@ -611,14 +624,14 @@ function ui2SettingsBuild() {
     panes.appearance.appendChild(term);
   }
 
-  // ── Account & advanced (the old Debug pane, re-homed) ──
+  // ── Diagnostics ──
   {
     const debugBody = document.querySelector('#settings-pane-debug .settings-pane-body');
     if (debugBody) {
       while (debugBody.firstChild) panes.advanced.appendChild(debugBody.firstChild);
     }
     const idNote = ui2SettingsEl('p', 'settings-note ui2-crosslink');
-    idNote.innerHTML = 'Identity, passkeys, and who can reach this daemon live in <a href="#access/overview">Access</a>; credentials and fueling live in the Vault.';
+    idNote.innerHTML = 'Manage devices in <a href="#access/overview">Access</a> and stored credentials in <a href="#vault">Vault</a>.';
     panes.advanced.appendChild(idNote);
   }
 
@@ -649,6 +662,7 @@ function ui2SettingsBuild() {
   ui2SettingsRenderAppearance();
   ui2SettingsSyncMirrors();
   ui2SettingsApplyActive();
+  if (activeSettingsSubtab === 'accounts') refreshAgentAccounts();
   // Populate approval rules early so the Autonomy section is live on
   // first open (shared Control-pane fetch; polls until transport is up).
   refreshControlPane();

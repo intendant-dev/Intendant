@@ -18032,8 +18032,7 @@ html.ui-v2 .ui2-vault-moved-go {
 html.ui-v2 .ui2-vault-moved-go:hover { background: var(--surface-2); border-color: var(--iris); }
 
 /* ── Agent sign-in ceremony cards (#agent-signin-section) ──
-   One card per provider (Claude, Codex, Kimi) in their own mount between the
-   vault and the custody trail, so they work with the vault locked,
+   One card per provider (Claude, Codex, Kimi) in Settings → Agent accounts, so they work with the vault locked,
    absent, or never created. Mirrors the vault section's treatment
    (card unwrap, eyebrow status lines, pill chips, row cards, control
    buttons) with the same tokens; everything is tap-first — no
@@ -18050,8 +18049,17 @@ html.ui-v2 #agent-signin-section .agent-signin + .agent-signin {
 /* Not-installed pre-flight: the card stays visible but reads muted —
    its copy names the CLI the daemon looked for, and nothing renders to
    click until it exists. */
-html.ui-v2 #agent-signin-section .agent-signin.agent-signin-missing {
-  opacity: .55;
+html.ui-v2 #agent-signin-section .agent-signin-path {
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+html.ui-v2 #agent-signin-section .agent-signin-path summary {
+  color: var(--iris-2);
+  cursor: pointer;
+}
+html.ui-v2 #agent-signin-section .agent-signin-path[open] summary {
+  margin-bottom: 8px;
 }
 html.ui-v2 #agent-signin-section .vault-card {
   border: 0;
@@ -31748,7 +31756,7 @@ html.ui-v2 #tab-stats .ui2-fold-body .usage-cards { margin-top: 12px; }
 /* ── ui-v2 Settings surface (design-overhaul P2) ───────────────────────
    Everything here is scoped under `html.ui-v2` — v1 stays
    pixel-identical. ui2-settings.js re-parents the EXISTING Settings
-   cards (ids + save path intact) into the design's four sections with a
+   cards (ids + save path intact) into the settings sections with a
    left section nav; this file skins that layout plus the new
    autonomy-dial / approval-rules cards.
 
@@ -32363,6 +32371,22 @@ html.ui-v2 .ui2-appearance-note {
 /* Inline code in section subtitles rides the design mono (chrome-audit
    cross-surface sweep). */
 html.ui-v2 #tab-settings .ui-section-sub code { font-family: var(--mono); }
+
+/* Keep sign-in and install actions readable on phones, including error text. */
+html.ui-v2 #settings-pane-accounts #agent-signin-section { margin: 20px 0; gap: 12px; }
+html.ui-v2 #settings-pane-accounts .agent-signin .agent-signin-head .lbl {
+  color: var(--text); font-size: 15px; letter-spacing: normal; text-transform: none;
+}
+html.ui-v2 #settings-pane-accounts .agent-signin .vault-note { overflow-wrap: anywhere; }
+html.ui-v2 #settings-pane-accounts details .vault-note { margin-top: 6px; }
+html.ui-v2 #tab-vault .ui2-vault-pagehead .settings-note { color: var(--text-2); margin: 8px 0; }
+html.ui-v2 #tab-vault .ui2-vault-pagehead a { color: var(--iris-2); }
+@media (max-width: 620px) {
+  html.ui-v2 #tab-settings .ui2-set-nav-btn { min-height: 40px; }
+  html.ui-v2 #settings-pane-accounts #agent-signin-section .ui-btn { min-height: 44px; }
+  html.ui-v2 #settings-pane-accounts #agent-signin-section .vault-note,
+  html.ui-v2 #settings-pane-accounts #agent-signin-section .vault-warning { font-size: 14px; }
+}
 /* ── static/app/ui2-composer-peek.css ── */
 /* ── composer conversation peek ─────────────────────────────────────────
    The container floats ABOVE the dock card: the bar is position:fixed, so
@@ -34790,7 +34814,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                 <div id="new-session-unfueled-banner" class="sessions-unfueled-banner hidden">
                   <span class="sessions-unfueled-text">No model credentials on this daemon &mdash; the internal agent can&rsquo;t start. External agents (Codex, Claude Code, Kimi Code, Pi) sign in with their own accounts and still work.</span>
                   <button type="button" class="ui-btn sessions-unfueled-add-keys" onclick="focusSettingsApiKeys()">Add API keys</button>
-                  <button type="button" class="ui-btn sessions-unfueled-signin" onclick="focusVaultAgentSignin()">Sign in an agent</button>
+                  <button type="button" class="ui-btn sessions-unfueled-signin" onclick="focusSettingsAgentSignin()">Sign in an agent</button>
                 </div>
                 <details class="ui-fold sessions-new-external-fold" id="new-session-external-fold">
                   <summary>External agent options</summary>
@@ -35187,7 +35211,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
             <div id="access-identity-hero" class="acc-hero-grid"></div>
             <section id="phone-pair-card" class="acc-section-head" hidden>
               <div class="acc-section-title">Phone app</div>
-              <div class="acc-section-sub">Give your iPhone or Android phone full control of this computer.</div>
+              <div class="acc-section-sub">Give your iPhone or Android phone full control. Revoke access in People &amp; Devices.</div>
               <div class="acc-section-actions"><button class="acc-btn primary" id="phone-pair-open" type="button">Pair phone</button></div>
             </section>
             <dialog id="phone-pair-dialog" aria-labelledby="phone-pair-title">
@@ -35451,11 +35475,9 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
             </div>
             <div id="access-vault-section"></div>
 
-            <div class="acc-section-head">
-              <div class="acc-section-title">Agent accounts — this daemon</div>
-              <div class="acc-section-sub">Sign this machine's coding-agent CLIs (Claude Code, Codex, Kimi Code) into their accounts without touching a terminal. The daemon drives each official sign-in on a private terminal it never shows to agents; the token exchange stays inside the CLI, and the credential lands in the CLI's own store on this machine. One sign-in ceremony runs at a time.</div>
-            </div>
-            <div id="agent-signin-section"></div>
+            <p id="agent-account-access-link" class="settings-note">
+              Sign in to a coding agent in <a href="/#settings/accounts">Settings → Agent accounts</a>.
+            </p>
 
             <div class="acc-section-head">
               <div class="acc-section-title">Custody trail</div>
@@ -35516,6 +35538,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
       <div class="vault-pane-body" id="vault-pane-body">
         <div class="ui2-vault-pagehead" id="ui2-vault-pagehead" hidden>
           <h1 class="ui2-acc-title">Vault</h1>
+          <p class="settings-note ui2-crosslink">Store credentials and control how long agents can use them. For account sign-in, open <a href="#settings/accounts">Agent accounts</a>.</p>
         </div>
         <div class="vault-note" id="vault-v1-note">
           The credential vault lives in <a href="#access/advanced">Access &rarr; Advanced</a>.
@@ -35537,6 +35560,14 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
         <!-- Account pane: API keys + anything else that identifies the user -->
         <div class="subtab-pane active" id="settings-pane-account">
           <div class="settings-pane-body">
+            <section class="ui-card" aria-labelledby="settings-accounts-heading">
+              <div class="ui-section-head">
+                <h3 class="ui-section-title" id="settings-accounts-heading">Agent accounts</h3>
+                <div class="ui-section-sub">Sign in to Claude Code, Codex or Kimi Code on this computer. Each agent keeps its own login. Finish one sign-in before starting another.</div>
+              </div>
+              <div id="agent-signin-section"></div>
+              <p class="settings-note ui2-crosslink">Using a provider key? <a href="#settings/providers">Manage API keys and models</a>.</p>
+            </section>
             <section class="ui-card" aria-labelledby="settings-keys-heading">
               <div class="ui-section-head">
                 <h3 class="ui-section-title" id="settings-keys-heading">API Keys</h3>
@@ -39488,7 +39519,7 @@ import * as THREE from '/three.module.min.js';
 // daemon upgrade, tabs left open would otherwise keep running old code
 // against the new daemon indefinitely (the "stale photograph" multi-tab
 // failure class).
-const INTENDANT_APP_BUILD = 'a432b35d7407a023';
+const INTENDANT_APP_BUILD = 'e38beb8aeeeeb7ea';
 
 let staleBuildNudged = false;
 function maybeNudgeStaleBuild(serverBuild) {
@@ -40189,13 +40220,13 @@ let externalAgentAvailability = null; // null = not yet known
 let externalAgentAvailabilityFetch = null;
 /* One applier for every source of fresh rows — the fetch below AND the
    daemon's `external_agents_changed` broadcast (an install/uninstall
-   observed by a re-probe) — so the picker and the Vault sign-in cards
+   observed by a re-probe) — so the picker and the Settings sign-in cards
    repaint together wherever the update came from. */
 function applyExternalAgentAvailability(list) {
   if (!Array.isArray(list)) return;
   externalAgentAvailability = list;
   applyExternalAgentAvailabilityToNewSessionPicker();
-  // The Vault sign-in pre-flight (32-vault-custody.js) reads the same
+  // The Settings sign-in pre-flight (32-vault-custody.js) reads the same
   // store; repaint its cards so a freshly detected CLI unmutes without
   // a tab re-entry. Renders are focus-guarded and cheap.
   if (typeof renderAgentSigninSection === 'function') renderAgentSigninSection();
@@ -40340,7 +40371,7 @@ function populateKimiModelSelect(select, { inheritValue = '', inheritLabel = 'De
 let externalAgentAvailabilitySeq = 0;
 function refreshExternalAgentAvailability(options = {}) {
   const refresh = options.refresh === true;
-  // An explicit re-probe (picker open, Vault tab open) must not be
+  // An explicit re-probe (picker open, Agent accounts open) must not be
   // swallowed by a plain fetch already in flight — the daemon coalesces
   // via its bounded-TTL cache, so a second request is cheap and exact.
   if (!externalAgentAvailabilityFetch || refresh) {
@@ -40499,7 +40530,7 @@ function applyUnfueledEmptyState(unfueled) {
 }
 
 /* The unfueled CTAs, as peers: add a provider API key, or sign an external
-   agent into its subscription account (the Vault tab's "Agent accounts"
+   agent into its subscription account (the Settings “Agent accounts”
    section). Per page load the row's content is constant — connect mode
    never changes mid-load, and both direct variants share the same two
    buttons — so it is built once and removed when fuel lands. */
@@ -40525,8 +40556,8 @@ function ensureUnfueledActions(hint) {
       else routeTo('settings');
     }));
     row.appendChild(makeButton('log-empty-signin', 'Sign in an agent', () => {
-      if (typeof focusVaultAgentSignin === 'function') focusVaultAgentSignin();
-      else routeTo('vault');
+      if (typeof focusSettingsAgentSignin === 'function') focusSettingsAgentSignin();
+      else routeTo('settings', 'accounts');
     }));
   }
   hint.insertAdjacentElement('afterend', row);
@@ -40642,7 +40673,7 @@ function applyUnfueledInstallActions(empty) {
       // Refresh lane: adopt the just-proposed install state exactly, not
       // the bounded-TTL cache's up-to-30s-stale rows.
       await refreshExternalAgentAvailability({ refresh: true });
-      if (typeof focusVaultAgentSignin === 'function') focusVaultAgentSignin(agent.id);
+      if (typeof focusSettingsAgentSignin === 'function') focusSettingsAgentSignin(agent.id);
       if (typeof agentInstallEnsurePoll === 'function') agentInstallEnsurePoll();
     });
     row.appendChild(btn);
@@ -45559,7 +45590,7 @@ const AGENT_SIGNIN_PROVIDERS = {
     noSessionsNote: 'No live Claude Code sessions — new sessions start on the new account.',
     sessionKind: 'claude-code',
     lines: {
-      idle: 'Sign this daemon into a Claude account (claude.ai subscription sign-in).',
+      idle: 'Use your Claude subscription.',
       starting: 'Starting the Claude CLI’s sign-in…',
       awaiting_browser: 'Open the sign-in link, approve access, then paste the code back here.',
       awaiting_code: 'Open the sign-in link, approve access, then paste the code back here.',
@@ -45591,7 +45622,7 @@ const AGENT_SIGNIN_PROVIDERS = {
       'Continue only if you started this login in Codex. If a website or another person ' +
       'gave you this code, cancel.',
     lines: {
-      idle: 'Sign this daemon into a ChatGPT account (device sign-in for Codex).',
+      idle: 'Use your ChatGPT account.',
       starting: 'Starting the Codex CLI’s sign-in…',
       awaiting_user: 'Open the link, sign in, then type the one-time code below into OpenAI’s page.',
       verifying: 'Confirming the sign-in with OpenAI…',
@@ -45622,7 +45653,7 @@ const AGENT_SIGNIN_PROVIDERS = {
       'Continue only if you started this login in Kimi Code. If a website or another person ' +
       'gave you this code, cancel.',
     lines: {
-      idle: 'Sign this daemon into a Kimi account (device sign-in for Kimi Code).',
+      idle: 'Use your Kimi account.',
       starting: 'Starting Kimi Code’s sign-in…',
       awaiting_user: 'Open the link, sign in, then type the one-time code below into Kimi’s page.',
       verifying: 'Confirming the sign-in with Kimi…',
@@ -45723,11 +45754,7 @@ function agentSigninEnsurePoll(provider) {
     if (state.pollTimer) return;
     state.pollTimer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      const watching =
-        typeof paneIsVisible !== 'function' ||
-        paneIsVisible('vault') ||
-        paneIsVisible('access');
-      if (!watching) return;
+      if (!agentAccountsVisible()) return;
       agentSigninRefresh(provider, { force: true }).catch(() => {});
     }, 2000);
   } else if (state.pollTimer) {
@@ -45757,13 +45784,7 @@ function agentSigninEnsureTicker() {
     .some(provider => agentSigninPhase(provider) === 'awaiting_user');
   if (needsTick && !agentSigninTickTimer) {
     agentSigninTickTimer = window.setInterval(() => {
-      // ui-v2 reparents #agent-signin-section into Vault; the legacy
-      // location is Access → Advanced. Avoid writes while both are hidden.
-      const watching =
-        typeof paneIsVisible !== 'function' ||
-        paneIsVisible('vault') ||
-        paneIsVisible('access');
-      if (!watching) return;
+      if (document.hidden || !agentAccountsVisible()) return;
       agentSigninRenderCountdowns();
     }, 1000);
   } else if (!needsTick && agentSigninTickTimer) {
@@ -46117,11 +46138,11 @@ function agentSigninWatchNotes(status, note) {
   const watch = status?.credential_watch;
   if (!watch) return;
   if (watch.watching === false && watch.reason) {
-    const el = note('Out-of-band credential changes are not watched for this backend.');
+    const el = note('Intendant can’t detect account changes made outside this app.');
     el.title = String(watch.reason);
   } else if (watch.watching === true && watch.artifact_present === false) {
     note(
-      'No on-disk auth file to watch — credential changes made outside Intendant (e.g. via the OS keychain) may go unnoticed until this backend next speaks.'
+      'If you sign in elsewhere, the account status may update only when you next use this agent.'
     );
   }
   if (watch.probe_error) {
@@ -46244,7 +46265,7 @@ function agentInstallSection(card, spec, missing, note, actionsRow) {
     note(install.detail || 'The install was refused by approval policy.', 'vault-error');
   }
   commandNote();
-  note('Installing runs the official installer above. Intendant will ask for your approval first.');
+  note('You’ll be asked to approve this command before it runs.');
   actionsRow(installButton(`Install ${spec.label}`));
 }
 
@@ -46309,6 +46330,19 @@ function agentInstallEnsurePoll() {
   }, 2500);
 }
 
+function agentAccountsVisible() {
+  return !!document.querySelector('#tab-settings.active #settings-pane-accounts.active');
+}
+
+function refreshAgentAccounts() {
+  if (!agentAccountsVisible()) return;
+  refreshExternalAgentAvailability({ refresh: true });
+  renderAgentSigninSection();
+  for (const provider of Object.keys(AGENT_SIGNIN_PROVIDERS)) {
+    agentSigninRefresh(provider).catch(() => {});
+  }
+}
+
 function renderAgentSigninSection() {
   const mount = document.getElementById('agent-signin-section');
   if (!mount) return;
@@ -46328,10 +46362,13 @@ function renderAgentSigninSection() {
   if (externalAgentAvailability === null) {
     refreshExternalAgentAvailability();
   }
-  mount.innerHTML = '';
-  for (const provider of Object.keys(AGENT_SIGNIN_PROVIDERS)) {
-    mount.appendChild(agentSigninProviderCard(provider));
+  const open = new Set(Array.from(mount.querySelectorAll('.agent-signin-path[open]'),
+    el => el.closest('.agent-signin').id));
+  const cards = Object.keys(AGENT_SIGNIN_PROVIDERS).map(agentSigninProviderCard);
+  for (const card of cards) {
+    if (open.has(card.id)) card.querySelector('.agent-signin-path')?.setAttribute('open', '');
   }
+  mount.replaceChildren(...cards);
   agentSigninEnsureTicker();
 }
 
@@ -46340,8 +46377,7 @@ function agentSigninProviderCard(provider) {
   const state = agentSigninState[provider];
   const card = document.createElement('div');
   card.className = `vault-card agent-signin agent-signin-${provider}`;
-  // Deep-link anchor: the signed-out attention state's "Sign in from the
-  // Vault tab" action (focusVaultAgentSignin) scrolls to this exact card.
+  // A signed-out session links directly to its account card in Settings.
   card.id = `agent-signin-card-${provider}`;
 
   const note = (text, cls = 'vault-note') => {
@@ -46366,7 +46402,7 @@ function agentSigninProviderCard(provider) {
   const title = document.createElement('span');
   title.className = 'lbl';
   title.style.fontWeight = '600';
-  title.textContent = spec.label;
+  title.textContent = provider === 'codex' ? spec.label : spec.label + ' Code';
   head.appendChild(title);
   card.appendChild(head);
 
@@ -46393,17 +46429,20 @@ function agentSigninProviderCard(provider) {
     chip.className = 'vault-chip';
     chip.textContent = 'not installed';
     head.appendChild(chip);
-    note(
-      `The ${spec.label} CLI (${missing.command || spec.sessionKind}) ` +
-        'was not found on the daemon host, so there is no account to sign ' +
-        'in yet. Install it on the daemon machine, then sign in from here.'
-    );
+    note(`Install ${title.textContent} on this computer to sign in.`);
     // Genuinely-not-found honesty: the daemon already resolved through
     // its PATH, the installer's declared destination, and the well-known
     // install dirs (a CLI in any of those reports installed — no restart
     // needed), so the surviving hint names where it looked and the
     // custom-location remedy.
-    if (missing.path_hint) note(String(missing.path_hint));
+    if (missing.path_hint) {
+      const more = document.createElement('details');
+      more.className = 'agent-signin-path';
+      const summary = document.createElement('summary');
+      summary.textContent = 'Already installed?';
+      more.append(summary, note(String(missing.path_hint)));
+      card.appendChild(more);
+    }
     agentInstallSection(card, spec, missing, note, actionsRow);
     return card;
   }
@@ -46411,7 +46450,7 @@ function agentSigninProviderCard(provider) {
   const status = state.status;
   const phase = agentSigninPhase(provider);
   const chipDefs = {
-    idle: ['ready', ''],
+    idle: ['ready to sign in', ''],
     starting: ['starting', ''],
     awaiting_browser: ['waiting for you', 'warn'],
     awaiting_code: ['waiting for the code', 'warn'],
@@ -46455,7 +46494,7 @@ function agentSigninProviderCard(provider) {
     if (busyWith) {
       const other = AGENT_SIGNIN_PROVIDERS[busyWith]?.label || busyWith;
       note(
-        `A ${other} sign-in ceremony is running — one credential ceremony at a time on this daemon.`
+        `Finish signing in to ${other} first.`
       );
       return card;
     }
@@ -47686,11 +47725,6 @@ function renderAccessVaultSection() {
   // refresh cadence (30s freshness guard inside).
   renderAccessCustodySection();
   vaultRefreshCustody().catch(() => {});
-  // So do the agent sign-in cards (their own mount + freshness guards).
-  renderAgentSigninSection();
-  for (const provider of Object.keys(AGENT_SIGNIN_PROVIDERS)) {
-    agentSigninRefresh(provider).catch(() => {});
-  }
 
   const card = document.createElement('div');
   card.className = 'vault-card';
@@ -47839,15 +47873,10 @@ function ui2VaultAdoptSections() {
   if (!host || !vaultMount || !custodyMount) return;
   const advancedBody = vaultMount.parentElement;
   const vaultHead = vaultMount.previousElementSibling;
-  const signinMount = document.getElementById('agent-signin-section');
-  const signinHead = signinMount?.previousElementSibling;
+  document.getElementById('agent-account-access-link')?.remove();
   const custodyHead = custodyMount.previousElementSibling;
   if (vaultHead?.classList.contains('acc-section-head')) host.appendChild(vaultHead);
   host.appendChild(vaultMount);
-  if (signinMount) {
-    if (signinHead?.classList.contains('acc-section-head')) host.appendChild(signinHead);
-    host.appendChild(signinMount);
-  }
   if (custodyHead?.classList.contains('acc-section-head')) host.appendChild(custodyHead);
   host.appendChild(custodyMount);
   const githubMount = document.getElementById('access-github-integration-section');
@@ -57145,7 +57174,7 @@ async function main() {
     if (d.event === 'external_agents_changed') {
       // An availability re-probe on the daemon observed an installed
       // flip (a backend CLI appeared or vanished mid-run): apply the
-      // fresh rows so the AGENT picker and the Vault sign-in cards
+      // fresh rows so the AGENT picker and the Settings sign-in cards
       // repaint on every open dashboard without any user action.
       serverMsgStep(d, 'external_agents_changed', () => applyExternalAgentAvailability(d.agents));
       return;
@@ -65356,7 +65385,7 @@ function deriveSessionActivity(activity, nowSec = Date.now() / 1000) {
   const since = Number(activity.sinceEpoch) || 0;
   // The classified backend auth failure (wire `authFailure` +
   // `authFailureBackend`): the daemon publishes the ONE named honest
-  // state ("Codex is signed out — sign in from the Vault tab") when the
+  // state ("Codex is signed out — sign in under Settings → Agent accounts") when the
   // backend's own failure lines are auth-shaped, and the hub's sticky
   // fold clears it only once the backend demonstrably streams again —
   // so whenever the field is present, `signed-out` outranks the quiet
@@ -65753,7 +65782,7 @@ const VITALS_SYMBOLS = {
       }
       if (v.state === 'signed-out') {
         return [
-          v.authFailure || 'This agent’s backend is signed out — sign in from the Vault tab.',
+          v.authFailure || 'This agent’s backend is signed out — sign in under Settings → Agent accounts.',
           'The raw failure lines are in the session log; nothing will work until the account is signed in again (or its vault lease renewed).',
         ];
       }
@@ -65769,18 +65798,18 @@ const VITALS_SYMBOLS = {
           ? `A background task died with ${v.diedCause} — re-run is one tap away`
           : `${v.diedCount} background tasks died with ${v.diedCause} — re-run is one tap away`;
       }
-      if (v.state === 'signed-out') return v.authFailure || 'Backend signed out — sign in from the Vault tab';
+      if (v.state === 'signed-out') return v.authFailure || 'Backend signed out — sign in under Settings → Agent accounts';
       return '';
     },
     // The one-tap re-run: an OWNER action that asks the session (a
     // normal follow-up through the existing lane) — the daemon never
     // re-executes a died command itself. The signed-out state's one tap
-    // routes to the Vault sign-in card instead (the classified remedy).
+    // routes to the Settings sign-in card instead (the classified remedy).
     action: (v, sessionId) => {
       if (v.state === 'signed-out') {
         return {
-          label: 'Sign in from the Vault tab',
-          run: () => focusVaultAgentSignin(v.authBackend || undefined),
+          label: 'Sign in to agent',
+          run: () => focusSettingsAgentSignin(v.authBackend || undefined),
         };
       }
       if (v.state !== 'died-tasks' || !(v.diedTasks || []).length) return null;
@@ -74775,7 +74804,7 @@ function sessionWindowPhaseDisplayLabel(sessionId, phase) {
         if (died) return died;
       }
       // The classified auth failure: "Signed out" instead of a bare
-      // "Idle" — the Vault sign-in remedy is one tap away on the chip.
+      // "Idle" — the Settings sign-in remedy is one tap away on the chip.
       if (typeof sessionSignedOutPillLabel === 'function') {
         const signedOut = sessionSignedOutPillLabel(act);
         if (signedOut) return signedOut;
@@ -83658,12 +83687,22 @@ function accessRouteChip(kind, labelText, title = '') {
   return chip;
 }
 
+// A direct HTTPS dashboard can run without a WebRTC control tunnel.
+// In that case use the daemon's current caller, never a saved device row.
+function accessDashboardPrincipal() {
+  const active = dashboardControlTransport?.lastStatus?.access_principal;
+  if (active || dashboardConnectModeEnabled() || hostedControlActive()) return active;
+  return dashboardAccessOverview?.principals?.find(p =>
+    p.local === true && p.grant_id && p.role_id && p.role_id !== 'role:none'
+  );
+}
+
 /* How is THIS page reaching the daemon right now? */
 function accessCurrentRouteInfo() {
   if (dashboardConnectModeEnabled()) {
     return { kind: 'connect', label: 'Intendant Connect' };
   }
-  const principal = dashboardControlTransport?.lastStatus?.access_principal;
+  const principal = accessDashboardPrincipal();
   const kind = accessModelLabel(principal?.kind);
   const source = accessModelLabel(principal?.source);
   const transport = accessModelLabel(principal?.transport);
@@ -83745,7 +83784,7 @@ function accessTargetDisplayName(target, descriptor) {
 }
 
 function accessCurrentPrincipalInfo() {
-  const principal = dashboardControlTransport?.lastStatus?.access_principal;
+  const principal = accessDashboardPrincipal();
   const connectMode = dashboardConnectModeEnabled();
   const route = accessCurrentRouteInfo();
   if (principal && typeof principal === 'object') {
@@ -86090,7 +86129,8 @@ function renderAccessAdminSummaries() {
   const minuteFp = String(Math.floor(Date.now() / 60_000));
   hostedControlRenderManagementCard();
   document.getElementById('phone-pair-card').hidden =
-    hostedControlActive() || !avail('api_access_iam_update_grant');
+    hostedControlActive() || accessDashboardPrincipal()?.role_id !== 'role:root'
+      || !avail('api_access_iam_update_grant');
 
   accessGuardedRender('access-attention',
     accessSectionFp([transportFp, overviewFp, accessPendingEnrollments.length, accessOwnDeviceFingerprint]),
@@ -86276,6 +86316,7 @@ function setShellHost(hostId) {
     if (invite) request({action:'cancel', id:invite.id}).catch(() => {});
     invite = null;
     el('qr').width = 0;
+    el('network').hidden = true;
     el('qr').hidden = true;
     el('code').value = '';
     el('confirm').disabled = true;
@@ -112234,7 +112275,7 @@ document.querySelectorAll('#activity-subtabs .subtab-btn[data-activity-tab]').fo
 const VALID_TABS = ['activity', 'stats', 'terminal', 'displays', 'station', 'sessions', 'files', 'access', 'vault', 'debug', 'settings', 'agenda', 'memory', 'plugins'];
 const VALID_ACTIVITY_SUBTABS = ['log', 'context', 'managed', 'changes', 'control'];
 const VALID_TERM_SUBTABS = ['shell'];
-const VALID_SETTINGS_SUBTABS = ['account', 'agent', 'network', 'debug', 'autonomy', 'security', 'providers', 'presence', 'advanced', 'appearance'];
+const VALID_SETTINGS_SUBTABS = ['accounts', 'computer', 'account', 'agent', 'network', 'debug', 'autonomy', 'security', 'providers', 'presence', 'advanced', 'appearance'];
 // ui-v2 (design-overhaul) remaps the three legacy Settings sub-tabs onto
 // the four design sections — and back when the flag is off — so both
 // generations of deep link keep landing somewhere sensible. 'network'
@@ -112485,6 +112526,9 @@ function switchTab(tabId) {
     renderFilesStagedUploads();
     refreshFilesStagedUploads();
   }
+  if (tabId === 'settings' && activeSettingsSubtab === 'accounts') {
+    refreshAgentAccounts();
+  }
   if (tabId === 'settings' && !settingsLoaded) {
     loadSettings();
   }
@@ -112499,11 +112543,6 @@ function switchTab(tabId) {
     // the pane repaints once so lease countdowns are fresh — the renderer
     // itself kicks the lease + custody refreshes.
     paneDeferredRenders.delete('vault');
-    // Explicit availability re-probe at the moment of user intent: a
-    // backend CLI installed since the boot-time probe unmutes its
-    // sign-in card when the refreshed rows land (the applier repaints
-    // this section).
-    refreshExternalAgentAvailability({ refresh: true });
     renderAccessVaultSection();
   }
   if (tabId === 'access') {
@@ -112788,9 +112827,9 @@ window.openNewSessionFromPrompt = openNewSessionFromPrompt;
 const SETTINGS_SUBTAB_KEY = 'intendant_settings_subtab';
 const ACCESS_SUBTAB_KEY = 'intendant_access_subtab';
 let activeSettingsSubtab =
-  normalizeSettingsSubtab(localStorage.getItem(SETTINGS_SUBTAB_KEY) || 'account');
+  normalizeSettingsSubtab(localStorage.getItem(SETTINGS_SUBTAB_KEY) || 'accounts');
 if (activeSettingsSubtab === 'network') {
-  activeSettingsSubtab = 'account';
+  activeSettingsSubtab = 'accounts';
   localStorage.setItem(SETTINGS_SUBTAB_KEY, activeSettingsSubtab);
 }
 let activeAccessSubtab =
@@ -112862,18 +112901,14 @@ function focusSettingsApiKeys() {
 }
 window.focusSettingsApiKeys = focusSettingsApiKeys;
 
-// Deep link to the Vault tab's "Agent accounts — this daemon" section —
-// the unfueled notices' other remediation ("Sign in an agent"): signing a
-// coding-agent CLI into its subscription account is a first-class
-// alternative to adding a provider API key. Bridged onto window like
-// focusSettingsApiKeys, for inline handlers and the validate harness.
+// Deep links from signed-out sessions and setup notices share one destination.
 // `backendId` (optional) is the daemon's canonical backend id ("codex",
 // "claude-code", "kimi") — resolved to the matching sign-in card via
 // each provider spec's own `sessionKind` (derive-don't-mirror; the
 // signed-out attention state passes `authFailureBackend` through here).
 // Unknown/absent ids keep the section-head landing.
-function focusVaultAgentSignin(backendId) {
-  routeTo('vault');
+function focusSettingsAgentSignin(backendId) {
+  routeTo('settings', 'accounts');
   requestAnimationFrame(() => {
     // Resolve inside the rAF: the pane is display:none until switchTab
     // runs, and the cards rebuild on every render.
@@ -112887,23 +112922,16 @@ function focusVaultAgentSignin(backendId) {
         return;
       }
     }
-    // Scroll to the section head so its title stays visible (the head is
-    // the sign-in mount's previous sibling after the ui-v2 adoption).
-    const section = document.getElementById('agent-signin-section');
-    const head = section?.previousElementSibling;
-    const target = head?.classList?.contains('acc-section-head') ? head : section;
+    const target = document.getElementById('settings-accounts-heading');
     if (target?.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 }
-window.focusVaultAgentSignin = focusVaultAgentSignin;
+window.focusSettingsAgentSignin = focusSettingsAgentSignin;
+window.focusVaultAgentSignin = focusSettingsAgentSignin; // Older dashboard integrations.
 
 // Apply the remembered sub-tab on initial render, before anything
 // else toggles the default.
 function applyInitialSettingsSubtab() {
-  if (activeSettingsSubtab === 'account') {
-    updateSettingsSaveRow();
-    return;
-  }
   document.querySelectorAll('#tab-settings .subtab-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.settingsTab === activeSettingsSubtab);
   });
@@ -112925,10 +112953,11 @@ function updateSettingsSaveRow() {
   if (!row) return;
   // The batch-saved /api/settings fields live in the Security, Providers
   // & models, and Presence & voice sections; Autonomy is live-apply and
-  // Account & advanced is read-only.
+  // Diagnostics is read-only. Agent sign-ins are immediate.
   const visible = activeSettingsSubtab === 'providers'
     || activeSettingsSubtab === 'presence'
-    || activeSettingsSubtab === 'security';
+    || activeSettingsSubtab === 'security'
+    || activeSettingsSubtab === 'computer';
   row.style.display = visible ? '' : 'none';
 }
 
@@ -119257,7 +119286,7 @@ async function fetchExternalAgentAvailability(options = {}) {
   // `refresh: true` = the explicit re-probe lane (?refresh=1 / the tunnel
   // param): the daemon re-runs its stat probe now instead of serving the
   // bounded-TTL cache — exact at the moment of user intent (picker open,
-  // Vault tab open) so a CLI installed mid-run ungreys without a restart.
+  // Agent accounts open) so a CLI installed mid-run ungreys without a restart.
   const params = options.refresh ? { refresh: '1' } : {};
   const resp = await daemonApi.request('api_external_agents', params);
   if (!resp.ok) throw new Error(`/api/external-agents returned ${resp.status}`);
@@ -127842,10 +127871,9 @@ function focusActivityForSessionEvent(options = {}) {
   }
 }
 /* ── static/app/ui2-settings.js ── */
-// ── ui-v2 Settings: 4-section layout + autonomy & approvals ────────────
+// ── ui-v2 Settings: section navigation + autonomy & approvals ────────────
 // Design-overhaul P2. Under the ui-v2 flag the Settings tab becomes the
-// design's four sections (Autonomy & approvals / Providers & models /
-// Presence & voice / Account & advanced) with a left section nav. The
+// section layout with a left navigation column. The
 // EXISTING v1 cards and inputs are RE-PARENTED into the new panes — ids,
 // listeners, and the /api/settings save path survive untouched; deep
 // catalog rows (binaries, CU backend, transcription granularity, …) fold
@@ -127869,12 +127897,14 @@ function focusActivityForSessionEvent(options = {}) {
 //     PROVIDER/MODEL_NAME at launch; there is no persisted setting).
 
 const UI2_SET_SECTIONS = [
+  { id: 'accounts', label: 'Agent accounts' },
+  { id: 'providers', label: 'Models & API keys' },
   { id: 'autonomy', label: 'Autonomy & approvals' },
   { id: 'security', label: 'Security' },
-  { id: 'providers', label: 'Providers & models' },
+  { id: 'computer', label: 'Computer use' },
   { id: 'presence', label: 'Presence & voice' },
   { id: 'appearance', label: 'Appearance' },
-  { id: 'advanced', label: 'Account & advanced' },
+  { id: 'advanced', label: 'Diagnostics' },
 ];
 
 // Truthful per-level descriptions, from autonomy.rs::needs_approval():
@@ -128118,6 +128148,7 @@ function ui2SettingsOnSubtabShown(name) {
   // like focusSettingsApiKeys run after this, in their own rAF.)
   const tab = document.getElementById('tab-settings');
   if (tab) tab.scrollTop = 0;
+  if (name === 'accounts') refreshAgentAccounts();
   if (name === 'autonomy') {
     // Re-pull the live rules (shared refreshControlPane path) each visit.
     refreshControlPane();
@@ -128170,6 +128201,9 @@ function ui2SettingsBuild() {
 
   const cardOf = (headingId) =>
     document.getElementById(headingId)?.closest('section.ui-card') || null;
+
+  const accounts = cardOf('settings-accounts-heading');
+  if (accounts) panes.accounts.appendChild(accounts);
 
   // ── Autonomy & approvals (new, v2-only controls over shipped state) ──
   {
@@ -128238,6 +128272,9 @@ function ui2SettingsBuild() {
   {
     const sandboxCard = cardOf('settings-sandbox-heading');
     if (sandboxCard) panes.security.appendChild(sandboxCard);
+    const devices = ui2SettingsEl('p', 'settings-note ui2-crosslink');
+    devices.innerHTML = 'To pair a phone, open <a href="#access/overview">Access</a>. To revoke access, open <a href="#access/people">People &amp; Devices</a>.';
+    panes.security.prepend(devices);
   }
 
   // ── Providers & models ──
@@ -128272,7 +128309,12 @@ function ui2SettingsBuild() {
     // API keys card, re-parented whole (Save Keys + status ticks intact;
     // the focusSettingsApiKeys deep link scrolls to this same node).
     const keys = cardOf('settings-keys-heading');
-    if (keys) panes.providers.appendChild(keys);
+    if (keys) {
+      const accountLink = ui2SettingsEl('p', 'settings-note ui2-crosslink');
+      accountLink.innerHTML = 'Have a subscription? <a href="#settings/accounts">Sign in to an agent account</a>.';
+      keys.appendChild(accountLink);
+      panes.providers.appendChild(keys);
+    }
 
     // External agent → "Managed backend" with a segmented proxy over the
     // existing select, daemon-wide model defaults for both backends, and an
@@ -128303,7 +128345,7 @@ function ui2SettingsBuild() {
     // whose visibility loadSettings still drives) fold as advanced.
     const cu = cardOf('settings-cu-heading');
     if (cu) {
-      panes.providers.appendChild(cu);
+      panes.computer.appendChild(cu);
       const fold = ui2SettingsFoldRows(cu, 'Backend & routing', ['set-cu-backend']);
       const routingRows = document.getElementById('cu-routing-rows');
       if (fold && routingRows) fold.querySelector('.ui2-fold-body').prepend(routingRows);
@@ -128455,14 +128497,14 @@ function ui2SettingsBuild() {
     panes.appearance.appendChild(term);
   }
 
-  // ── Account & advanced (the old Debug pane, re-homed) ──
+  // ── Diagnostics ──
   {
     const debugBody = document.querySelector('#settings-pane-debug .settings-pane-body');
     if (debugBody) {
       while (debugBody.firstChild) panes.advanced.appendChild(debugBody.firstChild);
     }
     const idNote = ui2SettingsEl('p', 'settings-note ui2-crosslink');
-    idNote.innerHTML = 'Identity, passkeys, and who can reach this daemon live in <a href="#access/overview">Access</a>; credentials and fueling live in the Vault.';
+    idNote.innerHTML = 'Manage devices in <a href="#access/overview">Access</a> and stored credentials in <a href="#vault">Vault</a>.';
     panes.advanced.appendChild(idNote);
   }
 
@@ -128493,6 +128535,7 @@ function ui2SettingsBuild() {
   ui2SettingsRenderAppearance();
   ui2SettingsSyncMirrors();
   ui2SettingsApplyActive();
+  if (activeSettingsSubtab === 'accounts') refreshAgentAccounts();
   // Populate approval rules early so the Autonomy section is live on
   // first open (shared Control-pane fetch; polls until transport is up).
   refreshControlPane();
@@ -136155,12 +136198,12 @@ function newSessionAddKeysAction() {
 }
 
 function newSessionSigninAction() {
-  return { label: 'Sign in an agent', onClick: () => focusVaultAgentSignin() };
+  return { label: 'Sign in an agent', onClick: () => focusSettingsAgentSignin() };
 }
 
 // The unfueled remediations, as peers (the Activity empty state's pair):
 // add a provider API key, or sign an external agent into its subscription
-// account in the Vault tab.
+// account in Settings.
 function newSessionUnfueledActions() {
   return [newSessionAddKeysAction(), newSessionSigninAction()];
 }

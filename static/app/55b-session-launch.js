@@ -729,12 +729,12 @@ function newSessionAddKeysAction() {
 }
 
 function newSessionSigninAction() {
-  return { label: 'Sign in an agent', onClick: () => focusVaultAgentSignin() };
+  return { label: 'Sign in an agent', onClick: () => focusSettingsAgentSignin() };
 }
 
 // The unfueled remediations, as peers (the Activity empty state's pair):
 // add a provider API key, or sign an external agent into its subscription
-// account in the Vault tab.
+// account in Settings.
 function newSessionUnfueledActions() {
   return [newSessionAddKeysAction(), newSessionSigninAction()];
 }

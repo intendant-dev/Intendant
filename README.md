@@ -42,7 +42,9 @@ Add `--connect https://intendant.dev` (`-Connect …` — or your self-hosted re
 
 ## Zero-install discovery, explicit authority
 
-Connect needs no client software to link a daemon, remember its route, and show fleet presence from any browser. That convenience is deliberately separate from authority: a claim code creates no principal or grant, every hosted-provenance session in the default build is capped at the immutable zero-permission `role:none`, and a fleet-SNI endpoint serves only public shell/discovery bytes. There is no opt-in or ceiling-raising endpoint. Open the daemon from a trusted independently reached direct/mTLS surface to watch displays, send input, annotate, record, or administer access.
+For full remote control, use the [iPhone or Android app](mobile/README.md) with a matching host build. Open **Access → Pair phone** on the computer. A phone on the same network or a private VPN can scan the QR code and show six digits for you to confirm. Each phone has separate owner access. Revoke it in **Access → People & Devices**.
+
+The Connect directory is for discovery. The separate [hosted browser option](docs/src/hosted-control.md) is off by default and uses restricted, temporary access. Agent sign-in is under **Settings → Agent accounts**. Vault manages stored secrets and leases.
 
 ## Credential custody, with an explicit bridge limit
 

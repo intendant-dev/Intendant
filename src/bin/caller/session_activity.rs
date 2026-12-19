@@ -824,7 +824,9 @@ mod tests {
         let signed_out = SessionActivityVitals {
             state: SessionActivityState::Idle,
             since_epoch: 100,
-            auth_failure: Some("Codex is signed out — sign in from the Vault tab".into()),
+            auth_failure: Some(
+                "Codex is signed out — sign in under Settings → Agent accounts".into(),
+            ),
             auth_failure_backend: Some("codex".into()),
             ..Default::default()
         };
@@ -844,7 +846,7 @@ mod tests {
             let folded = fold_backend_auth_attention(Some(&signed_out), next);
             assert_eq!(
                 folded.auth_failure.as_deref(),
-                Some("Codex is signed out — sign in from the Vault tab"),
+                Some("Codex is signed out — sign in under Settings → Agent accounts"),
                 "{state:?} must carry the auth attention"
             );
             assert_eq!(folded.auth_failure_backend.as_deref(), Some("codex"));
@@ -874,8 +876,8 @@ mod tests {
         let refreshed = SessionActivityVitals {
             state: SessionActivityState::Idle,
             auth_failure: Some(
-                "Codex has no credentials on this daemon — sign in from the \
-                                Vault tab, or renew its vault lease"
+                "Codex has no credentials on this daemon — sign in under \
+                                Settings → Agent accounts, or renew its vault lease"
                     .into(),
             ),
             auth_failure_backend: Some("codex".into()),
@@ -939,14 +941,17 @@ mod tests {
         // The auth-failure attention's wire spelling — the dashboard
         // derives the `signed-out` display state from these; pin them.
         let signed_out = serde_json::to_string(&SessionActivityVitals {
-            auth_failure: Some("Codex is signed out — sign in from the Vault tab".into()),
+            auth_failure: Some(
+                "Codex is signed out — sign in under Settings → Agent accounts".into(),
+            ),
             auth_failure_backend: Some("codex".into()),
             ..SessionActivityVitals::default()
         })
         .expect("serializes");
         assert!(
-            signed_out
-                .contains("\"authFailure\":\"Codex is signed out — sign in from the Vault tab\""),
+            signed_out.contains(
+                "\"authFailure\":\"Codex is signed out — sign in under Settings → Agent accounts\""
+            ),
             "{signed_out}"
         );
         assert!(

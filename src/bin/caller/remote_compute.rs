@@ -2260,11 +2260,11 @@ mod tests {
     fn lane_down_surfaces_carry_the_named_state_and_the_verbatim_error() {
         assert_eq!(
             lane_down_copy(Some(false)),
-            "Codex is signed out — sign in from the Vault tab"
+            "Codex is signed out — sign in under Settings → Agent accounts"
         );
         assert_eq!(
             lane_down_copy(Some(true)),
-            "Codex has no credentials on this daemon — sign in from the Vault tab, or renew \
+            "Codex has no credentials on this daemon — sign in under Settings → Agent accounts, or renew \
              its vault lease"
         );
 

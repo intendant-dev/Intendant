@@ -88,14 +88,14 @@ impl CredentialPromotion {
             Ok(KimiCredentialInstall::Installed) => {
                 // The credential is in. Finish the onboarding half with the
                 // provider entries this exact login just wrote; a failure
-                // here leaves the honest partial state the Vault card
+                // here leaves the honest partial state the agent sign-in card
                 // renders as "Sign-in incomplete — finish setup".
                 match complete_managed_onboarding(&state.primary_home, &state.ceremony_home) {
                     Ok(()) => Ok(probe),
                     Err(error) => Err(format!(
                         "Kimi signed in, but installing its provider entries into config.toml \
                          failed ({error}); sessions will refuse to start until setup is finished \
-                         — use Finish setup on the Vault tab's Kimi card"
+                         — use Finish setup on Settings → Agent accounts → Kimi Code"
                     )),
                 }
             }

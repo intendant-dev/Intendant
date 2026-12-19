@@ -1672,7 +1672,7 @@ const AGENT_SIGNIN_PROVIDERS = {
     noSessionsNote: 'No live Claude Code sessions — new sessions start on the new account.',
     sessionKind: 'claude-code',
     lines: {
-      idle: 'Sign this daemon into a Claude account (claude.ai subscription sign-in).',
+      idle: 'Use your Claude subscription.',
       starting: 'Starting the Claude CLI’s sign-in…',
       awaiting_browser: 'Open the sign-in link, approve access, then paste the code back here.',
       awaiting_code: 'Open the sign-in link, approve access, then paste the code back here.',
@@ -1704,7 +1704,7 @@ const AGENT_SIGNIN_PROVIDERS = {
       'Continue only if you started this login in Codex. If a website or another person ' +
       'gave you this code, cancel.',
     lines: {
-      idle: 'Sign this daemon into a ChatGPT account (device sign-in for Codex).',
+      idle: 'Use your ChatGPT account.',
       starting: 'Starting the Codex CLI’s sign-in…',
       awaiting_user: 'Open the link, sign in, then type the one-time code below into OpenAI’s page.',
       verifying: 'Confirming the sign-in with OpenAI…',
@@ -1735,7 +1735,7 @@ const AGENT_SIGNIN_PROVIDERS = {
       'Continue only if you started this login in Kimi Code. If a website or another person ' +
       'gave you this code, cancel.',
     lines: {
-      idle: 'Sign this daemon into a Kimi account (device sign-in for Kimi Code).',
+      idle: 'Use your Kimi account.',
       starting: 'Starting Kimi Code’s sign-in…',
       awaiting_user: 'Open the link, sign in, then type the one-time code below into Kimi’s page.',
       verifying: 'Confirming the sign-in with Kimi…',
@@ -1836,11 +1836,7 @@ function agentSigninEnsurePoll(provider) {
     if (state.pollTimer) return;
     state.pollTimer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      const watching =
-        typeof paneIsVisible !== 'function' ||
-        paneIsVisible('vault') ||
-        paneIsVisible('access');
-      if (!watching) return;
+      if (!agentAccountsVisible()) return;
       agentSigninRefresh(provider, { force: true }).catch(() => {});
     }, 2000);
   } else if (state.pollTimer) {
@@ -1870,13 +1866,7 @@ function agentSigninEnsureTicker() {
     .some(provider => agentSigninPhase(provider) === 'awaiting_user');
   if (needsTick && !agentSigninTickTimer) {
     agentSigninTickTimer = window.setInterval(() => {
-      // ui-v2 reparents #agent-signin-section into Vault; the legacy
-      // location is Access → Advanced. Avoid writes while both are hidden.
-      const watching =
-        typeof paneIsVisible !== 'function' ||
-        paneIsVisible('vault') ||
-        paneIsVisible('access');
-      if (!watching) return;
+      if (document.hidden || !agentAccountsVisible()) return;
       agentSigninRenderCountdowns();
     }, 1000);
   } else if (!needsTick && agentSigninTickTimer) {
@@ -2230,11 +2220,11 @@ function agentSigninWatchNotes(status, note) {
   const watch = status?.credential_watch;
   if (!watch) return;
   if (watch.watching === false && watch.reason) {
-    const el = note('Out-of-band credential changes are not watched for this backend.');
+    const el = note('Intendant can’t detect account changes made outside this app.');
     el.title = String(watch.reason);
   } else if (watch.watching === true && watch.artifact_present === false) {
     note(
-      'No on-disk auth file to watch — credential changes made outside Intendant (e.g. via the OS keychain) may go unnoticed until this backend next speaks.'
+      'If you sign in elsewhere, the account status may update only when you next use this agent.'
     );
   }
   if (watch.probe_error) {
@@ -2357,7 +2347,7 @@ function agentInstallSection(card, spec, missing, note, actionsRow) {
     note(install.detail || 'The install was refused by approval policy.', 'vault-error');
   }
   commandNote();
-  note('Installing runs the official installer above. Intendant will ask for your approval first.');
+  note('You’ll be asked to approve this command before it runs.');
   actionsRow(installButton(`Install ${spec.label}`));
 }
 
@@ -2422,6 +2412,19 @@ function agentInstallEnsurePoll() {
   }, 2500);
 }
 
+function agentAccountsVisible() {
+  return !!document.querySelector('#tab-settings.active #settings-pane-accounts.active');
+}
+
+function refreshAgentAccounts() {
+  if (!agentAccountsVisible()) return;
+  refreshExternalAgentAvailability({ refresh: true });
+  renderAgentSigninSection();
+  for (const provider of Object.keys(AGENT_SIGNIN_PROVIDERS)) {
+    agentSigninRefresh(provider).catch(() => {});
+  }
+}
+
 function renderAgentSigninSection() {
   const mount = document.getElementById('agent-signin-section');
   if (!mount) return;
@@ -2441,10 +2444,13 @@ function renderAgentSigninSection() {
   if (externalAgentAvailability === null) {
     refreshExternalAgentAvailability();
   }
-  mount.innerHTML = '';
-  for (const provider of Object.keys(AGENT_SIGNIN_PROVIDERS)) {
-    mount.appendChild(agentSigninProviderCard(provider));
+  const open = new Set(Array.from(mount.querySelectorAll('.agent-signin-path[open]'),
+    el => el.closest('.agent-signin').id));
+  const cards = Object.keys(AGENT_SIGNIN_PROVIDERS).map(agentSigninProviderCard);
+  for (const card of cards) {
+    if (open.has(card.id)) card.querySelector('.agent-signin-path')?.setAttribute('open', '');
   }
+  mount.replaceChildren(...cards);
   agentSigninEnsureTicker();
 }
 
@@ -2453,8 +2459,7 @@ function agentSigninProviderCard(provider) {
   const state = agentSigninState[provider];
   const card = document.createElement('div');
   card.className = `vault-card agent-signin agent-signin-${provider}`;
-  // Deep-link anchor: the signed-out attention state's "Sign in from the
-  // Vault tab" action (focusVaultAgentSignin) scrolls to this exact card.
+  // A signed-out session links directly to its account card in Settings.
   card.id = `agent-signin-card-${provider}`;
 
   const note = (text, cls = 'vault-note') => {
@@ -2479,7 +2484,7 @@ function agentSigninProviderCard(provider) {
   const title = document.createElement('span');
   title.className = 'lbl';
   title.style.fontWeight = '600';
-  title.textContent = spec.label;
+  title.textContent = provider === 'codex' ? spec.label : spec.label + ' Code';
   head.appendChild(title);
   card.appendChild(head);
 
@@ -2506,17 +2511,20 @@ function agentSigninProviderCard(provider) {
     chip.className = 'vault-chip';
     chip.textContent = 'not installed';
     head.appendChild(chip);
-    note(
-      `The ${spec.label} CLI (${missing.command || spec.sessionKind}) ` +
-        'was not found on the daemon host, so there is no account to sign ' +
-        'in yet. Install it on the daemon machine, then sign in from here.'
-    );
+    note(`Install ${title.textContent} on this computer to sign in.`);
     // Genuinely-not-found honesty: the daemon already resolved through
     // its PATH, the installer's declared destination, and the well-known
     // install dirs (a CLI in any of those reports installed — no restart
     // needed), so the surviving hint names where it looked and the
     // custom-location remedy.
-    if (missing.path_hint) note(String(missing.path_hint));
+    if (missing.path_hint) {
+      const more = document.createElement('details');
+      more.className = 'agent-signin-path';
+      const summary = document.createElement('summary');
+      summary.textContent = 'Already installed?';
+      more.append(summary, note(String(missing.path_hint)));
+      card.appendChild(more);
+    }
     agentInstallSection(card, spec, missing, note, actionsRow);
     return card;
   }
@@ -2524,7 +2532,7 @@ function agentSigninProviderCard(provider) {
   const status = state.status;
   const phase = agentSigninPhase(provider);
   const chipDefs = {
-    idle: ['ready', ''],
+    idle: ['ready to sign in', ''],
     starting: ['starting', ''],
     awaiting_browser: ['waiting for you', 'warn'],
     awaiting_code: ['waiting for the code', 'warn'],
@@ -2568,7 +2576,7 @@ function agentSigninProviderCard(provider) {
     if (busyWith) {
       const other = AGENT_SIGNIN_PROVIDERS[busyWith]?.label || busyWith;
       note(
-        `A ${other} sign-in ceremony is running — one credential ceremony at a time on this daemon.`
+        `Finish signing in to ${other} first.`
       );
       return card;
     }
@@ -3799,11 +3807,6 @@ function renderAccessVaultSection() {
   // refresh cadence (30s freshness guard inside).
   renderAccessCustodySection();
   vaultRefreshCustody().catch(() => {});
-  // So do the agent sign-in cards (their own mount + freshness guards).
-  renderAgentSigninSection();
-  for (const provider of Object.keys(AGENT_SIGNIN_PROVIDERS)) {
-    agentSigninRefresh(provider).catch(() => {});
-  }
 
   const card = document.createElement('div');
   card.className = 'vault-card';
@@ -3952,15 +3955,10 @@ function ui2VaultAdoptSections() {
   if (!host || !vaultMount || !custodyMount) return;
   const advancedBody = vaultMount.parentElement;
   const vaultHead = vaultMount.previousElementSibling;
-  const signinMount = document.getElementById('agent-signin-section');
-  const signinHead = signinMount?.previousElementSibling;
+  document.getElementById('agent-account-access-link')?.remove();
   const custodyHead = custodyMount.previousElementSibling;
   if (vaultHead?.classList.contains('acc-section-head')) host.appendChild(vaultHead);
   host.appendChild(vaultMount);
-  if (signinMount) {
-    if (signinHead?.classList.contains('acc-section-head')) host.appendChild(signinHead);
-    host.appendChild(signinMount);
-  }
   if (custodyHead?.classList.contains('acc-section-head')) host.appendChild(custodyHead);
   host.appendChild(custodyMount);
   const githubMount = document.getElementById('access-github-integration-section');

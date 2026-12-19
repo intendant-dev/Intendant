@@ -1,7 +1,7 @@
 /* ── ui-v2 Settings surface (design-overhaul P2) ───────────────────────
    Everything here is scoped under `html.ui-v2` — v1 stays
    pixel-identical. ui2-settings.js re-parents the EXISTING Settings
-   cards (ids + save path intact) into the design's four sections with a
+   cards (ids + save path intact) into the settings sections with a
    left section nav; this file skins that layout plus the new
    autonomy-dial / approval-rules cards.
 
@@ -616,3 +616,19 @@ html.ui-v2 .ui2-appearance-note {
 /* Inline code in section subtitles rides the design mono (chrome-audit
    cross-surface sweep). */
 html.ui-v2 #tab-settings .ui-section-sub code { font-family: var(--mono); }
+
+/* Keep sign-in and install actions readable on phones, including error text. */
+html.ui-v2 #settings-pane-accounts #agent-signin-section { margin: 20px 0; gap: 12px; }
+html.ui-v2 #settings-pane-accounts .agent-signin .agent-signin-head .lbl {
+  color: var(--text); font-size: 15px; letter-spacing: normal; text-transform: none;
+}
+html.ui-v2 #settings-pane-accounts .agent-signin .vault-note { overflow-wrap: anywhere; }
+html.ui-v2 #settings-pane-accounts details .vault-note { margin-top: 6px; }
+html.ui-v2 #tab-vault .ui2-vault-pagehead .settings-note { color: var(--text-2); margin: 8px 0; }
+html.ui-v2 #tab-vault .ui2-vault-pagehead a { color: var(--iris-2); }
+@media (max-width: 620px) {
+  html.ui-v2 #tab-settings .ui2-set-nav-btn { min-height: 40px; }
+  html.ui-v2 #settings-pane-accounts #agent-signin-section .ui-btn { min-height: 44px; }
+  html.ui-v2 #settings-pane-accounts #agent-signin-section .vault-note,
+  html.ui-v2 #settings-pane-accounts #agent-signin-section .vault-warning { font-size: 14px; }
+}

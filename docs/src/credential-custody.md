@@ -500,8 +500,7 @@ expire automatically.
 
 ### External-agent guided ceremonies
 
-The deliberate counterpoint to leases: the Vault tab's **Agent
-accounts** section drives each agent CLI's own login ceremony on a
+**Settings → Agent accounts** runs each agent CLI's login flow on a
 **daemon-private PTY** (never registered in the agent-visible terminal
 registry), for owners who keep those credentials on-box. A shared
 provider-parameterized core (`auth_ceremony.rs`) carries the state

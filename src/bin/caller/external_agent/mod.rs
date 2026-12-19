@@ -490,11 +490,11 @@ pub(crate) fn backend_auth_failure_copy(
 ) -> String {
     if credential_file_missing == Some(true) {
         format!(
-            "{display_name} has no credentials on this daemon — sign in from the Vault tab, \
+            "{display_name} has no credentials on this daemon — sign in under Settings → Agent accounts, \
              or renew its vault lease"
         )
     } else {
-        format!("{display_name} is signed out — sign in from the Vault tab")
+        format!("{display_name} is signed out — sign in under Settings → Agent accounts")
     }
 }
 
@@ -2953,17 +2953,17 @@ mod tests {
         // credential file exists or is out of stat's reach…
         assert_eq!(
             backend_auth_failure_copy("Codex", Some(false)),
-            "Codex is signed out — sign in from the Vault tab"
+            "Codex is signed out — sign in under Settings → Agent accounts"
         );
         assert_eq!(
             backend_auth_failure_copy("Claude Code", None),
-            "Claude Code is signed out — sign in from the Vault tab"
+            "Claude Code is signed out — sign in under Settings → Agent accounts"
         );
         // …and the sharper credential-file-missing flavor when the probe
         // proves absence (the 2026-08-07T00:00Z nightly's actual state).
         assert_eq!(
             backend_auth_failure_copy("Codex", Some(true)),
-            "Codex has no credentials on this daemon — sign in from the Vault tab, or renew \
+            "Codex has no credentials on this daemon — sign in under Settings → Agent accounts, or renew \
              its vault lease"
         );
     }
@@ -3148,7 +3148,7 @@ mod tests {
     }
 
     /// The dashboard contract for the finish-setup lane: the availability
-    /// wire row carries `login_incomplete`, and the Vault card fragment
+    /// wire row carries `login_incomplete`, and the agent sign-in card fragment
     /// consumes it with the finish-setup affordance (needle-pinned so a
     /// fragment rewrite that drops the state fails here instead of
     /// shipping as drift).
@@ -3193,11 +3193,11 @@ mod tests {
         let vault_fragment = include_str!("../../../../static/app/32-vault-custody.js");
         assert!(
             vault_fragment.contains("login_incomplete"),
-            "the Vault card must consume the availability row's login_incomplete field"
+            "the agent sign-in card must consume the availability row's login_incomplete field"
         );
         assert!(
             vault_fragment.contains("Sign-in incomplete"),
-            "the Vault card must render the partial state"
+            "the agent sign-in card must render the partial state"
         );
         assert!(
             vault_fragment.contains("Finish setup"),
@@ -3641,7 +3641,7 @@ mod tests {
     /// The sign-in cards' machine pre-flight consumes GET
     /// /api/external-agents (`backend_availability_json` above): a
     /// backend the daemon reports `installed: false` renders as the
-    /// muted not-installed card whose copy names the CLI looked for,
+    /// not-installed card whose copy names the CLI looked for,
     /// instead of a Start button that can only fail after the click.
     /// Pin the SPA wiring by needle (the artifact-scan pattern).
     #[test]
@@ -3651,7 +3651,7 @@ mod tests {
             "function agentSigninMissingAvailability",
             "installed === false",
             "agent-signin-missing",
-            "was not found on the daemon host",
+            "on this computer to sign in.",
         ] {
             assert!(
                 app.contains(needle),
@@ -3662,10 +3662,10 @@ mod tests {
 
     /// The mid-run install-detection lanes (card 01KZDRNRNX): a backend
     /// CLI installed after daemon boot must ungrey the AGENT picker and
-    /// unmute its Vault sign-in card without a restart. Pin the SPA
+    /// enable its Settings sign-in card without a restart. Pin the SPA
     /// wiring by needle: the shared applier both fresh-rows sources
     /// funnel through (the fetch and the daemon's change broadcast),
-    /// the two explicit re-probe triggers (picker open, Vault tab
+    /// the two explicit re-probe triggers (picker open, Agent accounts
     /// open), the wire flag the daemon's bounded-TTL cache honors, and
     /// the PATH-inheritance hint reaching both render surfaces.
     #[test]
@@ -3673,7 +3673,7 @@ mod tests {
         let app = include_str!("../../../../static/app.html");
         for needle in [
             // One applier for every source of fresh rows; it repaints
-            // the picker and the Vault cards together.
+            // the picker and the agent sign-in cards together.
             "function applyExternalAgentAvailability(list)",
             "applyExternalAgentAvailabilityToNewSessionPicker();",
             // The daemon's installed-flip broadcast routes to it —
@@ -3691,26 +3691,26 @@ mod tests {
             );
         }
         // Both user-intent surfaces trigger the exact re-probe lane:
-        // picker open (sessions → new) and Vault tab open.
+        // picker open (sessions → new) and Agent accounts open.
         assert!(
             app.matches("refreshExternalAgentAvailability({ refresh: true })")
                 .count()
                 >= 2,
-            "picker-open and Vault-tab-open must both ride the explicit refresh lane"
+            "picker-open and account-settings-open must both ride the explicit refresh lane"
         );
     }
 
     /// The classified auth-failure surface, daemon → dashboard: the wire
     /// fields this module's classifier feeds (`authFailure` /
     /// `authFailureBackend` via the activity attention), the derived
-    /// `signed-out` display state, and the Vault routing — the per-card
-    /// deep-link anchor plus the `focusVaultAgentSignin(backendId)`
+    /// `signed-out` display state, and the Settings routing — the per-card
+    /// deep-link anchor plus the `focusSettingsAgentSignin(backendId)`
     /// resolver that maps a canonical backend id to its sign-in card
     /// through each provider spec's own `sessionKind` (derive-don't-
     /// mirror). A bundle that loses any of these strands the named
     /// state or dead-ends its button.
     #[test]
-    fn spa_signed_out_state_routes_to_the_vault_signin_card() {
+    fn spa_signed_out_state_routes_to_the_settings_signin_card() {
         let app = include_str!("../../../../static/app.html");
         for needle in [
             // The derive + display state.
@@ -3719,11 +3719,14 @@ mod tests {
             "'signed-out'",
             "⚠ Signed out",
             // The one-tap remedy on the chip.
-            "label: 'Sign in from the Vault tab'",
-            "focusVaultAgentSignin(v.authBackend",
+            "label: 'Sign in to agent'",
+            "focusSettingsAgentSignin(v.authBackend",
             // The routing: backend id → provider card via sessionKind,
             // and the per-card anchor the resolver scrolls to.
-            "function focusVaultAgentSignin(backendId)",
+            "function focusSettingsAgentSignin(backendId)",
+            "routeTo('settings', 'accounts')",
+            "panes.accounts.appendChild(accounts)",
+            "if (!agentAccountsVisible()) return;",
             ".sessionKind === backendId",
             "agent-signin-card-${provider}",
         ] {

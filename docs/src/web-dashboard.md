@@ -1409,14 +1409,19 @@ signaling and the daemon drops legacy Connect control events before the
 registry. A fleet-origin tab admitted with a one-use hosted WebSocket ticket
 does appear, labeled by its hosted lease rather than a Connect account.
 
+### Phone access
+
+Open **Access → Pair phone** on a trusted dashboard, scan the QR in the
+[iPhone or Android app](https://github.com/intendant-dev/Intendant/tree/main/mobile)
+and enter the code displayed on the phone. Use **People & Devices** to
+revoke that phone without affecting the others. The connection requires a
+direct route over Wi-Fi or a private VPN. Pairing grants full owner access.
+
 ### Vault
 
-The v2 dashboard gives credential custody its own top-level home. It reuses the
-existing **Credential vault**, **Agent accounts**, and **Custody trail**
-sections (the standalone `/access` page keeps them under Access → Advanced):
-create or unlock the client-encrypted sealed vault with a passkey or recovery
-phrase, manage provider credentials and external-agent sign-ins, fuel daemon
-sessions with time-boxed leases, and inspect lease/egress custody events.
+**Vault** holds sealed credentials, temporary leases and the custody trail.
+Use **Settings → Agent accounts** to sign in to a coding agent. The
+standalone `/access` page links there from **Advanced**.
 Secrets are decrypted only inside the verified vault worker while unlocked;
 full-credential leases may temporarily materialize a provider's native auth
 files, as described in [Credential Custody](./credential-custody.md).
@@ -1450,6 +1455,12 @@ cleanup lifetime across launch failure, cancellation, display retirement, and
 explicit close.
 
 ### Settings
+
+**Agent accounts** (`#settings/accounts`) lets you sign in to Claude Code,
+Codex and Kimi Code on this computer. A signed-out session links directly
+to its agent. Use **Models & API keys** for provider keys and default agent
+settings. **Computer use** has its own section for display and input options.
+Sign-in and API key changes each have their own controls.
 
 The configuration panel for the current session: API keys, external-agent
 backend settings, computer-use/provider options, presence, transcription,

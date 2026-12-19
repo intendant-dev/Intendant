@@ -414,7 +414,7 @@ impl KimiCodeAgent {
     /// writes both the credential and the managed provider entries in
     /// `config.toml`, and `ensureReady` kills every prompts call until a
     /// provider exists. When a credential already exists (signed in but
-    /// unonboarded — the incident state) the remedy is the Vault card's
+    /// unonboarded — the incident state) the remedy is the agent sign-in card's
     /// Finish setup, which re-runs the sign-in ceremony non-interactively
     /// on the existing credential; otherwise it is a plain sign-in. Any
     /// other error passes through untouched.
@@ -428,12 +428,12 @@ impl KimiCodeAgent {
             .is_some_and(|home| home.join("credentials").join("kimi-code.json").is_file());
         let remedy = if signed_in {
             "Kimi is signed in on this machine, but onboarding never finished: its config.toml \
-             has no provider entries, which kimi's own login normally writes. Open the Vault \
-             tab's Kimi card and use \"Finish setup\" — it completes onboarding on the existing \
+             has no provider entries, which kimi's own login normally writes. Open Settings → Agent accounts → Kimi Code \
+             and use \"Finish setup\" — it completes onboarding on the existing \
              sign-in, usually without any browser step."
         } else {
             "Kimi has no provider configured on this machine because it is not signed in. Sign \
-             in from the Vault tab's Kimi card; the sign-in completes onboarding."
+             in under Settings → Agent accounts → Kimi Code to finish setup."
         };
         let base = match &error {
             CallerError::ExternalAgent(message) => message.clone(),
@@ -3325,10 +3325,13 @@ mod tests {
         let remediated = agent.onboarding_remediated(incident()).to_string();
         assert!(remediated.contains("code 40110"), "{remediated}");
         assert!(remediated.contains("not signed in"), "{remediated}");
-        assert!(remediated.contains("Vault tab"), "{remediated}");
+        assert!(
+            remediated.contains("Settings → Agent accounts"),
+            "{remediated}"
+        );
 
         // The incident state — credential present, no providers: the
-        // remedy is the Vault card's Finish setup completion lane.
+        // remedy is the agent sign-in card's Finish setup completion lane.
         fs::create_dir_all(primary.path().join("credentials")).unwrap();
         fs::write(
             primary.path().join("credentials").join("kimi-code.json"),

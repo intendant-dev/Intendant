@@ -1615,7 +1615,7 @@ function deriveSessionActivity(activity, nowSec = Date.now() / 1000) {
   const since = Number(activity.sinceEpoch) || 0;
   // The classified backend auth failure (wire `authFailure` +
   // `authFailureBackend`): the daemon publishes the ONE named honest
-  // state ("Codex is signed out — sign in from the Vault tab") when the
+  // state ("Codex is signed out — sign in under Settings → Agent accounts") when the
   // backend's own failure lines are auth-shaped, and the hub's sticky
   // fold clears it only once the backend demonstrably streams again —
   // so whenever the field is present, `signed-out` outranks the quiet
@@ -2012,7 +2012,7 @@ const VITALS_SYMBOLS = {
       }
       if (v.state === 'signed-out') {
         return [
-          v.authFailure || 'This agent’s backend is signed out — sign in from the Vault tab.',
+          v.authFailure || 'This agent’s backend is signed out — sign in under Settings → Agent accounts.',
           'The raw failure lines are in the session log; nothing will work until the account is signed in again (or its vault lease renewed).',
         ];
       }
@@ -2028,18 +2028,18 @@ const VITALS_SYMBOLS = {
           ? `A background task died with ${v.diedCause} — re-run is one tap away`
           : `${v.diedCount} background tasks died with ${v.diedCause} — re-run is one tap away`;
       }
-      if (v.state === 'signed-out') return v.authFailure || 'Backend signed out — sign in from the Vault tab';
+      if (v.state === 'signed-out') return v.authFailure || 'Backend signed out — sign in under Settings → Agent accounts';
       return '';
     },
     // The one-tap re-run: an OWNER action that asks the session (a
     // normal follow-up through the existing lane) — the daemon never
     // re-executes a died command itself. The signed-out state's one tap
-    // routes to the Vault sign-in card instead (the classified remedy).
+    // routes to the Settings sign-in card instead (the classified remedy).
     action: (v, sessionId) => {
       if (v.state === 'signed-out') {
         return {
-          label: 'Sign in from the Vault tab',
-          run: () => focusVaultAgentSignin(v.authBackend || undefined),
+          label: 'Sign in to agent',
+          run: () => focusSettingsAgentSignin(v.authBackend || undefined),
         };
       }
       if (v.state !== 'died-tasks' || !(v.diedTasks || []).length) return null;

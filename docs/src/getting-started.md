@@ -134,7 +134,7 @@ What happens next is the whole story in four steps:
    and when external coding agents are already signed in, it leads with a
    *"…ready to work"* headline instead of a blocker. Grant a time-boxed
    API-key lease (or relay provider calls through your browser), configure a
-   local key, sign an external agent into its subscription from the Vault tab,
+   local key, sign in under **Settings → Agent accounts**,
    or run `intendant auth chatgpt login` for Intendant Native.
    API-key and native ChatGPT leases are memory-only, but this is not a blanket
    disk guarantee: `.env` and the optional private native ChatGPT login store

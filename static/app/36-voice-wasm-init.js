@@ -573,7 +573,7 @@ async function main() {
     if (d.event === 'external_agents_changed') {
       // An availability re-probe on the daemon observed an installed
       // flip (a backend CLI appeared or vanished mid-run): apply the
-      // fresh rows so the AGENT picker and the Vault sign-in cards
+      // fresh rows so the AGENT picker and the Settings sign-in cards
       // repaint on every open dashboard without any user action.
       serverMsgStep(d, 'external_agents_changed', () => applyExternalAgentAvailability(d.agents));
       return;

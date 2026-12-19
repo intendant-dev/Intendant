@@ -62,7 +62,7 @@ document.querySelectorAll('#activity-subtabs .subtab-btn[data-activity-tab]').fo
 const VALID_TABS = ['activity', 'stats', 'terminal', 'displays', 'station', 'sessions', 'files', 'access', 'vault', 'debug', 'settings', 'agenda', 'memory', 'plugins'];
 const VALID_ACTIVITY_SUBTABS = ['log', 'context', 'managed', 'changes', 'control'];
 const VALID_TERM_SUBTABS = ['shell'];
-const VALID_SETTINGS_SUBTABS = ['account', 'agent', 'network', 'debug', 'autonomy', 'security', 'providers', 'presence', 'advanced', 'appearance'];
+const VALID_SETTINGS_SUBTABS = ['accounts', 'computer', 'account', 'agent', 'network', 'debug', 'autonomy', 'security', 'providers', 'presence', 'advanced', 'appearance'];
 // ui-v2 (design-overhaul) remaps the three legacy Settings sub-tabs onto
 // the four design sections — and back when the flag is off — so both
 // generations of deep link keep landing somewhere sensible. 'network'
@@ -313,6 +313,9 @@ function switchTab(tabId) {
     renderFilesStagedUploads();
     refreshFilesStagedUploads();
   }
+  if (tabId === 'settings' && activeSettingsSubtab === 'accounts') {
+    refreshAgentAccounts();
+  }
   if (tabId === 'settings' && !settingsLoaded) {
     loadSettings();
   }
@@ -327,11 +330,6 @@ function switchTab(tabId) {
     // the pane repaints once so lease countdowns are fresh — the renderer
     // itself kicks the lease + custody refreshes.
     paneDeferredRenders.delete('vault');
-    // Explicit availability re-probe at the moment of user intent: a
-    // backend CLI installed since the boot-time probe unmutes its
-    // sign-in card when the refreshed rows land (the applier repaints
-    // this section).
-    refreshExternalAgentAvailability({ refresh: true });
     renderAccessVaultSection();
   }
   if (tabId === 'access') {
@@ -616,9 +614,9 @@ window.openNewSessionFromPrompt = openNewSessionFromPrompt;
 const SETTINGS_SUBTAB_KEY = 'intendant_settings_subtab';
 const ACCESS_SUBTAB_KEY = 'intendant_access_subtab';
 let activeSettingsSubtab =
-  normalizeSettingsSubtab(localStorage.getItem(SETTINGS_SUBTAB_KEY) || 'account');
+  normalizeSettingsSubtab(localStorage.getItem(SETTINGS_SUBTAB_KEY) || 'accounts');
 if (activeSettingsSubtab === 'network') {
-  activeSettingsSubtab = 'account';
+  activeSettingsSubtab = 'accounts';
   localStorage.setItem(SETTINGS_SUBTAB_KEY, activeSettingsSubtab);
 }
 let activeAccessSubtab =
@@ -690,18 +688,14 @@ function focusSettingsApiKeys() {
 }
 window.focusSettingsApiKeys = focusSettingsApiKeys;
 
-// Deep link to the Vault tab's "Agent accounts — this daemon" section —
-// the unfueled notices' other remediation ("Sign in an agent"): signing a
-// coding-agent CLI into its subscription account is a first-class
-// alternative to adding a provider API key. Bridged onto window like
-// focusSettingsApiKeys, for inline handlers and the validate harness.
+// Deep links from signed-out sessions and setup notices share one destination.
 // `backendId` (optional) is the daemon's canonical backend id ("codex",
 // "claude-code", "kimi") — resolved to the matching sign-in card via
 // each provider spec's own `sessionKind` (derive-don't-mirror; the
 // signed-out attention state passes `authFailureBackend` through here).
 // Unknown/absent ids keep the section-head landing.
-function focusVaultAgentSignin(backendId) {
-  routeTo('vault');
+function focusSettingsAgentSignin(backendId) {
+  routeTo('settings', 'accounts');
   requestAnimationFrame(() => {
     // Resolve inside the rAF: the pane is display:none until switchTab
     // runs, and the cards rebuild on every render.
@@ -715,23 +709,16 @@ function focusVaultAgentSignin(backendId) {
         return;
       }
     }
-    // Scroll to the section head so its title stays visible (the head is
-    // the sign-in mount's previous sibling after the ui-v2 adoption).
-    const section = document.getElementById('agent-signin-section');
-    const head = section?.previousElementSibling;
-    const target = head?.classList?.contains('acc-section-head') ? head : section;
+    const target = document.getElementById('settings-accounts-heading');
     if (target?.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 }
-window.focusVaultAgentSignin = focusVaultAgentSignin;
+window.focusSettingsAgentSignin = focusSettingsAgentSignin;
+window.focusVaultAgentSignin = focusSettingsAgentSignin; // Older dashboard integrations.
 
 // Apply the remembered sub-tab on initial render, before anything
 // else toggles the default.
 function applyInitialSettingsSubtab() {
-  if (activeSettingsSubtab === 'account') {
-    updateSettingsSaveRow();
-    return;
-  }
   document.querySelectorAll('#tab-settings .subtab-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.settingsTab === activeSettingsSubtab);
   });
@@ -753,10 +740,11 @@ function updateSettingsSaveRow() {
   if (!row) return;
   // The batch-saved /api/settings fields live in the Security, Providers
   // & models, and Presence & voice sections; Autonomy is live-apply and
-  // Account & advanced is read-only.
+  // Diagnostics is read-only. Agent sign-ins are immediate.
   const visible = activeSettingsSubtab === 'providers'
     || activeSettingsSubtab === 'presence'
-    || activeSettingsSubtab === 'security';
+    || activeSettingsSubtab === 'security'
+    || activeSettingsSubtab === 'computer';
   row.style.display = visible ? '' : 'none';
 }
 

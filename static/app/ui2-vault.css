@@ -597,8 +597,7 @@ html.ui-v2 .ui2-vault-moved-go {
 html.ui-v2 .ui2-vault-moved-go:hover { background: var(--surface-2); border-color: var(--iris); }
 
 /* ── Agent sign-in ceremony cards (#agent-signin-section) ──
-   One card per provider (Claude, Codex, Kimi) in their own mount between the
-   vault and the custody trail, so they work with the vault locked,
+   One card per provider (Claude, Codex, Kimi) in Settings → Agent accounts, so they work with the vault locked,
    absent, or never created. Mirrors the vault section's treatment
    (card unwrap, eyebrow status lines, pill chips, row cards, control
    buttons) with the same tokens; everything is tap-first — no
@@ -615,8 +614,17 @@ html.ui-v2 #agent-signin-section .agent-signin + .agent-signin {
 /* Not-installed pre-flight: the card stays visible but reads muted —
    its copy names the CLI the daemon looked for, and nothing renders to
    click until it exists. */
-html.ui-v2 #agent-signin-section .agent-signin.agent-signin-missing {
-  opacity: .55;
+html.ui-v2 #agent-signin-section .agent-signin-path {
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+html.ui-v2 #agent-signin-section .agent-signin-path summary {
+  color: var(--iris-2);
+  cursor: pointer;
+}
+html.ui-v2 #agent-signin-section .agent-signin-path[open] summary {
+  margin-bottom: 8px;
 }
 html.ui-v2 #agent-signin-section .vault-card {
   border: 0;

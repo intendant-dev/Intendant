@@ -5471,7 +5471,7 @@ mod tests {
             "effort",
             "backgroundTasks",
             // The classified backend auth-failure attention (the named
-            // "signed out — sign in from the Vault tab" state).
+            // "signed out — sign in under Settings → Agent accounts" state).
             "authFailure",
             "authFailureBackend",
             "model",

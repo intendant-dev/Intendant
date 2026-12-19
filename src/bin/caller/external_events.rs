@@ -333,7 +333,7 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
     // `TurnFailed`; permanent after real work → the completion shape.
     let mut pending_fatal_round_error: Option<FatalRoundError> = None;
     // Classify-once latch for the backend auth-failure family (the named
-    // "signed out — sign in from the Vault tab" state): a 401 reconnect
+    // "signed out — sign in under Settings → Agent accounts" state): a 401 reconnect
     // storm spans many Log/BackendError events but the honest state is
     // published exactly once per round; the latched copy also names the
     // round outcome when the fatal cause is auth-shaped.
@@ -1690,7 +1690,7 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                 // to the ONE named honest state — emitted once per round,
                 // and it becomes the round's cause instead of the raw
                 // provider refusal, so the terminal reads "Codex is
-                // signed out — sign in from the Vault tab" rather than a
+                // signed out — sign in under Settings → Agent accounts" rather than a
                 // reconnect-counter line. The raw content is already in
                 // the log rows above.
                 if event_is_primary && external_agent::backend_auth_failure_line(&message) {
@@ -3857,7 +3857,7 @@ mod tests {
             } => {
                 assert_eq!(turns_in_round, 0);
                 assert_eq!(
-                    reason, "Codex is signed out — sign in from the Vault tab",
+                    reason, "Codex is signed out — sign in under Settings → Agent accounts",
                     "the round's cause is the named honest state"
                 );
             }
