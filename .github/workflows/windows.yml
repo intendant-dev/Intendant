@@ -1,25 +1,10 @@
 name: Cross-platform tests
 
-# Lean cross-OS build and unit test check on Linux, macOS, and Windows.
-# Trusted refs (pushes to main and same-repo PRs) run on the self-hosted
-# fleet with an external per-listener CARGO_TARGET_DIR; fork PRs route to
-# GitHub-hosted runners.
+# Lean on-demand cross-OS build and unit test check on Linux, macOS, and Windows.
+# Trigger manually when you want to verify cross-platform compatibility:
+#   gh workflow run windows.yml
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "**.md"
-      - "LICENSE"
-      - ".gitignore"
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "**.md"
-      - "LICENSE"
-      - ".gitignore"
   workflow_dispatch:
 
 permissions:

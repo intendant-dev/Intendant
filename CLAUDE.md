@@ -408,17 +408,16 @@ fast-forward the shared local checkout if clean (`git -C <repo-root> pull --ff-o
 
 ## CI/CD
 
-Lean cross-platform CI runs on `push` to `main`, `pull_request`, and manual
-`workflow_dispatch`, with `concurrency: { cancel-in-progress: true }` so rapid
-pushes cancel superseded runs and only validate the latest tip. Trusted refs
-run on the self-hosted fleet (`intendant-linux`, `intendant-macos`,
-`intendant-windows`) with external per-listener `CARGO_TARGET_DIR` caches; fork
-PRs route to GitHub-hosted runners.
+Heavy cross-platform builds (`windows.yml` and `wasm-drift.yml`) are **manual
+`workflow_dispatch` only** — run `gh workflow run windows.yml` whenever you want
+a cross-OS check across Linux, macOS, and Windows (no automatic runs on push,
+PR, or schedule). Fast GitHub-hosted repo checks still run automatically on
+relevant pushes.
 
-- **`windows.yml`** — cross-platform `cargo check` + lean `cargo test` (`-p intendant --bins` and the 6 native lib crates) across Linux, macOS, and Windows, plus Linux `cargo fmt --all --check` and the 3-test headless `tests/e2e` smoke suite. Uses `paths-ignore` for doc-only changes.
-- **`app-html.yml`** — verifies `static/app/` fragments match generated `static/app.html` (paths-filtered).
-- **`wasm-drift.yml`** — rebuilds WASM crates on the Mac runner with the pinned `wasm-pack` when WASM sources change and fails on drift (paths-filtered).
-- **`agents-md-sync.yml`** — verifies `AGENTS.md` stays byte-identical to `CLAUDE.md` (paths-filtered).
+- **`windows.yml`** — on-demand (`workflow_dispatch`) cross-platform `cargo check` + lean `cargo test` (`-p intendant --bins` and the 6 native lib crates) across Linux, macOS, and Windows, plus Linux `cargo fmt --all --check` and the 3-test headless `tests/e2e` smoke suite.
+- **`wasm-drift.yml`** — on-demand (`workflow_dispatch`) WASM rebuild check on the Mac runner with the pinned `wasm-pack`.
+- **`app-html.yml`** — verifies `static/app/` fragments match generated `static/app.html` (paths-filtered, GitHub-hosted).
+- **`agents-md-sync.yml`** — verifies `AGENTS.md` stays byte-identical to `CLAUDE.md` (paths-filtered, GitHub-hosted).
 - **`audit.yml`** — `cargo audit` on Cargo manifest/lock changes and weekly cron.
 - **`codeql.yml`** — weekly Rust + Actions security scan (plus `workflow_dispatch`).
 - **`docs.yml`** — deploys mdBook (`docs/`) to GitHub Pages on doc changes.

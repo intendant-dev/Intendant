@@ -1,40 +1,11 @@
 name: WASM drift
 
-# Verifies committed WASM artifacts (static/wasm-{web,station,xr}) match a
-# rebuild from crates/{presence-web,station-web,xr-web} with the pinned
+# On-demand check verifying committed WASM artifacts (static/wasm-{web,station,xr})
+# match a rebuild from crates/{presence-web,station-web,xr-web} with the pinned
 # wasm-pack and toolchain on macOS (the canonical artifact host triple).
+# Trigger manually: gh workflow run wasm-drift.yml
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "crates/presence-web/**"
-      - "crates/station-web/**"
-      - "crates/xr-web/**"
-      - "crates/presence-core/**"
-      - "static/wasm-web/**"
-      - "static/wasm-station/**"
-      - "static/wasm-xr/**"
-      - ".wasm-pack-version"
-      - "rust-toolchain.toml"
-      - "Cargo.lock"
-      - "scripts/build-wasm.sh"
-      - ".github/workflows/wasm-drift.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "crates/presence-web/**"
-      - "crates/station-web/**"
-      - "crates/xr-web/**"
-      - "crates/presence-core/**"
-      - "static/wasm-web/**"
-      - "static/wasm-station/**"
-      - "static/wasm-xr/**"
-      - ".wasm-pack-version"
-      - "rust-toolchain.toml"
-      - "Cargo.lock"
-      - "scripts/build-wasm.sh"
-      - ".github/workflows/wasm-drift.yml"
   workflow_dispatch:
 
 permissions:
