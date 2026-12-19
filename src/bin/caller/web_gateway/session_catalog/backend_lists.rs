@@ -265,7 +265,15 @@ pub(crate) fn process_codex_session_list_prefix(
     }
 }
 
+/// Skip full-file token-count scans above 64 MiB: the bounded tail read right
+/// after this call still extracts the latest token_count usage without reading
+/// multi-GB runaway rollouts from byte 0 on every session-list refresh.
+const CODEX_FULL_TOKEN_SCAN_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
 pub(crate) fn process_codex_token_counts_full(path: &Path, acc: &mut CodexSessionListAccumulator) {
+    if file_size(path) > CODEX_FULL_TOKEN_SCAN_MAX_BYTES {
+        return;
+    }
     let Ok(file) = std::fs::File::open(path) else {
         return;
     };
