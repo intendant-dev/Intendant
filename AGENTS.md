@@ -390,119 +390,37 @@ Never rewrite git history unless the user explicitly asks for it. This includes
 `git rebase`, `git commit --amend`, force-pushes, and rewriting already reported
 commits on a feature branch.
 
-**Landing goes through the merge queue.** `main` is ruleset-protected on
-`github.com/intendant-dev/Intendant`: direct pushes are rejected for everyone, and
-every landing is a PR that GitHub's merge queue validates (speculatively, against
-`main` + everything queued ahead) and merges in order. The ritual from an agent
-worktree:
+**Landing directly to `main`.** `main` blocks force-pushes and branch deletion,
+with no merge queue or PR gate. Parallel agents work in isolated git worktrees
+and land directly to `origin/main` once verified:
 
 ```bash
-git push origin <worktree-branch>
-gh pr create --fill --head <worktree-branch>
-gh pr merge --merge --auto        # enters the merge queue; merges when checks pass
+git fetch origin
+git merge origin/main             # resolve any conflicts in your worktree
+cargo check -p intendant --bins   # verify merged tree compiles (catches semantic conflicts)
+git push origin HEAD:main
 ```
 
-Do not merge `main` into your branch just to "keep up" before landing — the queue
-validates your PR against the future main for you; merge main into your worktree
-only when you actually need newer code to build on. Still run the local battery
-(`cargo test -p intendant --bins`, the library-crate tests,
-`cargo clippy --workspace -- -D warnings`, and relevant `tests/skills/` smokes) before
-queueing: the queue gate is the deterministic subset, not the full battery, and a
-red queue entry wastes everyone's cycle time. Never bypass the ruleset; if the
-queue itself is wedged, that is an operator (org-owner) decision.
-
-**Land small, land immediately.** This main takes hundreds of commits a month
-from concurrent agents; every hour a green change sits unqueued is another
-chance main moves under it (a real one-PR landing ate three conflict
-reconciles this way, and two sessions once wrote the same fix in parallel
-because neither had landed it). So: an independent fix ships as its own PR
-the moment it's green — never held back to ride a batch. Two habits make the
-collisions cheap:
-
-- **Open a draft PR when you start, not when you finish** (`gh pr create
-  --draft --fill`, then `gh pr ready` once green). Drafts are the fleet's
-  files-in-flight signal — before touching hot files, check what's already
-  in motion: `gh pr list --state open --json number,title,headRefName,isDraft,files`.
-- **Auto-merge can silently disarm** (check failure, queue ejection) — after
-  every conflict-resolution push or flake rerun, re-run
-  `gh pr merge <n> --merge --auto` and confirm `autoMergeRequest` is set
-  again. But **disarm is NOT a reliable conflict signal**: a pre-queue PR
-  that goes `CONFLICTING`/`DIRTY` under a moving main can keep auto-merge
-  ARMED and park forever (observed live, PR #293 2026-07-13) — any
-  landing watcher must query `mergeable` + `mergeStateStatus` directly and
-  treat `CONFLICTING`/`DIRTY` as terminal. While the PR sits IN the queue,
-  `autoMergeRequest` nulling and `mergeStateStatus: UNKNOWN` are normal;
-  only `state` (`MERGED`/`CLOSED`) is terminal. A queued branch is frozen —
-  pushes are rejected until the entry merges or is dequeued.
-
-After arming auto-merge, confirm the PR actually **enters the queue** once its
-checks go green (GraphQL `pullRequest.mergeQueueEntry`). Known stall: a job
-that dies mid-run (runner lost communication) and auto-recovers in place can
-leave its per-commit **check run** stuck at `failure` while the workflow run
-shows success — auto-merge reads the check run and waits forever. Detect it by
-comparing `gh pr checks` against `gh run view`; remedy with
-`gh run rerun --job <id>` to mint a fresh check run. Treat any
-"green run, armed auto-merge, still not queued after ~5 minutes" as this
-class of stall, not as normal latency.
-
-**Post-landing: fast-forward the shared mirror.** The queue owns origin/main;
-nothing updates the repo root's local `main` anymore. After your PR merges, run
-`git -C <repo-root> pull --ff-only` (and `git merge --ff-only origin/main` in
-your own worktree). External harnesses' worktree spawns and any session launched
-from the repo root branch from local main's HEAD — a stale mirror silently bases
-them on pre-landing code. (Intendant's own sub-agent and fission worktrees
-branch from the parent checkout's `HEAD` — `worktree::create` base `"HEAD"` —
-so they follow the parent: safe when the parent runs in its own worktree, but a
-session whose project root is the repo root spawns children off the mirror's
-HEAD like any other root-based path.) Before basing
-new work on `main` — a fresh worktree, a root-checkout session — fetch and
-compare first: landings from other machines can stale the mirror between your
-own. If the fast-forward fails (dirty root checkout, ref lock), report it and
-move on; never force it and never resolve the root checkout's state yourself.
+If another agent pushed first, GitHub rejects the push as non-fast-forward —
+re-fetch, merge `origin/main`, re-verify, and push again. After landing,
+fast-forward the shared local checkout if clean (`git -C <repo-root> pull --ff-only`).
 
 ## CI/CD
 
-GitHub Actions on PR to `main` and — for the required checks — on every
-`merge_group`. The required-check workflows run **unfiltered on `pull_request`
-and `merge_group`**: GitHub only lets a PR enter the merge queue after its own
-required checks pass, so a paths-skipped required check blocks queue entry
-(and on the group side wedges the entry at "Expected"). The heavy workflow
-(`windows.yml`) has **no push trigger at all** — a push-to-main run would
-revalidate the identical tree the merge group just validated, and the
-external per-listener build caches stay warm from the constant PR + group
-flow. The remaining push triggers (repo-integrity, app.html, audit, CodeQL,
-docs deploy) are cheap and paths-filtered; release automation is tag/manual
-only.
+Lean cross-platform CI runs on `push` to `main`, `pull_request`, and manual
+`workflow_dispatch`, with `concurrency: { cancel-in-progress: true }` so rapid
+pushes cancel superseded runs and only validate the latest tip. Trusted refs
+run on the self-hosted fleet (`intendant-linux`, `intendant-macos`,
+`intendant-windows`) with external per-listener `CARGO_TARGET_DIR` caches; fork
+PRs route to GitHub-hosted runners.
 
-Trusted refs (pushes, merge-queue refs, same-repo PRs) run on the
-**self-hosted fleet** (`dell-206` = `intendant-linux`, `macbook-a` =
-`intendant-macos`, `samsung-win` = `intendant-windows`) with build state
-in **external per-listener cargo target caches** (`CARGO_TARGET_DIR`
-under the runner account's `~/.cache/intendant-ci/`, keyed by `rustc -V`
-— checkout's `git clean -ffdx` wipes an in-workspace `target/` every
-job, so warmth can only live outside it) — warm gate runs are minutes,
-not half-hours.
-**Fork PRs route to GitHub-hosted runners instead** (dynamic `runs-on`;
-`matrix.os` doubles as the hosted label): external code never executes on
-our hardware, yet its required checks really run. Fork-PR workflows also
-need maintainer approval before anything runs (all outside collaborators,
-not just first-timers). All three platforms' runners run as dedicated
-non-admin `ci` users (the Mac via the `scripts/ci` service-account kit —
-`_intendant-ci`: hidden role account, LaunchDaemon listeners, job hooks),
-and the check *names* stay pinned to the
-`test (ubuntu-latest)`-style contexts the ruleset requires (matrix `os` is
-the name key, `runner` is the fleet placement):
-- **`windows.yml`** — cross-platform `cargo test` (all `intendant` package bins + the `intendant-core`/`intendant-custody`/`intendant-display`/`intendant-platform`/`owner-plane-core`/`owner-plane-reducer` lib crates) + the headless mock-provider e2e on Windows + macOS + Linux (catches platform-specific build breaks *and* Unix-only test/path assumptions; excludes the WASM crates). Full suites run in exactly two places: the **merge group** (all three platforms — the actual gate) and the **Linux `pull_request` leg** (the pre-queue runtime signal); the non-Linux PR legs are `cargo check` only, and there is no push trigger. The Linux leg is the **whole Linux gate**: after unit tests + e2e it runs workspace Clippy with warnings denied, the keyless smokes (session-vitals, native-goal, peer-sessions — real binaries under the mock provider), and the dashboard-boot probe (SPA booted in headless Chromium over CDP; promoted from advisory on its 40/40 soak) as tail steps reusing the same checkout and warm tree — these were smokes.yml's jobs until 2026-07-11. Every leg builds with debuginfo off (`CARGO_PROFILE_DEV_DEBUG=0`; repro locally with default debuginfo when a CI backtrace is too thin). Jobs are bounded by `timeout-minutes: 60` (no per-test timeout exists under plain `cargo test`, so a single hung test otherwise holds a queue slot indefinitely). Headless-safe: needs no display or API keys. **Required check.**
-- **`app-html.yml`** — the `static/app/` fragments ↔ generated `static/app.html` regen gate. **Required check.**
-- **`wasm-drift.yml`** — the committed `static/wasm-*` artifacts ↔ their crates: rebuilds both WASM crates with the pinned wasm-pack + pinned toolchain and fails on any byte difference (build.rs's mtime staleness check is blind in a fresh checkout, so drift otherwise ships silently). Runs on the **Mac fleet leg**: wasm output is not byte-deterministic across host triples (proven live 2026-07-11), and aarch64-darwin is the canonical artifact host — regenerate wasm artifacts on macOS only. Relevance is two-tier: a GitHub-hosted classifier job gates the Mac leg — only wasm inputs (the two crates, `presence-core`, the artifacts, `Cargo.lock`, the pins, `scripts/build-wasm.sh`, the workflow itself) trigger the rebuild, and everything else skips without occupying a Mac slot; the in-job check is retained as the fail-open backstop (a classifier failure runs the Mac leg, which decides locally). **Required check.**
-- **`agents-md-sync.yml`** — repo integrity: CLAUDE.md ↔ AGENTS.md byte-parity + actionlint over the workflow files (fleet runner labels are declared in `.github/actionlint.yaml`; shellcheck/pyflakes passes await their own baseline pass). **Required check.**
-- **`audit.yml`** — `cargo audit` on push/PR plus a weekly cron (Mondays 08:00 UTC). Advisory only — new upstream advisories must not block unrelated landings.
-- **`codeql.yml`** — build-free Rust + Actions analysis on relevant `main` pushes and a weekly cron (Mondays 09:00 UTC). Advisory and GitHub-hosted; never a merge-queue requirement.
-- **`docs.yml`** — mdBook (`docs/`) deploy to GitHub Pages on push to `main`.
-- **`release.yml`** — release lane on `v*` tags or manual dispatch: macOS app build/sign/notarize/publish, standalone Linux worker binaries (x86_64 + aarch64, the Codex Cloud `INTENDANT_CLOUD_BINARY_URL` fast path, built on hosted runners), and transparency-log hash submission covering every asset. Tag releases fail closed without signing credentials; a manual credential-less run emits an explicitly `-unsigned-dev` dry-run artifact. Not a merge-queue requirement.
+- **`windows.yml`** — cross-platform `cargo check` + lean `cargo test` (`-p intendant --bins` and the 6 native lib crates) across Linux, macOS, and Windows, plus Linux `cargo fmt --all --check` and the 3-test headless `tests/e2e` smoke suite. Uses `paths-ignore` for doc-only changes.
+- **`app-html.yml`** — verifies `static/app/` fragments match generated `static/app.html` (paths-filtered).
+- **`wasm-drift.yml`** — rebuilds WASM crates on the Mac runner with the pinned `wasm-pack` when WASM sources change and fails on drift (paths-filtered).
+- **`agents-md-sync.yml`** — verifies `AGENTS.md` stays byte-identical to `CLAUDE.md` (paths-filtered).
+- **`audit.yml`** — `cargo audit` on Cargo manifest/lock changes and weekly cron.
+- **`codeql.yml`** — weekly Rust + Actions security scan (plus `workflow_dispatch`).
+- **`docs.yml`** — deploys mdBook (`docs/`) to GitHub Pages on doc changes.
+- **`release.yml`** — release packaging/signing/transparency-log lane on `v*` tags or manual dispatch.
 
-The `tests/skills/` scenarios that need real API calls or a display (the live
-haiku claude-code-e2e, browser/Station probes, the peer smoke's `--browser` leg)
-stay out of CI and run on operator hardware as the post-landing battery. Run
-the keyless test and Clippy battery in “Build, Run, Test” locally before
-committing.
+Real-LLM / display E2E briefs under `tests/skills/` stay out of CI and run on operator hardware when needed.
