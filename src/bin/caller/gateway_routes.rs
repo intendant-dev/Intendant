@@ -392,6 +392,7 @@ pub(crate) enum RouteHandlerId {
     CustomDomainPasskey,
     HostedControlWsTicket,
     HostedControlManagement,
+    PhonePairing,
     /// Shared by the user-client-grants / grants-update pair (one legacy
     /// arm served both paths).
     AccessIamGrants,
@@ -2595,6 +2596,14 @@ pub(crate) static ROUTES: &[Route] = &[
         BodyPolicy::Default,
         RouteHandlerId::HostedControlManagement,
         "Decide requests, revoke leases, change policy, mark hosted-eligible sessions, act on certificate evidence, or manage custom-domain passkeys",
+    ),
+    op_route(
+        RouteMethod::Post,
+        PathPattern::Exact("/api/access/phone"),
+        PeerOperation::AccessManage,
+        BodyPolicy::Default,
+        RouteHandlerId::PhonePairing,
+        "Start, cancel or confirm a direct owner phone pairing",
     ),
     // ── Connect rendezvous administration. Status is inspect-grade but
     //    never carries the one-time claim code; revealing the code is its own

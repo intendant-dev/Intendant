@@ -956,6 +956,7 @@ mod tests {
             for (method, path) in [
                 ("GET", "/mcp"),
                 ("GET", "/api/access/overview"),
+                ("POST", "/api/access/phone"),
                 ("POST", "/api/session/session-1/delete"),
                 ("DELETE", "/api/session/session-1"),
                 ("GET", "/api/session/current"),

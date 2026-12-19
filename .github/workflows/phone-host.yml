@@ -1,0 +1,40 @@
+name: Phone host
+on:
+  push:
+    paths:
+      - "src/bin/caller/web_gateway/phone_pairing.rs"
+      - "static/app/43b-phone-pair.js"
+      - ".github/workflows/phone-host.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 50
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - run: brew install pkg-config libvpx
+      - name: Build the companion host for local testing
+        run: |
+          cargo build --config 'profile.dev.package."*".opt-level=0' --locked --bin intendant --bin intendant-runtime
+          git diff --exit-code static/app.html
+          tar -czf "$RUNNER_TEMP/phone-host.tar.gz" -C target/debug intendant intendant-runtime
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macOS-arm64-test-host
+          path: ${{ runner.temp }}/phone-host.tar.gz
+          retention-days: 3
+      - name: Check gateway, permissions and pairing
+        run: |
+          cargo test --config 'profile.dev.package."*".opt-level=0' --locked -p intendant --bins
+          cargo test --config 'profile.dev.package."*".opt-level=0' --locked -p intendant-core -p intendant-custody -p intendant-display -p intendant-platform -p owner-plane-core -p owner-plane-reducer
+          cargo test --config 'profile.dev.package."*".opt-level=0' --locked -p intendant --test e2e
+          cargo clippy --config 'profile.dev.package."*".opt-level=0' --locked --workspace -- -D warnings

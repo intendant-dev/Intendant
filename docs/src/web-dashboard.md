@@ -2291,6 +2291,7 @@ response omits the header.
 | GET | `/api/access/overview` | AccessInspect | fleet allowlist | none | Access overview for the calling principal |
 | GET | `/api/access/hosted-control` | AccessManage | own origin | none | Hosted-control policy, lease, signed-app anchor, certificate-guard, custom-domain certificate, and passkey state |
 | POST | `/api/access/hosted-control[/…]` | AccessManage | own origin | bounded | Decide requests, revoke leases, change policy, mark hosted-eligible sessions, act on certificate evidence, or manage custom-domain passkeys |
+| POST | `/api/access/phone` | AccessManage | own origin | bounded | Start, cancel or confirm a direct owner phone pairing |
 | GET | `/api/access/connect/status` | AccessInspect | fleet allowlist | none | Connect rendezvous status (discovery-link state and provenance; no claim code) |
 | GET | `/api/access/connect/claim-code` | AccessManage | fleet allowlist | none | Reveal the current one-time twelve-word claim code (unlinked daemons only) |
 | POST | `/api/access/connect/config` | AccessManage | fleet allowlist | bounded | Enable/disable the Connect client (persists to intendant.toml, applies live) |

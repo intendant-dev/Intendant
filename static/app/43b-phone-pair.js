@@ -1,0 +1,117 @@
+// A pairing belongs to this dashboard and never follows a selected peer.
+// The grant takes effect only after the phone confirms secure storage.
+(() => {
+  const el = key => document.getElementById('phone-pair-' + key);
+  const dialog = el('dialog');
+  let invite = null;
+  let timer = 0;
+  let generation = 0;
+  let confirming = false;
+
+  async function request(payload) {
+    const response = await fetch('/api/access/phone', {
+      method: 'POST', cache: 'no-store',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(data?.error || 'Check the connection to this computer.');
+    return data;
+  }
+  function reset() {
+    ++generation;
+    clearInterval(timer);
+    if (invite) request({action:'cancel', id:invite.id}).catch(() => {});
+    invite = null;
+    el('qr').width = 0;
+    el('qr').hidden = true;
+    el('code').value = '';
+    el('confirm').disabled = true;
+  }
+  function fail(message) {
+    reset();
+    el('status').textContent = message;
+    el('retry').hidden = false;
+    el('confirm').hidden = true;
+  }
+  async function start(ip) {
+    reset();
+    const serial = generation;
+    el('retry').hidden = true;
+    el('confirm').hidden = false;
+    el('status').textContent = 'Preparing a private connection…';
+    el('ip').disabled = true;
+    try {
+      const data = await request({action:'start', ip});
+      if (serial !== generation) {
+        request({action:'cancel', id:data.id}).catch(() => {});
+        return;
+      }
+      invite = data;
+      el('ip').replaceChildren(...data.addresses.map(a => new Option(a, a, false, a === data.ip)));
+      el('network').hidden = data.addresses.length < 2;
+      const canvas = el('qr');
+      const scale = 6;
+      canvas.width = canvas.height = (data.rows.length + 8) * scale;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.fillStyle = '#000';
+      data.rows.forEach((row,y) => [...row].forEach((dot,x) => {
+        if (dot === '1') ctx.fillRect((x+4)*scale,(y+4)*scale,scale,scale);
+      }));
+      canvas.hidden = false;
+      const end = Date.now() + data.seconds*1000;
+      function tick() {
+        const left = Math.ceil((end - Date.now()) / 1000);
+        if (left <= 0) return fail('This code expired. Generate a new one to pair.');
+        el('status').textContent = 'Expires in ' + Math.floor(left/60) + ':' + String(left%60).padStart(2,'0');
+      }
+      tick();
+      timer = setInterval(tick, 1000);
+      el('code').focus({preventScroll:true});
+    } catch (error) {
+      if (serial === generation) fail(error.message);
+    } finally {
+      if (serial === generation || !invite) el('ip').disabled = false;
+    }
+  }
+  el('open').onclick = () => {
+    el('name').value = 'My phone';
+    el('network').hidden = true;
+    dialog.showModal();
+    start();
+  };
+  el('ip').onchange = event => start(event.target.value);
+  el('retry').onclick = () => start(el('ip').value || undefined);
+  el('cancel').onclick = () => dialog.close();
+  dialog.addEventListener('cancel', event => { if (confirming) event.preventDefault(); });
+  dialog.onclose = reset;
+  el('form').oninput = () => {
+    el('confirm').disabled = confirming || !invite || !el('form').checkValidity() || !el('name').value.trim();
+  };
+  el('form').onsubmit = async event => {
+    event.preventDefault();
+    if (confirming || !invite || el('confirm').disabled) return;
+    confirming = true;
+    clearInterval(timer);
+    const id = invite.id;
+    invite = null;
+    const name = el('name').value.trim();
+    const code = el('code').value;
+    for (const field of el('form').elements) field.disabled = true;
+    el('status').textContent = 'Connecting your phone…';
+    try {
+      await request({action:'confirm', id, name, code});
+      dialog.close();
+      showControlToast('success', 'Phone paired. Manage access in People & Devices.');
+      refreshAccessOverviewFromApi({silent:true}).catch(() => {});
+    } catch (error) {
+      fail(error.message);
+    } finally {
+      confirming = false;
+      for (const field of el('form').elements) field.disabled = false;
+      el('confirm').disabled = true;
+    }
+  };
+})();

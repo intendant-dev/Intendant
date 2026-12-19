@@ -72,6 +72,7 @@ pub(crate) use routes_peers::*;
 
 mod routes_access;
 pub(crate) use routes_access::*;
+mod phone_pairing;
 mod routes_hosted_control;
 pub(crate) use routes_hosted_control::*;
 mod routes_claude_auth;

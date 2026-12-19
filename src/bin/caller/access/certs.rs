@@ -267,6 +267,25 @@ pub fn issue_client_identity(cert_dir: &Path, label: &str) -> AccessResult<Issue
     })
 }
 
+/// A fresh identity for one phone. No shared owner key or CA signing
+/// material leaves the computer. The PKCS#12 is never staged on disk.
+pub(crate) fn issue_phone_identity(
+    cert_dir: &Path,
+    label: &str,
+) -> AccessResult<(String, Vec<u8>, String)> {
+    let ca_pem = std::fs::read_to_string(cert_dir.join(CA_CRT))?;
+    let ca_key = KeyPair::from_pem(&read_ca_key_pem(&cert_dir.join(CA_KEY))?)?;
+    let issuer = issuer_from_pem(&ca_pem, ca_key)?;
+    let (cert, key) = generate_client_cert(&issuer, label)?;
+    let password = random_password(32);
+    let bundle = build_apple_compatible_p12(&key, &cert, &[], "Intendant", &password)?;
+    Ok((
+        super::access_policy::fingerprint_der(cert.der()),
+        bundle,
+        password,
+    ))
+}
+
 /// Generate requester-side key material for peer access requests.
 ///
 /// The private key stays on the requesting daemon. The public key is sent to

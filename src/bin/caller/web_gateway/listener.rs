@@ -1459,6 +1459,7 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
         let mut relay_ingress_listener = relay_ingress_listener;
         let mut session_mcp_listener = session_mcp_listener;
         let bind_addr = listener.local_addr().ok();
+        let phone_pairing = Arc::new(phone_pairing::PhonePairing::new(bind_addr));
         let port = bind_addr.map(|a| a.port()).unwrap_or(0);
 
         if let Some(p) = tcp_advertised_port {
@@ -1653,6 +1654,7 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
             let inbound_bearer_token = inbound_bearer_token.clone();
             let worktree_inventory_cache = worktree_inventory_cache.clone();
             let access_cert_dir = access_cert_dir.clone();
+            let phone_pairing = Arc::clone(&phone_pairing);
             let hosted_control = Arc::clone(&hosted_control);
             let custom_domain = Arc::clone(&custom_domain);
             let tls_client_cert_required = tls_client_cert_required;
@@ -2141,6 +2143,7 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                             && segment_is_single_request(&head_segment),
                     );
                     let http_ctx = HttpRequestCtx {
+                        phone_pairing: Arc::clone(&phone_pairing),
                         access_cert_dir: access_cert_dir.clone(),
                         hosted_control: Arc::clone(&hosted_control),
                         custom_domain: Arc::clone(&custom_domain),

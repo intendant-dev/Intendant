@@ -10,6 +10,7 @@ use super::*;
 /// Everything plain-HTTP serving shares with the rest of the gateway,
 /// cloned once per connection at the call site.
 pub(crate) struct HttpRequestCtx {
+    pub(crate) phone_pairing: Arc<phone_pairing::PhonePairing>,
     /// Gateway-scoped access/IAM store resolved once at the transport edge.
     /// Tests inject a temp store so request authentication never consults the
     /// runner's real account.
@@ -102,6 +103,7 @@ pub(crate) async fn serve_http_request(
     gateway_ingress: GatewayIngress,
 ) {
     let HttpRequestCtx {
+        phone_pairing,
         access_cert_dir,
         hosted_control,
         custom_domain,
@@ -2436,6 +2438,17 @@ pub(crate) async fn serve_http_request(
                     fleet_cors_origin.as_deref(),
                 )
                 .await;
+            }
+            RouteHandlerId::PhonePairing => {
+                let response = phone_pairing
+                    .handle(
+                        is_tls && tls_client_cert_required && !public_lease_ingress,
+                        &http_access_context.principal,
+                        &route_body,
+                        cert_dir,
+                    )
+                    .await;
+                return write_api_response(stream, response, route.cors, None).await;
             }
             RouteHandlerId::HostedControlManagement => {
                 return handle_hosted_control_management(

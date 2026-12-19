@@ -2540,6 +2540,8 @@ function renderAccessAdminSummaries() {
   // a minute bucket re-renders them at a sane cadence.
   const minuteFp = String(Math.floor(Date.now() / 60_000));
   hostedControlRenderManagementCard();
+  document.getElementById('phone-pair-card').hidden =
+    hostedControlActive() || !avail('api_access_iam_update_grant');
 
   accessGuardedRender('access-attention',
     accessSectionFp([transportFp, overviewFp, accessPendingEnrollments.length, accessOwnDeviceFingerprint]),
