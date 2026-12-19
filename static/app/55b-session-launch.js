@@ -731,7 +731,7 @@ function newSessionAddKeysAction() {
 }
 
 function newSessionSigninAction() {
-  return { label: 'Sign in an agent', onClick: () => focusVaultAgentSignin() };
+  return { label: 'Agent accounts', onClick: () => focusVaultAgentSignin() };
 }
 
 // The unfueled remediations, as peers (the Activity empty state's pair):
@@ -744,8 +744,7 @@ function newSessionUnfueledActions() {
 // Leads with the immediate fix (the paired newSessionAddKeysAction deep
 // link lands on that card); .env and vault leases stay as secondary paths.
 const NEW_SESSION_UNFUELED_MESSAGE =
-  'No model credentials for the internal agent yet — add a key in Settings → API Keys (applies immediately, no restart). ' +
-  'A .env key on the daemon or a vault credential lease works too; external agents sign in with their own accounts.';
+  'Add an API key for the built-in agent, grant a vault lease or select a coding agent with its own account.';
 
 // ── Projectless preflight ──
 // A daemon launched outside any project reports project_root: null and has
@@ -926,8 +925,8 @@ function updateNewSessionFuelBanner() {
         // wrapper e2e (the Gemini CLI backend was retired 2026-07-03).
         // Agents render only from the /api/external-agents catalog.
         textEl.textContent = names
-          ? `Fueled — ${names} provider ${daemonFuelProviders.length === 1 ? 'API key' : 'API keys'} active for the internal agent, ready to launch.`
-          : 'Fueled — provider credentials active for the internal agent, ready to launch.';
+          ? `Built-in agent ready with ${names}.`
+          : 'Built-in agent ready.';
       }
     }
   }

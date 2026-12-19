@@ -3001,7 +3001,8 @@ function sessionVitalsCacheSegment(cache) {
   const ttl = models.find((m) => m.key === 'cache-ttl');
   if (ttl) cls += ttl.tone === 'crit' ? ' cache-expiring' : ttl.text === '✗' ? ' cache-cold' : '';
   return {
-    text: models.map((m) => m.text).join(' '),
+    text: models.map(m => m.key === 'cache-hit' ? m.factText + ' hit'
+      : m.ticking ? m.factText + ' left' : 'cold').join(' · '),
     titleLines: models.flatMap((m) => m.explainLines),
     cls,
     ticking: models.some((m) => m.ticking),
@@ -4677,12 +4678,27 @@ function applySessionVitals(raw = {}, options = {}) {
   for (const id of sessionGoalUpdateIds(sid)) {
     const meta = sessionMetadataById.get(id) || {};
     const merged = mergeSessionVitals(vitals, meta.vitals);
+    if (options.replay && meta.vitals?.activity) merged.activity = meta.vitals.activity;
     sessionMetadataById.set(id, {
       ...meta, vitals: merged,
       ...(limitsSequence !== null ? { vitalsLimitsSequence: limitsSequence } : {}),
     });
     if (sessionWindows.has(id)) {
       const win = sessionWindows.get(id);
+      // Bootstrap sends the current activity snapshot after the replayed
+      // window announcement. Only that snapshot can restore a live turn.
+      // History routinely ends at Turn started even for completed work.
+      if (win.awaitingBootstrapActivity && !options.replay && !processingLogReplay && vitals.activity) {
+        win.awaitingBootstrapActivity = false;
+        const state = vitals.activity.state;
+        const phase = ['reasoning', 'awaiting-api', 'rate-limited'].includes(state) ? 'thinking'
+          : ['tool-running', 'responding', 'stalled'].includes(state) ? 'running'
+          : state === 'idle' ? 'idle' : '';
+        if (phase && !win.ended && !win.phase.startsWith('waiting') && win.phase !== 'interrupting') {
+          if (id === resolvePromptTargetSessionId()) setPhase(phase);
+          else updateSessionWindow(id, { phase });
+        }
+      }
       renderSessionWindowVitals(win, merged);
       maybeRefreshSessionWindowActivityPill(id, win, merged);
     }

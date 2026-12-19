@@ -645,13 +645,19 @@ async function hostedControlManagementPost(path, body) {
 
 async function hostedControlRefreshManagement(force = false) {
   if (hostedControlActive()) return null;
-  if (!force && hostedControlManagement && Date.now() - hostedControlManagementFetchedAt < 15000) {
+  if (!force && hostedControlManagementFetchedAt && Date.now() - hostedControlManagementFetchedAt < 15000) {
     return hostedControlManagement;
   }
   if (hostedControlManagementInFlight) return hostedControlManagementInFlight;
   hostedControlManagementInFlight = fetch('/api/access/hosted-control', { cache: 'no-store' })
     .then(async response => {
-      if (response.status === 404) return null;
+      // An unconfigured daemon has no management endpoint. Cache that
+      // result too, or every Access repaint triggers another 404.
+      if (response.status === 404) {
+        hostedControlManagement = null;
+        hostedControlManagementFetchedAt = Date.now();
+        return null;
+      }
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || `Hosted-control state failed (${response.status})`);
       hostedControlManagement = body;

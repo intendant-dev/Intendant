@@ -8,17 +8,18 @@
 html.ui-v2 #tab-plugins { overflow-y: auto; }
 
 html.ui-v2 .plugins-wrap {
-  max-width: 860px;
+  width: 100%; min-width: 0; max-width: 1000px;
   margin: 0 auto;
-  padding: 18px 20px 40px;
+  padding: 26px 20px 40px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-html.ui-v2 .plugins-intro { color: var(--text-2); font-size: 13px; line-height: 1.5; }
+html.ui-v2 .plugins-title { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
+html.ui-v2 .plugins-intro { margin: -9px 0 7px; color: var(--text-2); font-size: 13px; line-height: 1.5; }
 
-html.ui-v2 .plugins-status { min-height: 18px; font-size: 12.5px; color: var(--text-2); }
+html.ui-v2 .plugins-status { min-height: 8px; font-size: 12.5px; color: var(--text-2); }
 html.ui-v2 .plugins-status-error { color: var(--rose); }
 
 html.ui-v2 .plugin-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
@@ -127,4 +128,10 @@ html.ui-v2 .skill-row-sha {
   font-size: 11px;
   color: var(--text-3);
   word-break: break-all;
+}
+
+@media (max-width: 760px) {
+  html.ui-v2 .plugins-wrap { padding: 16px 14px 36px; overflow-wrap: anywhere; }
+  html.ui-v2 :is(.plugin-card-head, .plugin-layer-head) { flex-wrap: wrap; }
+  html.ui-v2 .plugin-card-title { flex-basis: 100%; }
 }

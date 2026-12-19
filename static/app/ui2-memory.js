@@ -341,8 +341,8 @@ function memoryRenderTab() {
     note.textContent = memoryPlaneNotice
       ? `Memory is not served by this daemon right now — ${memoryPlaneNotice}.`
       : memoryDurability === 'durable'
-        ? 'Durable plane — claims survive daemon restarts on this machine. Sync across machines arrives in a later phase.'
-        : 'Ephemeral plane — claims live in daemon memory and vanish on restart. Durable storage runs on the primary-OS daemon.';
+        ? 'Claims are saved on this machine and survive restarts.'
+        : 'Temporary storage. Claims disappear when this daemon restarts. Use the primary OS daemon for lasting storage.';
   }
   const counts = document.getElementById('memory-tab-counts');
   if (counts) {
@@ -360,7 +360,7 @@ function memoryRenderTab() {
   if (!memoryClaims.length) {
     list.innerHTML = memoryQuery
       ? '<div class="ui-empty">No claims match.</div>'
-      : '<div class="ui-empty">No claims yet — propose one above, or run <code>intendant ctl memory propose</code>.</div>';
+      : '<div class="ui-empty"><strong>No claims yet</strong><span>Propose a claim above or run <code>intendant ctl memory propose</code>.</span></div>';
     return;
   }
   // Newest first reads best in a review list.

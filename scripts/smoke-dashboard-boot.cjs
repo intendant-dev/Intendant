@@ -1033,6 +1033,14 @@ async function main() {
     if (new URL(opts.url).hash) {
       console.log('jump-button probe: skipped (deep-link boot, activity pane not routed)');
     } else {
+      // A resident session already occupies Focus on a populated daemon.
+      // Mount the synthetic panes beside it so they get real scroll geometry.
+      // On an empty daemon keep testing the default Focus layout.
+      await evaluate(`(() => {
+        if (window.qa?.sessionWindowSweeps?.windowIds().length) {
+          document.getElementById('ui2-layout-grid-btn').click();
+        }
+      })()`);
       const jump = await evaluate(JUMP_BUTTON_PROBE_EXPRESSION, { awaitPromise: true });
       const jumpSteps = Array.isArray(jump && jump.steps) ? jump.steps : [];
       const jumpFailures = Array.isArray(jump && jump.failures) ? jump.failures : ['probe returned no result'];

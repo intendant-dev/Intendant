@@ -277,10 +277,17 @@
     peekRenderTail();
   }
 
+  // The Focus timeline already shows the prompt target. A second copy
+  // obscures the very conversation being answered, especially on phones.
+  function peekTargetInFocus(sid) {
+    return activeTab === 'activity' && activeActivitySubtab === 'log'
+      && !!peekTargetWindow(sid)?.el?.classList.contains('ui2-focus-window');
+  }
+
   function peekOpen() {
     if (!peekRoot || peekIsOpen() || peekComposerPill()) return;
     const sid = peekTargetSid();
-    if (!sid) return;
+    if (!sid || peekTargetInFocus(sid)) return;
     peekFollow = true;
     peekRoot.hidden = false;
     peekSyncOpenLabel();
@@ -356,7 +363,7 @@
       peekLastTarget = sid;
       peekDismissed = false;
     }
-    if (!sid) {
+    if (!sid || peekTargetInFocus(sid)) {
       peekClose(false);
       return;
     }
@@ -567,11 +574,17 @@
       if (((e && e.detail && e.detail.state) || '') === 'pill') peekClose(false);
     });
 
-    // The peek survives expanded→expanded tab switches; keep the
-    // Open-in-Activity label honest for wherever the user now is.
-    window.addEventListener('ui2:tab-changed', () => {
-      if (peekIsOpen()) peekSyncOpenLabel();
-    });
+    // Also handle a tab switch or an initially empty Focus surface that
+    // gains its session after the submit/phase event opened the peek.
+    const syncSurface = () => {
+      if (!peekIsOpen()) return;
+      if (peekTargetInFocus(peekBoundSid)) peekClose(false);
+      else peekSyncOpenLabel();
+    };
+    window.addEventListener('ui2:tab-changed', syncSurface);
+    const surfaceObserver = new MutationObserver(syncSurface);
+    surfaceObserver.observe(document.documentElement, { attributeFilter: ['data-ui2-focus'] });
+    surfaceObserver.observe(document.getElementById('activity-subtabs'), { attributeFilter: ['data-active-subtab'] });
 
     // Minimized-target appends are data-only (no DOM mutations for the
     // log observer to see) — the append paths dispatch this instead;

@@ -874,17 +874,17 @@ html {
 }
 
 /* Stale-build / daemon-boot reload nudges + event-lane staleness and
-   stale-admission-token banners: slim fixed strips at the top of the
-   viewport, above everything, never blocking. */
+   stale-admission-token banners share a row per notice in the measured
+   header so even a multi-line warning never obscures Stop or navigation. */
 #ui-stale-build-banner,
 #ui-daemon-boot-banner,
 #ui-loopback-token-banner,
 #ui-event-lane-banner {
-  position: fixed;
-  top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 10000;
+  flex-basis: 100%;
+  order: 3;
+  margin: 0 0 5px;
+  overflow-wrap: anywhere;
+  justify-content: center;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -899,6 +899,7 @@ html {
 #ui-stale-build-banner button,
 #ui-daemon-boot-banner button,
 #ui-loopback-token-banner button {
+  flex: none; min-height: 30px;
   border: 1px solid var(--blue);
   background: transparent;
   color: var(--blue);
@@ -13435,10 +13436,10 @@ html.ui-v2 {
   /* — ink — */
   --text: #EAECF2;
   --text-2: #A7AEBE;
-  --text-3: #7E8896; /* AA on bg/surface/surface-2 (5.4/5.0/4.6:1); #6C7482 was 3.5:1 on cards */
+  --text-3: #929BAD;
 
   /* — type recipes (one eyebrow, everywhere — drift killer) — */
-  --eyebrow-size: 10px;
+  --eyebrow-size: 10.5px;
   --eyebrow-track: .1em;
 
   /* — brand + semantics — */
@@ -13558,7 +13559,7 @@ html.ui-v2[data-theme="light"] {
   /* — ink — */
   --text: #171A23;
   --text-2: #4B5265;
-  --text-3: #6B7286; /* AA for the 10px copy this carries (4.5:1 on --bg; #7B8296 was 3.55:1) */
+  --text-3: #5E667B;
 
   /* — brand + semantics — */
   --iris: #5A69EE;
@@ -13687,7 +13688,7 @@ html.ui-v2 :focus:not(:focus-visible) { outline: none; }
 
 html.ui-v2 {
   --ui2-nav-w: 244px;
-  --ui2-ovs-h: 48px;
+  --ui2-ovs-h: 54px;
   /* Device cutout / home-indicator insets. viewport-fit=cover makes these
      nonzero on notched phones (0 everywhere else); they are composed into
      every fixed-chrome coordinate below so no control sits under hardware. */
@@ -13777,12 +13778,12 @@ html.ui-v2 .ui2-nav-item {
   display: flex; align-items: center; gap: 11px; width: 100%;
   padding: 8px 9px; border: 0; border-radius: var(--r-ctl); margin-bottom: 1px;
   background: transparent; color: var(--text-2); cursor: pointer;
-  text-align: left; font-family: inherit; font-size: 13.5px; font-weight: 600;
+  text-align: left; font-family: inherit; font-size: 14px; font-weight: 600;
   transition: background var(--t-fast), color var(--t-fast);
 }
 html.ui-v2 .ui2-nav-item:hover { background: var(--hover-wash); color: var(--text); }
 html.ui-v2 .ui2-nav-item.active {
-  background: linear-gradient(90deg, rgba(var(--iris-rgb), .17), transparent);
+  background: linear-gradient(90deg, rgba(var(--iris-rgb), .19), rgba(var(--iris-rgb), .06));
   color: var(--iris-2);
   box-shadow: inset 2px 0 0 var(--iris);
 }
@@ -13837,9 +13838,10 @@ html.ui-v2 .ui2-identity-sub { font-size: 10.5px; color: var(--text-3); }
 html.ui-v2 #ui2-oversight {
   position: fixed;
   top: 0; left: var(--ui2-nav-edge); right: 0;
-  height: calc(var(--ui2-ovs-h) + var(--ui2-sa-t));
+  min-height: calc(54px + var(--ui2-sa-t));
+  flex-wrap: wrap;
   z-index: 39;
-  display: flex; align-items: center; gap: 12px;
+  display: flex; align-items: center; gap: 4px 10px;
   padding: var(--ui2-sa-t) calc(18px + var(--ui2-sa-r)) 0 18px;
   background: var(--glass);
   -webkit-backdrop-filter: blur(14px);
@@ -13896,7 +13898,7 @@ html.ui-v2 .ui2-ovs-divider { width: 1px; height: 20px; background: var(--line);
    rail is icon-only, so nothing else names the screen); the mono session id
    soaks flex squeeze first. */
 html.ui-v2 .ui2-ovs-title-group { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 72px; overflow: hidden; }
-html.ui-v2 .ui2-ovs-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+html.ui-v2 .ui2-ovs-title { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 html.ui-v2 .ui2-ovs-session {
   font-family: var(--mono); font-size: 11px; color: var(--text-3);
   flex: 0 10 auto; min-width: 0;
@@ -14344,88 +14346,117 @@ html.ui-v2 .ui2-skip {
 }
 html.ui-v2 .ui2-skip:focus-visible { top: 8px; outline: 2px solid var(--iris); outline-offset: 2px; }
 
-/* ── responsive ──
-   Inclusive bounds: at the design's stated widths (1180/820) the compact
-   layout applies — "at the breakpoint, be the compact thing". */
-@media (max-width: 1180px) {
-  html.ui-v2 .ui2-ovs-compact-hide { display: none; }
-  html.ui-v2 .ui2-pill { max-width: 200px; }
+/* ── responsive navigation and oversight ── */
+html.ui-v2 :is(#ui2-nav-open, #ui2-nav-close) {
+  display: none; align-items: center; justify-content: center;
+  width: 40px; height: 40px; padding: 0; border: none; border-radius: var(--r-ctl);
+  color: var(--text); background: transparent; cursor: pointer;
 }
-@media (max-width: 820px) {
-  html.ui-v2 { --ui2-nav-w: 66px; }
-  html.ui-v2 .ui2-nav-label { display: none; }
-  html.ui-v2 .ui2-nav-top { padding: 14px 0; align-items: center; }
-  html.ui-v2 .ui2-brand { justify-content: center; }
-  html.ui-v2 .ui2-nav-groups { padding: 4px 8px 8px; }
-  html.ui-v2 .ui2-nav-item { justify-content: center; padding: 10px 0; }
-  html.ui-v2 .ui2-nav-item-label, html.ui-v2 .ui2-nav-badge { display: none; }
-  html.ui-v2 .ui2-nav-bottom { display: none; }
+html.ui-v2 :is(#ui2-nav-open, #ui2-nav-close):hover { background: var(--hover-wash); }
+html.ui-v2 #ui2-nav-close { margin-left: auto; }
+html.ui-v2 #ui2-nav-drawer {
+  position: fixed; inset: 0; margin: 0; padding: 0; border: 0;
+  width: min(320px, 88vw); height: 100%; max-width: none; max-height: none;
+  background: var(--bg-1); color: var(--text); box-shadow: var(--shadow-card);
 }
-
-/* ── rail: short viewports ──
-   The nav-groups region is the ONLY scroller; the autonomy/account footer
-   stays pinned and opaque. min-height:0 is the flexbox correctness bit —
-   without it the groups' content size can win and push the SYSTEM group
-   under the footer instead of scrolling. */
-html.ui-v2 .ui2-nav-groups { min-height: 0; }
+html.ui-v2 #ui2-nav-drawer::backdrop { background: rgba(6, 7, 12, .62); }
+html.ui-v2 .ui2-nav-groups { min-height: 0; overscroll-behavior: contain; }
 html.ui-v2 .ui2-nav-bottom { flex-shrink: 0; background: var(--bg); }
+
 @media (max-height: 950px) {
   html.ui-v2 .ui2-nav-top { padding: 10px 16px 8px; gap: 8px; }
   html.ui-v2 .ui2-nav-group { margin-bottom: 6px; }
   html.ui-v2 .ui2-nav-eyebrow { padding: 4px 8px 3px; }
-  html.ui-v2 .ui2-nav-item { padding: 6px 9px; }
+  html.ui-v2 .ui2-nav-item { padding: 7px 10px; }
   html.ui-v2 .ui2-nav-bottom { padding: 8px 10px; gap: 6px; }
 }
+@media (max-width: 1180px) {
+  html.ui-v2 .ui2-ovs-compact-hide, html.ui-v2 #ui2-search-kbd, html.ui-v2 .ui2-ovs-session { display: none; }
+  html.ui-v2 .ui2-pill { max-width: 200px; }
+}
+@media (min-width: 761px) and (max-width: 1000px) {
+  html.ui-v2 { --ui2-nav-w: 66px; }
+  html.ui-v2 .ui2-nav-label, html.ui-v2 .ui2-nav-bottom { display: none; }
+  html.ui-v2 .ui2-nav-top { padding: 14px 0; align-items: center; }
+  html.ui-v2 .ui2-nav-groups { padding: 4px 8px 8px; }
+  html.ui-v2 .ui2-nav-item { justify-content: center; padding: 11px 0; }
+}
+@media (max-width: 760px) {
+  html.ui-v2 { --ui2-nav-w: 0px; }
+  html.ui-v2 #ui2-nav { display: none; }
+  html.ui-v2 #ui2-nav-drawer[open] #ui2-nav {
+    display: flex; position: static; width: 100%; height: 100%;
+    padding-top: var(--ui2-sa-t);
+  }
+  html.ui-v2 :is(#ui2-nav-open, #ui2-nav-close) { display: inline-flex; }
+  html.ui-v2 .ui2-nav-item { min-height: 44px; font-size: 15px; }
+  html.ui-v2 .ui2-nav-icon svg { width: 19px; height: 19px; }
+  html.ui-v2 #ui2-oversight {
+    gap: 2px; padding-inline: 6px calc(6px + var(--ui2-sa-r));
+  }
+  html.ui-v2 #ui2-nav-open { order: -2; }
+  html.ui-v2 .ui2-ovs-title-group { order: -1; min-width: 0; margin-inline: 2px auto; }
+  html.ui-v2 .ui2-ovs-title { white-space: normal; line-height: 1.1; }
+  html.ui-v2 .ui2-ovs-divider, html.ui-v2 .ui2-ovs-spacer { display: none; }
+  html.ui-v2 #ui2-oversight :is(.ui2-search, .ui2-theme-btn, .ui2-micbtn, .ui2-attention, .ui2-conn) {
+    justify-content: center; border: none; padding: 0; height: 40px; width: 36px;
+  }
+  html.ui-v2 #ui2-oversight .ui2-conn { width: 26px; }
+  html.ui-v2 #ui2-oversight button svg { width: 17px; height: 17px; }
+  html.ui-v2 .ui2-attention-count { top: 1px; right: 0; }
+  html.ui-v2 .ui2-pill { max-width: 180px; padding: 4px 8px; gap: 5px; }
+  html.ui-v2 .ui2-stop { padding: 7px; }
+  html.ui-v2 :is(.ui2-fuel-chip, .ui2-capacity-chip) {
+    order: 2; white-space: normal; margin: 0 4px 4px;
+  }
+}
+@media (max-width: 500px) {
+  html.ui-v2 .ui2-pill[data-cat="idle"] { display: none; }
+  html.ui-v2 .ui2-pill:not([data-cat="idle"]), html.ui-v2 .ui2-stop {
+    order: 1; margin: 2px 3px 4px;
+  }
+  html.ui-v2 #ui2-oversight:has(.ui2-stop:not([hidden]))::after {
+    content: ""; flex-basis: 100%;
+  }
+}
+@media (max-width: 360px) {
+  html.ui-v2 #ui2-oversight { column-gap: 0; }
+  html.ui-v2 #ui2-oversight :is(.ui2-search, .ui2-theme-btn, .ui2-micbtn, .ui2-attention) { width: 32px; }
+}
 
-/* ── composer: phones (≤500px) ──
-   At rest the dock is one compact row — the input plus Send — instead of
-   ~40% of the viewport; focusing it (or targeting a session) expands the
-   full control set. :focus-within covers typing, target chip, attach and
-   Direct once expanded. */
-@media (max-width: 600px) {
-  /* The dock hugs the edge tighter on phones; the #app reservation keeps
-     following the measured bar height (the old fixed 64px was smaller
-     than the bar itself — the root of the covered-controls bug). The
-     breakpoint is 600, not 500: v1's ≤600 wrap rules force the input
-     onto its own row with Send alone under it — the order/flex resets
-     below re-join them into one compact resting row across the whole
-     band, with the secondary controls appearing on focus. */
+/* One compact row at rest. Keep the text field and Send together while
+   secondary actions expand on a separate row. The active target always
+   stays visible and next to its switcher. */
+@media (max-width: 760px) {
   html.ui-v2 { --ui2-composer-off: 8px; }
-  html.ui-v2 .global-task-bar {
-    width: calc(100vw - var(--ui2-nav-edge) - var(--ui2-sa-r) - 16px);
-    padding: 6px 8px;
+  html.ui-v2[data-composer-state="expanded"] .global-task-bar {
+    width: min(620px, calc(100vw - var(--ui2-nav-edge) - var(--ui2-sa-r) - 16px));
+    padding: 7px 9px; gap: 6px;
     flex-wrap: wrap;
   }
   html.ui-v2 .global-task-bar .global-task-input {
-    order: 0;
-    flex: 1 1 auto;
-    width: auto;
-    font-size: 16px; /* under 16px iOS Safari zooms the page on focus */
-    max-height: 2.4em;
+    order: 1; flex: 1 1 0; width: 0;
+    font-size: 16px; min-height: 39px; max-height: 6em;
   }
-  html.ui-v2 .global-task-bar .global-send-btn { order: 0; flex: 0 0 auto; }
-  html.ui-v2 .global-task-bar .task-new-session-btn,
-  html.ui-v2 .global-task-bar .global-attach-btn,
-  html.ui-v2 .global-task-bar .global-direct-toggle,
-  html.ui-v2 .global-task-bar .ui2-composer-collapse {
-    display: none;
+  html.ui-v2 .global-task-bar .global-send-btn { order: 1; flex: 0 0 auto; min-height: 38px; }
+  html.ui-v2 .global-task-bar .task-target-chip.has-target {
+    order: 0; flex: 1 1 calc(100% - 46px); max-width: calc(100% - 46px);
+    min-height: 35px;
   }
-  html.ui-v2 .global-task-bar:focus-within .task-new-session-btn,
-  html.ui-v2 .global-task-bar:focus-within .global-attach-btn,
-  html.ui-v2 .global-task-bar:focus-within .global-direct-toggle,
-  html.ui-v2 .global-task-bar:focus-within .ui2-composer-collapse {
-    display: inline-flex;
+  html.ui-v2 .global-task-bar #task-target-switch-btn { order: 0; width: 34px; height: 35px; }
+  html.ui-v2 .global-task-bar :is(.task-new-session-btn, .global-attach-btn, .global-direct-toggle, .ui2-composer-collapse) {
+    order: 2; min-height: 35px; display: none;
   }
-  html.ui-v2 .global-task-bar:focus-within .global-task-input {
-    max-height: 6em;
+  html.ui-v2 .global-task-bar:focus-within :is(.task-new-session-btn, .global-attach-btn, .global-direct-toggle, .ui2-composer-collapse) {
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  html.ui-v2 .global-task-bar:focus-within .global-attach-btn { margin-left: auto; }
+  html.ui-v2 .global-task-bar:has(.task-target-chip.has-target) .global-task-input,
+  html.ui-v2 .global-task-bar:focus-within .global-task-input { flex-basis: 42%; }
+  html.ui-v2 .global-task-bar:focus-within::before {
+    content: ""; order: 2; flex-basis: 100%; margin-block: -3px;
   }
 }
-
-/* The Activity view header (#activity-subtabs) is styled wholly by
-   ui2-activity.css in v3 — its base rule is a single-row sideways
-   scroller at every width (flex-wrap:nowrap outweighs 14-styles'
-   ≤600px wrap rule by specificity), so the old phone-only counter
-   block here is gone. */
 
 /* ── fuel/lease chip (oversight bar, display-only) ── */
 html.ui-v2 .ui2-fuel-chip {
@@ -14682,7 +14713,7 @@ html.ui-v2 .ui2-acc-sub {
 
 html.ui-v2 #access-subtabs {
   display: flex;
-  width: max-content;
+  width: max-content; flex-wrap: wrap;
   max-width: calc(100% - 40px);
   margin: 16px 0 2px max(20px, calc((100% - 1120px) / 2 + 20px));
   padding: 3px;
@@ -16122,6 +16153,10 @@ html.ui-v2 #tab-access .access-model-table .access-empty {
   html.ui-v2 .access-target-actions { grid-column: 1 / -1; }
   html.ui-v2 .access-target-actions { justify-content: flex-start; min-width: 0; }
 }
+
+@media (max-width: 650px) {
+  html.ui-v2 #access-subtabs .subtab-btn { flex: auto; min-height: 36px; padding-inline: 9px; }
+}
 /* ── static/app/ui2-terminal-files.css ── */
 /* ── ui-v2: Terminal + Files surfaces (design-overhaul P2) ─────────────
    Re-skin of the existing Terminal (xterm PTY) and Files (IDE workbench +
@@ -16684,11 +16719,10 @@ html.ui-v2 .files-ide-empty .ui-empty-sub {
   line-height: 1.5;
 }
 
-/* Statusbar: mono line on bg-1. Right padding stays clear of the floating
-   mic/screenshot controls, as in v1. */
+/* Save is the fixed action. Shrink metadata first on a narrow editor. */
 html.ui-v2 .files-ide-statusbar {
   min-height: 34px;
-  padding: 5px 96px 5px 14px;
+  padding: 5px 14px;
   background: var(--bg-1);
   border-top: 1px solid var(--line);
   color: var(--text-3);
@@ -16706,7 +16740,11 @@ html.ui-v2 .files-ide-status-host {
 html.ui-v2 .files-ide-host-dot {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--files-accent) 16%, transparent);
 }
-html.ui-v2 .files-ide-status-meta { color: var(--text-3); }
+html.ui-v2 .files-ide-status-meta {
+  color: var(--text-3); min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+html.ui-v2 #files-ide-save-btn { flex: none; }
+html.ui-v2 #files-ide-status-host-label { overflow: hidden; text-overflow: ellipsis; }
 html.ui-v2 .files-ide-status-lncol { display: inline; color: var(--text-3); white-space: nowrap; }
 html.ui-v2 .files-ide-status-lncol:empty { display: none; }
 html.ui-v2 .files-ide-save-status { color: var(--text-3); }
@@ -16943,7 +16981,10 @@ html.ui-v2 .fs-picker-close:hover { background: var(--surface-2); color: var(--t
 /* — Responsive parity: the v1 sheets collapse these grids inside media
      queries; the higher-specificity v2 overrides must collapse with them. */
 @media (max-width: 900px) {
-  html.ui-v2 .files-ide-body { grid-template-columns: 1fr; }
+  html.ui-v2 .files-ide-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: clamp(104px, 33%, 220px) minmax(0, 1fr);
+  }
   html.ui-v2 .files-ide-tree-pane {
     border-right: 0;
     border-bottom: 1px solid var(--line);
@@ -16977,6 +17018,21 @@ html.ui-v2 .fs-picker-close:hover { background: var(--surface-2); color: var(--t
     max-width: 100%;
   }
 }
+
+@media (max-width: 680px) {
+  html.ui-v2 .files-ide-toolbar { padding: 6px 10px; gap: 6px; }
+  html.ui-v2 .files-ide-toolbar select { min-width: 0; max-width: 33vw; }
+  html.ui-v2 .files-ide-toolbar .files-ide-toolbar-spacer { display: none; }
+  html.ui-v2 #tab-files .files-ide-toolbar .ui-btn { padding-inline: 8px; }
+  html.ui-v2 .files-ide-statusbar { padding: 5px 8px; flex-wrap: wrap; gap: 5px; }
+  html.ui-v2 .files-ide-status-host { max-width: 38%; }
+  html.ui-v2 :is(.files-ide-status-path, .files-ide-status-meta) { display: none; }
+  html.ui-v2 #tab-files .files-ide-statusbar #files-ide-save-btn { min-height: 36px; }
+  html.ui-v2 .files-ide-save-status:not(:empty) {
+    order: 1; flex-basis: 100%; max-width: none; white-space: normal;
+    overflow-wrap: anywhere; max-height: 4.5em; overflow: auto;
+  }
+}
 /* ── static/app/ui2-debug.css ── */
 /* ── ui-v2 Debug tab: two-card layout (design-overhaul P2) ─────────────
    Scoped entirely under html.ui-v2 #tab-debug — inert for v1 and for
@@ -16991,7 +17047,7 @@ html.ui-v2 .fs-picker-close:hover { background: var(--surface-2); color: var(--t
 /* ── page scaffold: full-width header row + two equal cards ── */
 html.ui-v2 #tab-debug .debug-pane {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
   gap: 16px;
   align-content: start;
   max-width: 980px;
@@ -17273,6 +17329,10 @@ html.ui-v2 #tab-debug .ui-empty-hint {
   font-size: 11.5px;
   line-height: 1.55;
   color: var(--text-3);
+}
+
+@media (max-width: 760px) {
+  html.ui-v2 #tab-debug .debug-pane { padding: 16px 14px 36px; overflow-wrap: anywhere; }
 }
 /* ── static/app/ui2-station.css ── */
 /* ── ui-v2 Station chrome: the thin HTML shell around the canvas ───────
@@ -18778,13 +18838,13 @@ html.ui-v2 #tab-sessions .sessions-search-status.error { color: var(--rose); }
 /* ══ KPI strip (Recent + Worktrees aggregates) ══════════════════════ */
 
 html.ui-v2 #tab-sessions .sessions-aggregate {
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
   margin: 0 0 18px;
 }
 html.ui-v2 #tab-sessions .sessions-aggregate .ui-stat {
-  margin: 0;
-  padding: 14px 16px;
+  margin: 0; min-width: 0; overflow-wrap: anywhere;
+  padding: 10px 13px;
   border: 1px solid var(--line);
   border-radius: var(--r-card);
   background: var(--surface);
@@ -19095,7 +19155,11 @@ html.ui-v2 #tab-sessions .session-card .sc-actions {
 }
 /* sc-split cards: the actions are a flex column sibling, not an overlay —
    undo the centered-absolute positioning above. */
+html.ui-v2 #tab-sessions .session-card.sc-split { padding-right: 17px; }
+html.ui-v2 #tab-sessions .session-card.sc-split .sc-main { flex-basis: 440px; }
 html.ui-v2 #tab-sessions .session-card.sc-split .sc-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
   top: auto;
   right: auto;
   transform: none;
@@ -20185,7 +20249,6 @@ html.ui-v2 #tab-sessions .session-detail .empty-state {
 /* ══ responsive ═════════════════════════════════════════════════════ */
 
 @media (max-width: 980px) {
-  html.ui-v2 #tab-sessions .sessions-aggregate { grid-template-columns: repeat(2, 1fr); }
   /* v1's fixed five-track deep-search row clips Run/Clear off the card at
      narrow widths — let the controls wrap under the explainer instead. */
   html.ui-v2 #tab-sessions .sessions-deep-search-row {
@@ -20454,6 +20517,37 @@ html.ui-v2 #tab-sessions .session-card .sc-id { font-family: var(--mono); }
   max-width: 100%;
   height: auto;
 }
+
+/* Keep totals together, with the session list in view below them. */
+@media (min-width: 1200px) {
+  html.ui-v2 #tab-sessions #sessions-aggregate { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; }
+}
+html.ui-v2 #tab-sessions #sessions-aggregate .ui-stat-value { font-size: 18px; font-variant-numeric: tabular-nums; }
+html.ui-v2 #sessions-subtabs [data-sessions-tab="new"]:not(.active) { color: var(--iris-2); }
+@media (max-width: 760px) {
+  html.ui-v2 #tab-sessions .sessions-container { padding: 16px 14px 36px; }
+  html.ui-v2 #tab-sessions .sessions-container > .subtabs {
+    flex-wrap: wrap; width: 100%; margin-bottom: 14px; max-height: none;
+  }
+  html.ui-v2 #sessions-subtabs .subtab-btn { flex: auto; padding-inline: 9px; min-height: 36px; }
+  html.ui-v2 #tab-sessions .sessions-title-line { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px; }
+  html.ui-v2 #tab-sessions .sessions-title { font-size: 10px; letter-spacing: .05em; }
+  html.ui-v2 #tab-sessions #sessions-aggregate { gap: 5px; margin-bottom: 12px; }
+  html.ui-v2 #tab-sessions #sessions-aggregate .ui-stat { padding: 8px; border-radius: var(--r-ctl); }
+  html.ui-v2 #tab-sessions #sessions-aggregate .ui-stat-label { font-size: 11px; white-space: normal; }
+  html.ui-v2 #tab-sessions .session-card .sc-name {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+    white-space: normal; overflow-wrap: anywhere;
+  }
+  html.ui-v2 #tab-sessions #sessions-aggregate .ui-stat-value { font-size: 15px; margin-top: 1px; }
+  html.ui-v2 #tab-sessions .session-card .sc-id { overflow-wrap: anywhere; white-space: normal; }
+  html.ui-v2 #tab-sessions .sessions-new-panel { padding: 16px 14px; }
+  html.ui-v2 #tab-sessions .sessions-new-panel :is(input[type="text"], textarea, select) {
+    min-width: 0; max-width: 100%; font-size: 16px;
+  }
+  html.ui-v2 #tab-sessions .sessions-unfueled-banner { flex-wrap: wrap; }
+  html.ui-v2 #tab-sessions .sessions-unfueled-text { flex: 1 1 80%; }
+}
 /* ── static/app/ui2-activity.css ── */
 /* ── ui-v3 Activity ─────────────────────────────────────────────────────
    A ground-up re-presentation of the Activity tab (all five views) in the
@@ -20496,9 +20590,7 @@ html.ui-v2 {
 
 /* ═══ 1. View header ═══════════════════════════════════════════════════ */
 
-/* One-row sideways scroller at EVERY width (nowrap outweighs 14-styles'
-   ≤600px flex-wrap rule; the old ui2-chrome phone counter-block folded
-   in here). */
+/* Keep tools beside the tabs where they fit. Narrow layouts wrap below. */
 html.ui-v2 #activity-subtabs {
   display: flex;
   align-items: center;
@@ -21282,6 +21374,11 @@ html.ui-v2 .collapse-toggle {
   padding: 0 6px;
   transition: color var(--t-fast), border-color var(--t-fast), background var(--t-fast);
 }
+html.ui-v2 #activity-log-pane .log-entry > button.collapse-toggle {
+  font: 550 11.5px var(--sans); color: var(--iris); background: transparent;
+  cursor: pointer; justify-self: start; padding: 4px 0;
+}
+html.ui-v2 #activity-log-pane .log-entry > button.collapse-toggle:hover { text-decoration: underline; }
 html.ui-v2 .log-entry:hover .collapse-toggle {
   color: var(--text-2);
   border-color: var(--line);
@@ -21955,10 +22052,64 @@ html.ui-v2 .peer-chip-dismiss:focus-visible {
 }
 
 /* — empty state — */
-html.ui-v2 .log-empty-overlay { background: transparent; }
-html.ui-v2 #log-empty-state .ui-empty-title { font-size: 13px; font-weight: 650; color: var(--text-2); }
-html.ui-v2 #log-empty-state .ui-empty-hint { font-size: 12px; color: var(--text-3); }
-html.ui-v2 #log-empty-state .ui-empty-glyph { opacity: .6; color: var(--text-3); }
+/* The empty state is a real setup surface. It needs its own scroll
+   region for expanded install actions and short landscape viewports. */
+html.ui-v2 #log-empty-state {
+  pointer-events: auto; overflow: auto; overscroll-behavior: contain;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px; padding: 28px 16px; font-family: var(--sans);
+  background: radial-gradient(ellipse 52% 48% at 50% 43%, rgba(var(--iris-rgb), .065), transparent);
+}
+html.ui-v2 #log-empty-state .ui-empty-glyph {
+  display: grid; place-items: center; width: 54px; height: 54px;
+  border: 1px solid rgba(var(--iris-rgb), .25); border-radius: 17px;
+  background: linear-gradient(145deg, rgba(var(--iris-rgb), .2), rgba(var(--violet-rgb), .06));
+  box-shadow: 0 8px 34px rgba(var(--iris-rgb), .14);
+  margin-bottom: 6px;
+}
+html.ui-v2 #log-empty-state .ui-empty-glyph svg {
+  stroke: var(--iris-2); width: 32px; height: 32px;
+}
+html.ui-v2 #log-empty-state .ui-empty-title {
+  font-size: clamp(22px, 2vw, 28px); font-weight: 760;
+  color: var(--text); letter-spacing: -.035em; line-height: 1.18;
+  text-wrap: balance;
+}
+html.ui-v2 #log-empty-state .ui-empty-hint {
+  font-size: 15px; line-height: 1.52; max-width: 410px;
+  text-wrap: pretty; color: var(--text-2);
+}
+html.ui-v2 #log-empty-state .ui-empty-actions {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px;
+}
+html.ui-v2 #log-empty-state .ui-empty-btn {
+  font: 650 13px var(--sans); padding: 9px 15px; min-height: 39px;
+  background: var(--surface-2); color: var(--text); border-color: var(--line-2); border-radius: var(--r-ctl);
+}
+html.ui-v2 #log-empty-actions .ui-empty-btn:first-child {
+  color: var(--on-accent); background: var(--iris); border-color: transparent;
+}
+html.ui-v2 #log-empty-state .ui-empty-btn:hover { filter: brightness(1.1); border-color: var(--iris); }
+html.ui-v2 #log-empty-state #log-empty-signin {
+  border: none; padding-inline: 8px; background: transparent; color: var(--iris-2);
+}
+html.ui-v2 #log-empty-state #log-empty-external-agents,
+html.ui-v2 #log-empty-install .ui-empty-hint {
+  margin: 4px auto; color: var(--text-3); font-size: 13px;
+}
+html.ui-v2 #log-empty-state code {
+  border-radius: 5px; background: var(--surface-2); color: var(--text);
+  font-size: 12px; padding: 2px 5px; white-space: nowrap; user-select: all;
+}
+html.ui-v2 #log-empty-install {
+  width: min(100%, 412px); border-top: 1px solid var(--line-2); padding-top: 5px;
+}
+html.ui-v2 #log-empty-install summary {
+  cursor: pointer; font-size: 13px; font-weight: 650; color: var(--text-2); padding: 10px 0;
+}
+html.ui-v2 #log-empty-install summary:hover { color: var(--text); }
+html.ui-v2 #log-empty-install .ui-empty-btn { padding-inline: 11px; }
+
 
 /* ═══ 7. Action panels (approval / human / question / display-request) ══ */
 
@@ -22383,15 +22534,15 @@ html.ui-v2 #ui2-vitals-rail { display: none; }
   }
   html.ui-v2:not([data-ui2-layout="grid"]) #activity-log-pane { padding-right: 288px; }
 }
+html.ui-v2 .ui2-rail-row[hidden] { display: none; }
 html.ui-v2 .ui2-rail-head { padding: 12px 14px 10px; border-bottom: 1px solid var(--line); }
 html.ui-v2 .ui2-rail-eyebrow {
-  font-family: var(--mono);
-  font-size: 8.5px;
+  font-family: var(--sans);
+  font-size: var(--eyebrow-size);
   font-weight: 700;
   letter-spacing: .16em;
   text-transform: uppercase;
   color: var(--text-3);
-  opacity: .8;
   margin-bottom: 4px;
 }
 html.ui-v2 .ui2-rail-session {
@@ -22419,8 +22570,8 @@ html.ui-v2 .ui2-rail-row {
   font-family: inherit;
 }
 html.ui-v2 .ui2-rail-label {
-  font-family: var(--mono);
-  font-size: 8.5px;
+  font-family: var(--sans);
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: .14em;
   text-transform: uppercase;
@@ -22428,7 +22579,7 @@ html.ui-v2 .ui2-rail-label {
 }
 html.ui-v2 .ui2-rail-value {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
@@ -22498,10 +22649,10 @@ html.ui-v2 .global-task-bar:has(.global-pending-attachments:not(.hidden)) {
   flex-wrap: wrap;
 }
 html.ui-v2 .global-task-input {
-  font-size: 13.5px;
+  font-size: 14.5px;
   padding: 8px 6px;
 }
-html.ui-v2 .global-task-input::placeholder { color: var(--text-3); opacity: .8; }
+html.ui-v2 .global-task-input::placeholder { color: var(--text-3); opacity: 1; }
 /* new-session: quiet ghost pill */
 html.ui-v2 .task-new-session-btn {
   border: 1px solid var(--line);
@@ -22525,6 +22676,10 @@ html.ui-v2 .task-target-chip {
   padding: 5px 4px 5px 10px;
   font-size: 11.5px;
   color: var(--text-2);
+}
+html.ui-v2 .task-target-chip .task-target-session-badge {
+  box-shadow: none; background: transparent; border: 0; padding-inline: 3px;
+  flex: 0 1 auto; text-align: left;
 }
 html.ui-v2 .task-target-chip .task-target-label {
   font-family: var(--mono);
@@ -22753,6 +22908,84 @@ html.ui-v2[data-theme="light"] #ui2-approval-session {
 /* Host badge: hash bg is hsl(h, 32%, 58%) with v1 ink var(--base) — in
    light that base flips to near-white. Pin the ink to light's text token. */
 html.ui-v2[data-theme="light"] .log-entry .log-host { color: var(--text); }
+
+/* On narrow screens give tools a second line. Both strips scroll
+   independently if grid actions or counts push them past the edge. */
+@media (max-width: 1150px) {
+  html.ui-v2 #activity-subtabs { padding: 8px 12px; flex-wrap: wrap; gap: 6px; }
+  html.ui-v2 #activity-subtabs :is(.ui2-view-switch, .ui2-activity-tools) {
+    max-width: 100%; overflow-x: auto;
+  }
+  html.ui-v2 #activity-subtabs .ui2-activity-tools > * { flex-shrink: 0; }
+}
+@media (max-width: 630px) {
+  html.ui-v2 #activity-subtabs { padding: 6px 8px; }
+  html.ui-v2 #activity-subtabs .ui2-view-switch { width: 100%; }
+  html.ui-v2 #activity-subtabs .subtab-btn { flex: 1 0 auto; justify-content: center; padding: 0 5px; min-height: 34px; }
+  html.ui-v2 #activity-subtabs .subtab-btn svg { display: none; }
+  html.ui-v2 #activity-subtabs .ui2-activity-tools { width: 100%; gap: 6px; }
+  html.ui-v2 #activity-subtabs .ui2-session-switcher {
+    flex: 1 1 140px; min-width: 104px; max-width: none; height: 33px;
+  }
+  html.ui-v2 #activity-subtabs .ui2-view-options-btn { height: 33px; }
+  html.ui-v2 #log-empty-state .ui-empty-hint { font-size: 14px; }
+  html.ui-v2 #log-empty-state .ui-empty-btn { min-height: 42px; }
+  html.ui-v2 #log-empty-state .ui-empty-actions { gap: 4px 8px; margin-top: 0; }
+}
+
+@media (max-width: 360px) {
+  html.ui-v2 #activity-subtabs .subtab-btn { padding-inline: 2px; gap: 3px; font-size: 11.5px; }
+}
+
+/* Keep the initial request in view in Focus, even when the session facts
+   are folded. Grid keeps its compact one-line window headers. */
+html.ui-v2 #session-window-grid .ui2-focus-window:not(.minimized) .session-window-task.has-message {
+  display: -webkit-box;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  white-space: normal; overflow-wrap: anywhere;
+  font: 650 16px/1.4 var(--sans); color: var(--text); user-select: text;
+}
+html.ui-v2 #session-window-grid .ui2-focus-window .session-window-log .log-entry {
+  font-size: 14px;
+  grid-template-columns: 64px 14px max-content max-content max-content max-content minmax(0, 1fr);
+}
+html.ui-v2 #activity-log-pane .log-entry:is(.source-user, .level-model) .log-content.log-markdown {
+  font-size: 15px; line-height: 1.6;
+}
+html.ui-v2 #activity-log-pane .log-entry.ui2-meta .log-content {
+  font-size: 11px; overflow-wrap: anywhere;
+}
+html.ui-v2 #activity-log-pane .log-entry .log-ts { font-size: 10.5px; }
+html.ui-v2 #activity-log-pane .log-entry .log-level::after { font-size: 10px; }
+html.ui-v2:not([data-ui2-tab="activity"]) #ui2-session-id { display: none; }
+
+/* Move the text under the time and author on phones. Copy and Edit stay
+   in the first line, out of the message and any embedded code. */
+@media (max-width: 760px) {
+  html.ui-v2 #activity-log-pane .log-entry,
+  html.ui-v2 #session-window-grid .session-window .session-window-log .log-entry {
+    grid-template-columns: 66px 14px auto auto auto auto minmax(50px, 1fr);
+    row-gap: 4px; padding-block: 6px;
+  }
+  html.ui-v2 #activity-log-pane .log-entry > :is(.log-content, .collapse-toggle) {
+    grid-column: 1 / -1;
+  }
+  html.ui-v2 #activity-log-pane .log-entry > .log-content {
+    grid-row: 2; overflow-wrap: anywhere;
+  }
+  html.ui-v2 #activity-log-pane .log-entry :is(.log-copy-entry, .log-edit-message) {
+    top: 0; width: 26px; height: 26px;
+  }
+  html.ui-v2 #activity-log-pane .log-entry.ui2-meta.level-info :is(.log-level, .log-icon) { display: none; }
+  html.ui-v2 #activity-log-pane .log-entry.ui2-meta.level-info > .log-content {
+    grid-column: 2 / -1; grid-row: 1; margin-right: 30px;
+  }
+  html.ui-v2 #activity-log-pane :is(#log-stream, .session-window:not(.ui2-focus-window)) .log-entry.ui2-meta.level-info > .log-content {
+    grid-row: 2; grid-column: 1 / -1; margin-right: 0;
+  }
+  html.ui-v2 #session-window-grid .session-window .session-window-log .log-entry.level-agent::before,
+  html.ui-v2 #session-window-grid .session-window .session-window-log .log-entry.diff-log-entry::before { left: -5px; }
+}
 /* ── static/app/ui2-activity-panes.css ── */
 /* ── ui-v3 Activity: the four non-Timeline views ────────────────────────
    Context / Managed / Changes / Control, re-presented in the v3 language.
@@ -23596,7 +23829,7 @@ html.ui-v2 .managed-context-card-grid {
   gap: 14px;
 }
 @media (max-width: 900px) {
-  html.ui-v2 .managed-context-card-grid { grid-template-columns: 1fr; }
+  html.ui-v2 .managed-context-card-grid { grid-template-columns: minmax(0, 1fr); }
 }
 html.ui-v2 .managed-context-card-header {
   display: flex;
@@ -23684,7 +23917,7 @@ html.ui-v2 .managed-context-fission-spawn {
   padding: 10px 12px;
   margin-bottom: 10px;
 }
-html.ui-v2 .managed-context-inline { display: flex; align-items: center; gap: 8px; }
+html.ui-v2 .managed-context-inline { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: 8px; }
 html.ui-v2 .managed-context-fission-row {
   display: flex;
   gap: 8px;
@@ -23862,6 +24095,33 @@ html.ui-v2 .control-toast {
 }
 html.ui-v2 .control-toast.error { border-color: rgba(var(--rose-rgb), .4); color: var(--rose); }
 html.ui-v2 .control-toast.success { border-color: rgba(var(--green-rgb), .4); color: var(--green); }
+
+html.ui-v2 .control-toast.global-command-toast {
+  bottom: calc(var(--ui2-composer-h) + var(--ui2-composer-off) + var(--ui2-sa-b) + var(--ui2-kb-inset) + 10px);
+  right: calc(16px + var(--ui2-sa-r));
+  max-width: min(440px, calc(100vw - var(--ui2-nav-edge) - var(--ui2-sa-r) - 32px));
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  html.ui-v2 .managed-context-pane { padding: 0; }
+  html.ui-v2 .managed-context-shell { padding: 12px 14px 28px; overflow-wrap: anywhere; }
+  html.ui-v2 .managed-context-shell .ui-explainer { flex-direction: column; gap: 12px; }
+  html.ui-v2 .managed-context-shell :is(.ui-explainer-kicker, .ui-explainer-arrow) { display: none; }
+  html.ui-v2 .managed-context-shell .ui-explainer-step {
+    display: grid; grid-template-columns: 60px minmax(0, 1fr); padding: 0;
+    background: none; border: none; align-items: baseline;
+  }
+  html.ui-v2 .managed-context-shell .ui-explainer-text { font-size: 13px; }
+  html.ui-v2 .managed-context-field.wide { min-width: 0; flex: 1 1 100%; }
+  html.ui-v2 .managed-context-form-grid, html.ui-v2 .managed-context-fission-spawn {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html.ui-v2 .managed-context-shell :is(.managed-context-card-header, .managed-context-actions, .managed-context-fission-row) {
+    flex-wrap: wrap;
+  }
+  html.ui-v2 .managed-context-fission-row input { flex: 1 1 100%; }
+  html.ui-v2 .managed-context-shell :is(select, input, textarea) { max-width: 100%; }
+}
 /* ── static/app/ui2-agenda.css ── */
 /* Agenda tab (redesign slice A: lenses, compose bar, cards; slice B: the
    Graph lens's constellation panel; slice C: the Upcoming lens's day
@@ -23890,7 +24150,7 @@ html.ui-v2 .ag2-main {
   box-sizing: border-box;
 }
 html.ui-v2 .ag2-inner {
-  max-width: 920px;
+  max-width: 1000px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -23899,7 +24159,7 @@ html.ui-v2 .ag2-inner {
 /* ---- Header ---- */
 
 html.ui-v2 .ag2-head {
-  display: flex;
+  display: flex; flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
@@ -23984,7 +24244,7 @@ html.ui-v2 .ag2-rich-toggle.on {
   border-color: var(--iris);
   color: var(--iris-2);
 }
-html.ui-v2 .ag2-rich-row {
+html.ui-v2 .ag2-rich-row:not([hidden]) {
   flex-basis: 100%;
   display: flex;
   align-items: center;
@@ -24051,7 +24311,7 @@ html.ui-v2 .ag2-rich-hint {
   color: var(--text-3);
 }
 html.ui-v2 .ag2-compose input {
-  flex: 1;
+  flex: 1 1 230px;
   min-width: 0;
   background: var(--surface-2);
   border: 1px solid var(--line-2);
@@ -24119,7 +24379,10 @@ html.ui-v2 .ag2-seg-btn.active {
   box-shadow: inset 0 0 0 1px rgba(var(--iris-rgb), 0.4);
   font-weight: 700;
 }
-html.ui-v2 .ag2-lenses { overflow-x: auto; }
+html.ui-v2 .ag2-lenses {
+  max-width: 100%; flex-wrap: wrap; gap: 3px;
+}
+html.ui-v2 .ag2-lenses > button { flex: auto; }
 html.ui-v2 .ag2-lenses > button.active {
   background: var(--surface-3);
   color: var(--text);
@@ -24137,9 +24400,7 @@ html.ui-v2 .ag2-lensbar {
 }
 html.ui-v2 .ag2-spacer { flex: 1; }
 html.ui-v2 .ag2-fchip {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 700;
+  font: 600 11.5px var(--sans);
   border-radius: var(--r-pill);
   padding: 3px 10px;
   cursor: pointer;
@@ -25931,6 +26192,36 @@ html.ui-v2 .ag2-adopt-col-head {
   margin-bottom: 3px;
 }
 html.ui-v2 .ag2-adopt-col .agsx-preview { max-height: 300px; margin: 0; }
+
+/* Keep all lenses, capture and filters reachable with the inspector
+   open or on a phone. Use the column width for the inspector case. */
+html.ui-v2 .ag2-main { container-type: inline-size; }
+html.ui-v2 .ag2-head-tools { max-width: 100%; }
+html.ui-v2 .ag2-lensbar .ag2-search { flex: 1 1 180px; min-width: 0; max-width: 100%; }
+@container (max-width: 680px) {
+  html.ui-v2 .ag2-head { gap: 8px; }
+  html.ui-v2 .ag2-head-tools { width: 100%; justify-content: space-between; gap: 6px; }
+  html.ui-v2 .ag2-depth button, html.ui-v2 .ag2-lenses > button { min-height: 32px; padding-inline: 8px; }
+  html.ui-v2 .ag2-bell { min-height: 37px; padding-inline: 8px; }
+  html.ui-v2 .ag2-compose { margin-block: 12px; }
+  html.ui-v2 #ag2-kind-seg { width: 100%; }
+  html.ui-v2 #ag2-kind-seg button { flex: 1; min-height: 32px; }
+  html.ui-v2 #ag2-compose-title { flex-basis: 100%; font-size: 16px; }
+  html.ui-v2 #ag2-compose-due { flex: auto; min-height: 36px; }
+  html.ui-v2 .ag2-park { min-height: 36px; padding-inline: 22px; }
+  html.ui-v2 .ag2-lensbar { gap: 7px; }
+  html.ui-v2 .ag2-lensbar .ag2-spacer { display: none; }
+  html.ui-v2 .ag2-fchip { min-height: 32px; flex: auto; padding-inline: 6px; }
+  html.ui-v2 .ag2-search { min-height: 36px; font-size: 16px; }
+  html.ui-v2 .ag2-card-titlerow { flex-wrap: wrap; }
+  html.ui-v2 .ag2-card-title { min-width: 0; overflow-wrap: anywhere; }
+}
+@media (max-width: 760px) {
+  html.ui-v2 .ag2-main { padding: 16px 14px 32px; }
+}
+
+/* The inspector and confirmation sheets sit at layers 54–61. */
+html.ui-v2[data-ui2-tab="agenda"] .global-task-bar { z-index: 50; }
 /* ── static/app/ui2-agenda-inspector.css ── */
 /* Agenda inspector + schedule/preview/raw sheets + reminder-policy
    popover (redesign slices A + D — slice D adds the under-the-hood
@@ -25955,9 +26246,10 @@ html.ui-v2 .ag2-inspector-backdrop { display: none; }
 @media (max-width: 1179px) {
   html.ui-v2 .ag2-inspector {
     position: fixed;
-    top: calc(var(--ui2-ovs-h, 48px) + var(--ui2-handover-h, 0px));
+    top: calc(var(--ui2-ovs-h) + var(--ui2-sa-t) + var(--ui2-handover-h));
     right: 0;
     bottom: 0;
+    padding-bottom: var(--ui2-sa-b);
     width: 0;
     z-index: 57;
     box-shadow: var(--shadow-overlay);
@@ -27296,9 +27588,9 @@ html.ui-v2 #tab-memory {
   overflow-y: auto;
 }
 html.ui-v2 .memory-wrap {
-  max-width: 860px;
+  width: 100%; min-width: 0; max-width: 1000px;
   margin: 0 auto;
-  padding: 18px 20px 40px;
+  padding: 26px 20px 40px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -27311,8 +27603,8 @@ html.ui-v2 .memory-head {
 }
 html.ui-v2 .memory-title {
   margin: 0;
-  font-size: 17px;
-  font-weight: 650;
+  font-size: 26px;
+  font-weight: 800; letter-spacing: -.02em;
   color: var(--text);
 }
 html.ui-v2 .memory-counts {
@@ -27328,6 +27620,10 @@ html.ui-v2 .memory-ephemeral-note {
   border-radius: 9px;
   background: var(--surface);
   padding: 7px 10px;
+}
+html.ui-v2 .memory-compose {
+  padding: 12px; border: 1px solid var(--line); border-radius: var(--r-card);
+  background: var(--surface);
 }
 html.ui-v2 .memory-compose,
 html.ui-v2 .memory-search {
@@ -27357,13 +27653,10 @@ html.ui-v2 .memory-search input[type="search"]:focus {
   border-color: var(--iris);
 }
 html.ui-v2 .memory-compose button {
-  cursor: pointer;
-  font-weight: 600;
+  cursor: pointer; padding-inline: 15px; font-weight: 700;
+  color: var(--on-accent); background: var(--iris);
 }
-html.ui-v2 .memory-compose button:hover {
-  border-color: var(--iris);
-  color: var(--iris);
-}
+html.ui-v2 .memory-compose button:hover { filter: brightness(1.08); }
 html.ui-v2 .memory-compose button:disabled {
   opacity: 0.5;
   cursor: default;
@@ -27572,6 +27865,19 @@ html.ui-v2 .memory-judge-strip input[type="text"] {
 html.ui-v2 .memory-judge-strip select {
   max-width: 340px;
 }
+
+html.ui-v2 .memory-wrap .ui-empty { font-size: 14px; color: var(--text-2); }
+html.ui-v2 .memory-wrap .ui-empty strong { font-size: 17px; color: var(--text); }
+html.ui-v2 .memory-wrap .ui-empty code { font-size: 12px; color: var(--iris-2); }
+@media (max-width: 680px) {
+  html.ui-v2 .memory-wrap { padding: 16px 14px 36px; overflow-wrap: anywhere; }
+  html.ui-v2 :is(.memory-head, .memory-compose, .memory-search, .memory-item-head) { flex-wrap: wrap; }
+  html.ui-v2 .memory-compose input { order: -1; flex-basis: 100%; font-size: 16px; }
+  html.ui-v2 .memory-compose select { flex: 1; min-width: 0; padding-inline: 5px; }
+  html.ui-v2 .memory-compose button { padding-inline: 10px; }
+  html.ui-v2 .memory-compose :is(select, button) { min-height: 38px; }
+  html.ui-v2 .memory-search input[type="search"] { flex-basis: 146px; font-size: 16px; }
+}
 /* ── static/app/ui2-plugins.css ── */
 /* Plugins & Skills tab (System; pane id #tab-plugins is permanent): the
    bundled-plugin catalog plus the unified skill catalog and the
@@ -27583,17 +27889,18 @@ html.ui-v2 .memory-judge-strip select {
 html.ui-v2 #tab-plugins { overflow-y: auto; }
 
 html.ui-v2 .plugins-wrap {
-  max-width: 860px;
+  width: 100%; min-width: 0; max-width: 1000px;
   margin: 0 auto;
-  padding: 18px 20px 40px;
+  padding: 26px 20px 40px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-html.ui-v2 .plugins-intro { color: var(--text-2); font-size: 13px; line-height: 1.5; }
+html.ui-v2 .plugins-title { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
+html.ui-v2 .plugins-intro { margin: -9px 0 7px; color: var(--text-2); font-size: 13px; line-height: 1.5; }
 
-html.ui-v2 .plugins-status { min-height: 18px; font-size: 12.5px; color: var(--text-2); }
+html.ui-v2 .plugins-status { min-height: 8px; font-size: 12.5px; color: var(--text-2); }
 html.ui-v2 .plugins-status-error { color: var(--rose); }
 
 html.ui-v2 .plugin-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
@@ -27702,6 +28009,12 @@ html.ui-v2 .skill-row-sha {
   font-size: 11px;
   color: var(--text-3);
   word-break: break-all;
+}
+
+@media (max-width: 760px) {
+  html.ui-v2 .plugins-wrap { padding: 16px 14px 36px; overflow-wrap: anywhere; }
+  html.ui-v2 :is(.plugin-card-head, .plugin-layer-head) { flex-wrap: wrap; }
+  html.ui-v2 .plugin-card-title { flex-basis: 100%; }
 }
 /* ── static/app/ui2-handover.css ── */
 /* ── ui2-handover — drain banner + predecessor chip (Track HS5) ──────
@@ -28552,6 +28865,32 @@ html.ui-v2 .session-window.menu-open .session-window-identity-row .session-windo
   /* touch devices have no hover: controls stay present, status stays */
   html.ui-v2 .session-window .session-window-action-cluster { display: inline-flex; }
   html.ui-v2 .session-window:hover .session-window-identity-row .session-window-status { display: inline-flex; }
+}
+/* Reserve room for the dot and any attention chip. A touch screen
+   shows all window controls even at 320px. When space is tight,
+   group them with the ID on a separate line below live status. */
+html.ui-v2 .session-window:is(.header-collapsed, .minimized) .session-window-health {
+  min-width: 16px; flex-basis: 16px;
+}
+html.ui-v2 .session-window:is(.header-collapsed, .minimized) .session-window-health:has(.vit-attn) {
+  min-width: 64px; flex-basis: 64px;
+}
+@container (max-width: 450px) {
+  html.ui-v2 .session-window .session-window-identity-row { gap: 4px; }
+  html.ui-v2 .session-window.header-collapsed:not(.minimized) .session-window-identity-row {
+    flex-wrap: wrap;
+  }
+  html.ui-v2 .session-window.minimized .session-window-identity-row .session-window-status {
+    min-width: 0; flex-shrink: 1; white-space: nowrap; overflow: hidden;
+  }
+}
+@media (hover: none) {
+  @container (max-width: 420px) {
+    html.ui-v2 .session-window.header-collapsed:not(.minimized) .session-window-identity-row:has(.active, .waiting, .vit-attn)::before {
+      content: ""; order: -1; flex-basis: 100%; margin-block: -2px;
+    }
+    html.ui-v2 .session-window.header-collapsed:not(.minimized) .session-window-identity-row .session-window-status { order: -2; }
+  }
 }
 /* fact line: quiet mono icon+value pairs (vit-chip tone in ui2-activity) */
 html.ui-v2 .session-window-facts-row { gap: 2px 10px; }
@@ -31722,6 +32061,13 @@ html.ui-v2 #tab-stats .ui2-fold-body .usage-cards { margin-top: 12px; }
   html.ui-v2 #tab-stats .ui2-model-stats { gap: 18px; }
   html.ui-v2 #tab-stats .ui2-fold-hint { display: none; }
 }
+
+@media (max-width: 600px) {
+  html.ui-v2 #tab-stats .ui-stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  html.ui-v2 #tab-stats .ui-stat { min-width: 0; padding: 10px 12px; gap: 4px; overflow-wrap: anywhere; }
+  html.ui-v2 #tab-stats #stats-kpi-row .ui-stat:first-child { grid-column: 1 / -1; }
+  html.ui-v2 #tab-stats .ui-stat-value { font-size: 20px; }
+}
 /* ── static/app/ui2-settings.css ── */
 /* ── ui-v2 Settings surface (design-overhaul P2) ───────────────────────
    Everything here is scoped under `html.ui-v2` — v1 stays
@@ -32309,6 +32655,7 @@ html.ui-v2 #tab-settings .settings-save-row {
 @media (max-width: 900px) {
   html.ui-v2 .ui2-set-shell { flex-direction: column; gap: 18px; }
   html.ui-v2 .ui2-set-side { width: 100%; position: static; }
+  html.ui-v2 .ui2-set-content { width: 100%; max-width: none; }
   html.ui-v2 .ui2-set-nav { flex-direction: row; flex-wrap: wrap; gap: 4px; }
   html.ui-v2 .ui2-set-nav-btn { width: auto; }
   html.ui-v2 .ui2-set-nav-btn.active { box-shadow: inset 0 -2px 0 var(--iris); }
@@ -32341,6 +32688,19 @@ html.ui-v2 .ui2-appearance-note {
 /* Inline code in section subtitles rides the design mono (chrome-audit
    cross-surface sweep). */
 html.ui-v2 #tab-settings .ui-section-sub code { font-family: var(--mono); }
+
+@media (max-width: 680px) {
+  html.ui-v2 .ui2-set-shell { padding: 16px 14px 36px; gap: 14px; }
+  html.ui-v2 .ui2-set-title { margin-bottom: 10px; }
+  html.ui-v2 .ui2-set-nav { display: grid; grid-template-columns: 1fr 1fr; }
+  html.ui-v2 .ui2-set-nav-btn { padding: 8px; font-size: 13px; }
+  html.ui-v2 #tab-settings .settings-row { align-items: flex-start; gap: 6px; }
+  html.ui-v2 #tab-settings .settings-row :is(input[type="text"], input[type="password"], select, textarea) {
+    min-width: 0; font-size: 16px;
+  }
+  html.ui-v2 #tab-settings :is(.ui2-rule-seg, .ui2-seg) { flex-wrap: wrap; max-width: 100%; }
+  html.ui-v2 .ui2-set-content { overflow-wrap: anywhere; }
+}
 /* ── static/app/ui2-composer-peek.css ── */
 /* ── composer conversation peek ─────────────────────────────────────────
    The container floats ABOVE the dock card: the bar is position:fixed, so
@@ -32977,7 +33337,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
       <span id="edit-message-label">Editing</span>
       <button type="button" id="edit-message-cancel" title="Cancel edit">x</button>
     </div>
-    <textarea id="activity-task-input" class="global-task-input" rows="1" placeholder="Enter task..."></textarea>
+    <textarea id="activity-task-input" class="global-task-input" aria-label="Task or reply" rows="1" placeholder="Enter task..."></textarea>
     <!-- File upload: hidden input triggered by the Attach button. `multiple`
          lets the user pick several at once; we fire one POST per file
          (to /api/session/current/uploads) so progress is independent per
@@ -33001,7 +33361,8 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
          and the automation-definition catalog (/api/agenda/definitions). -->
     <div id="tab-plugins" class="tab-pane">
       <div class="plugins-wrap">
-        <div class="plugins-intro">Optional bundled capabilities and agent skills. Bundled plugins ship no third-party code; skills are instructions — a skill you add here installs machine-wide for every backend and every project on this machine, and can be deactivated or removed below. There are no per-skill settings: a skill is prose, and its whole configuration is whether it is active. A plugin's real knobs are the environment and config its readiness checks name, outside this page; an automation definition takes its configuration at stamp time, through the fields and knobs the Automate sheet renders from what the definition declares.</div>
+        <h2 class="plugins-title">Plugins &amp; Skills</h2>
+        <p class="plugins-intro">Manage optional plugins, agent instructions and automations on this machine.</p>
         <section class="plugins-section">
           <h3 class="ui-section-title">Plugins</h3>
           <div id="plugins-status" class="plugins-status"></div>
@@ -33009,14 +33370,14 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
         </section>
         <section class="plugins-section">
           <h3 class="ui-section-title">Skills</h3>
-          <div class="plugins-section-sub">Every agent skill this daemon manages — shipped in the binary, carried by a bundled plugin, or added by you — with its install state in both machine-wide roots.</div>
+          <div class="plugins-section-sub">Skills are instructions for agents. Adding a skill installs it for every project and backend on this machine. You can deactivate or remove it here.</div>
           <div id="skills-status" class="plugins-status"></div>
           <div id="skill-add-slot"></div>
           <div id="skills-list"></div>
         </section>
         <section class="plugins-section">
           <h3 class="ui-section-title">Automation definitions</h3>
-          <div class="plugins-section-sub">SKILL.md files the Automate sheet stamps into automations. House definitions ship in the binary, read-only; a definition you add here joins the personal library — and if it takes a house name, your copy shadows the house one until you remove it. Stamping seals the file — firings execute the sealed bytes, and nothing runs until each proposed manifest is approved on its card.</div>
+          <div class="plugins-section-sub">Automate saves a fixed copy of each SKILL.md. Personal definitions override built-in ones with the same name until removed. Review and approve each proposed manifest on its card before it can run.</div>
           <div id="templates-status" class="plugins-status"></div>
           <div id="template-add-slot"></div>
           <div id="templates-list"></div>
@@ -33252,7 +33613,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
               <button type="button" class="concurrent-log-action" id="concurrent-log-maximize" title="Maximize concurrent view" aria-label="Maximize concurrent view">&#x26F6;</button>
             </div>
             <div class="log-stream" id="log-stream"></div>
-            <div class="ui-empty log-empty-overlay" id="log-empty-state" aria-hidden="true">
+            <div class="ui-empty log-empty-overlay" id="log-empty-state">
               <div class="ui-empty-glyph">
                 <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>
@@ -33394,19 +33755,19 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                 <div class="ui-explainer-step">
                   <div class="ui-explainer-kicker">Managed context</div>
                   <div class="ui-explainer-title">Watch</div>
-                  <div class="ui-explainer-text">Density and records show how the managed context evolves as the session runs.</div>
+                  <div class="ui-explainer-text">Track how much context the session uses.</div>
                 </div>
                 <div class="ui-explainer-arrow" aria-hidden="true">&#x2192;</div>
                 <div class="ui-explainer-step">
                   <div class="ui-explainer-kicker">Managed context</div>
                   <div class="ui-explainer-title">Anchor</div>
-                  <div class="ui-explainer-text">Pick the exact conversation item to branch from — from the log or the recent-anchor list.</div>
+                  <div class="ui-explainer-text">Choose a message to branch from in the log or recent anchors.</div>
                 </div>
                 <div class="ui-explainer-arrow" aria-hidden="true">&#x2192;</div>
                 <div class="ui-explainer-step">
                   <div class="ui-explainer-kicker">Managed context</div>
                   <div class="ui-explainer-title">Rewind</div>
-                  <div class="ui-explainer-text">Crystallize a clean continuation: keep the durable facts, drop the noise.</div>
+                  <div class="ui-explainer-text">Choose what to keep when the session continues.</div>
                 </div>
               </div>
 
@@ -34774,9 +35135,9 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                   <span class="sessions-fueled-text" id="new-session-fueled-text">Fueled &mdash; provider credentials active for the internal agent, ready to launch.</span>
                 </div>
                 <div id="new-session-unfueled-banner" class="sessions-unfueled-banner hidden">
-                  <span class="sessions-unfueled-text">No model credentials on this daemon &mdash; the internal agent can&rsquo;t start. External agents can still run with their own accounts.</span>
+                  <span class="sessions-unfueled-text">Add an API key for the built-in agent or select a coding agent with its own account.</span>
                   <button type="button" class="ui-btn sessions-unfueled-add-keys" onclick="focusSettingsApiKeys()">Add API keys</button>
-                  <button type="button" class="ui-btn sessions-unfueled-signin" onclick="focusVaultAgentSignin()">Sign in an agent</button>
+                  <button type="button" class="ui-btn sessions-unfueled-signin" onclick="focusVaultAgentSignin()">Agent accounts</button>
                 </div>
                 <details class="ui-fold sessions-new-external-fold" id="new-session-external-fold">
                   <summary>External agent options</summary>
@@ -35029,7 +35390,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                 </div>
                 <div id="files-ide-empty" class="files-ide-empty">
                   <div class="ui-empty-title">No file open</div>
-                  <div class="ui-empty-sub">Choose a file from the browser on the left, or create one with New file. Every write is checked against this target's filesystem grants.</div>
+                  <div class="ui-empty-sub">Open a file from the list or choose New file. Writes require permission on the selected machine.</div>
                 </div>
               </div>
               <div class="files-ide-statusbar">
@@ -36514,6 +36875,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
      items below are .tab-btn[data-tab] so the existing router wires their
      clicks and active state exactly like the bar it replaces. -->
 
+<dialog id="ui2-nav-drawer" aria-label="Navigation"></dialog>
 <nav id="ui2-nav" aria-label="Primary" tabindex="-1">
   <div class="ui2-nav-top">
     <div class="ui2-brand">
@@ -36537,6 +36899,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
         <circle cx="306" cy="432" r="11" fill="#a6e3a1" opacity=".6"/>
       </svg></div>
       <div class="ui2-brand-word ui2-nav-label">Intendant</div>
+      <button type="button" id="ui2-nav-close" aria-label="Close navigation"></button>
     </div>
     <button type="button" class="ui2-host-btn ui2-nav-label" id="ui2-host-btn"
             title="This daemon. Fleet controls live in Access → Daemons.">
@@ -36571,6 +36934,8 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
 </nav>
 
 <header id="ui2-oversight">
+  <button type="button" id="ui2-nav-open" aria-label="Open navigation"
+          aria-controls="ui2-nav-drawer" aria-haspopup="dialog" aria-expanded="false"></button>
   <div class="ui2-pill" id="ui2-phase-pill" data-cat="idle">
     <span class="ui2-pill-dot"></span>
     <span class="ui2-pill-text" id="ui2-phase-text">Idle</span>
@@ -36624,7 +36989,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
           title="Switch to light theme" aria-label="Switch theme">
     <span id="ui2-theme-icon"></span>
   </button>
-  <button type="button" class="ui2-search" id="ui2-search-btn" title="Command palette">
+  <button type="button" class="ui2-search" id="ui2-search-btn" title="Command palette" aria-label="Search commands and sessions">
     <span class="ui2-search-icon" id="ui2-search-icon"></span>
     <span class="ui2-ovs-compact-hide">Search</span>
     <span class="ui2-kbd" id="ui2-search-kbd">⌘K</span>
@@ -36655,7 +37020,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
   <div id="ui2-palette" role="dialog" aria-modal="true" aria-label="Command palette">
     <div class="ui2-palette-search">
       <span class="ui2-palette-search-icon" id="ui2-palette-search-icon"></span>
-      <input id="ui2-palette-input" type="text" placeholder="Search screens…"
+      <input id="ui2-palette-input" type="text" placeholder="Search screens, sessions and actions…" aria-label="Search screens, sessions and actions"
              autocomplete="off" spellcheck="false">
       <span class="ui2-kbd">ESC</span>
     </div>
@@ -36787,6 +37152,7 @@ const UI2_ICON_PATHS = {
   moon: '<path d="M20.2 13.2A8.2 8.2 0 0 1 10.8 3.8a8.2 8.2 0 1 0 9.4 9.4Z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>',
   send: '<path d="M12 20V5"/><path d="M6 11l6-6 6 6"/>',
+  menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
   plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
   attach: '<path d="M18.4 8.6l-7.7 7.7a3 3 0 0 1-4.3-4.3l7.8-7.7a2 2 0 0 1 2.9 2.9l-7.8 7.7"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v3"/>',
@@ -36977,6 +37343,7 @@ function ui2BuildNav() {
         btn.addEventListener('click', () => routeTo(item.route[0], item.route[1]));
       }
       btn.title = item.label;
+      btn.setAttribute('aria-label', item.label);
       btn.innerHTML =
         `<span class="ui2-nav-icon">${ui2Icon(item.icon, 18)}</span>` +
         `<span class="ui2-nav-item-label ui2-nav-label">${item.label}</span>`;
@@ -36997,6 +37364,56 @@ function ui2BuildNav() {
   if (dialIcon) dialIcon.innerHTML = ui2Icon('dial', 18);
   const chev = document.getElementById('ui2-host-chev');
   if (chev) chev.innerHTML = ui2Icon('chev', 15);
+}
+
+// Keep one set of router buttons. The native modal handles keyboard focus,
+// Escape and background inertness, even over a terminal or Station canvas.
+function ui2WireNavigation() {
+  const drawer = document.getElementById('ui2-nav-drawer');
+  const nav = document.getElementById('ui2-nav');
+  const open = document.getElementById('ui2-nav-open');
+  const close = document.getElementById('ui2-nav-close');
+  const narrow = matchMedia('(max-width: 760px)');
+  open.innerHTML = ui2Icon('menu', 21);
+  close.innerHTML = ui2Icon('close', 20);
+
+  function showNav() {
+    if (!narrow.matches) { nav.focus(); return; }
+    if (drawer.open) return;
+    drawer.appendChild(nav);
+    open.setAttribute('aria-expanded', 'true');
+    drawer.showModal();
+    nav.querySelector('[aria-current="page"]')?.focus();
+  }
+  function hideNav() {
+    if (drawer.open) drawer.close();
+    drawer.after(nav);
+    open.setAttribute('aria-expanded', 'false');
+  }
+  open.addEventListener('click', showNav);
+  document.querySelector('.ui2-skip')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    showNav();
+  });
+  drawer.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    hideNav();
+  });
+  drawer.addEventListener('click', (event) => {
+    if (event.target === drawer || event.target.closest('button')) hideNav();
+  });
+  narrow.addEventListener('change', () => {
+    if (drawer.open) hideNav();
+    if (narrow.matches && nav.contains(document.activeElement)) open.focus();
+  });
+
+  // Live status (capacity, leases, XR, etc.) can add a second line. Reserve
+  // its actual height instead of clipping the actions or covering the pane.
+  const bar = document.getElementById('ui2-oversight');
+  new ResizeObserver(([entry]) => {
+    // contentRect excludes the safe-area padding and the 1px bottom border.
+    document.documentElement.style.setProperty('--ui2-ovs-h', Math.ceil(entry.contentRect.height + 1) + 'px');
+  }).observe(bar);
 }
 
 // Observe one source element; run apply() now and on any mutation.
@@ -37039,7 +37456,7 @@ function ui2WireMirrors() {
     stop.hidden = !shown;
     stop.disabled = src.disabled;
     const label = document.getElementById('ui2-stop-label');
-    if (label) label.textContent = (src.textContent || 'Stop').replace(/^[■\s]+/, '').trim() || 'Stop';
+    if (label) label.textContent = (src.textContent || 'Stop').replace(/^[■⏹\uFE0F\s]+/, '').trim() || 'Stop';
   });
   const stopBtn = document.getElementById('ui2-stop-btn');
   if (stopBtn) stopBtn.addEventListener('click', () => {
@@ -37056,21 +37473,18 @@ function ui2WireMirrors() {
     if (label) label.textContent = (src.textContent || '0%').trim();
   });
 
-  // Daemon session id.
-  ui2Mirror('sb-session', (src) => {
-    const out = document.getElementById('ui2-session-id');
-    if (out) {
-      const id = (src.textContent || '').trim();
-      out.textContent = id ? `· session ${id}` : '';
-    }
-  });
+  // ui2ApplyFocusSurface owns the session label. The daemon's own
+  // session (#sb-session) is usually not the conversation on screen.
 
   // Transport summary: label text + ok/warn/err state, click → diagnostics.
   ui2Mirror('sb-dashboard-transport', (src) => {
     const conn = document.getElementById('ui2-conn');
     const label = document.getElementById('ui2-conn-label');
     if (!conn || !label) return;
-    label.textContent = (src.textContent || '').replace(/\s+/g, ' ').trim() || 'connecting…';
+    const status = document.getElementById('sb-dashboard-transport-label')?.textContent?.trim() || 'Connecting…';
+    const route = document.getElementById('sb-dashboard-transport-prefix')?.textContent?.trim();
+    label.textContent = route && route !== 'access' ? route + ' · ' + status : status;
+    conn.setAttribute('aria-label', 'Connection diagnostics, ' + label.textContent);
     const cls = src.className + ' ' + [...src.querySelectorAll('*')].map((n) => n.className).join(' ');
     conn.dataset.state = /err|fail/.test(cls) ? 'err' : /warn|reconnect|checking|relay/i.test(cls) ? 'warn' : /ok|ready/i.test(cls) ? 'ok' : '';
   });
@@ -37149,7 +37563,7 @@ function ui2WireMirrors() {
     // Always at least the "all sessions" option: an option-less select
     // renders as a bare ~40px chevron with no label at all (the pre-wire
     // boot state), and the control's whole job is showing the selection.
-    const options = [['', 'all sessions']];
+    const options = [['', 'All sessions']];
     if (typeof sessionWindows !== 'undefined') {
       for (const [sid] of sessionWindows) {
         let label = sid.slice(0, 8);
@@ -37790,6 +38204,8 @@ function ui2PaletteGo(item) {
 function ui2PaletteOpen() {
   const backdrop = document.getElementById('ui2-palette-backdrop');
   if (!backdrop || ui2Palette.open) return;
+  // A modal drawer would otherwise keep the palette background inert.
+  if (document.getElementById('ui2-nav-drawer').open) document.getElementById('ui2-nav-close').click();
   ui2Palette.open = true;
   ui2Palette.selected = 0;
   const activePane = document.querySelector('.tab-pane.active');
@@ -38142,6 +38558,7 @@ ui2BuildNav();
   // open-then-close the palette and arrows double-step. Same idiom as the
   // ui2-activity boot.
   const wire = () => {
+    ui2WireNavigation();
     ui2WireMirrors();
     ui2WirePalette();
     ui2WireComposerMech();
@@ -38879,7 +39296,7 @@ function ui2WireArrangeMenu() {
 // button's TEXT is state (Send / ↗ Steer / Save & rerun) — left alone.
 function ui2DressComposer() {
   const input = document.getElementById('activity-task-input');
-  if (input) input.placeholder = 'Reply, steer, or describe a new task…';
+  if (input) input.placeholder = 'Task or reply…';
   const attach = document.getElementById('upload-attach-btn');
   if (attach && typeof ui2Icon === 'function') attach.innerHTML = ui2Icon('attach', 15);
 }
@@ -38946,6 +39363,12 @@ function ui2ApplyFocusSurface() {
   // CSS is the single reader: "session" promotes the marked window and
   // retires the combined stream; "all" is the pre-existing combined view.
   root.dataset.ui2Focus = win ? 'session' : 'all';
+  const heading = document.getElementById('ui2-session-id');
+  if (heading) {
+    const label = win ? '· ' + sid.slice(0, 8) : '';
+    if (heading.textContent !== label) heading.textContent = label;
+    if (heading.title !== sid) heading.title = sid;
+  }
   // A session promoted straight into Focus may never have been opened in
   // Grid, so its window can still be empty. Hydration is idempotent (it
   // no-ops on non-empty history and on an in-flight fetch), which makes
@@ -39078,7 +39501,8 @@ function ui2QueueFocusSurface() {
 function ui2TagEntry(e) {
   if (e.classList.contains('ui2-raw-checked')) return;
   e.classList.add('ui2-raw-checked');
-  const text = (e.querySelector('.log-content')?.textContent || '').trim();
+  const content = e.querySelector('.log-content');
+  const text = (content?.textContent || '').trim();
   if (/^\[(codex|claude(-code)?|kimi(-code)?|pi|agy|antigravity|backend) stderr\]/i.test(text)) {
     e.classList.add('ui2-stderr');
   }
@@ -39092,6 +39516,14 @@ function ui2TagEntry(e) {
     /^(Round \d+ complete|Turn \d+ started|Session (started|attached)|Done signal)/.test(text)
   ) {
     e.classList.add('ui2-meta');
+    // The window already identifies the session. Preserve the original
+    // event in the tooltip and the copy button's raw-text store.
+    const label = text.replace(/^Session started: [0-9a-f-]{36}$/i, 'Session started')
+      .replace(/^(Round \d+ complete) \(1 turns\)$/, '$1 (1 turn)');
+    if (label !== text && !content.childElementCount) {
+      content.title = text;
+      content.textContent = label;
+    }
   }
 }
 
@@ -39210,6 +39642,8 @@ function ui2RailSetRow(id, text, titleLines, state) {
   // feeds every style-invalidation pass (the `:has()` before-mutation
   // walk) once per row per second for nothing.
   const value = row.querySelector('.ui2-rail-value');
+  const empty = !text || text === '—';
+  if (row.hidden !== empty) row.hidden = empty;
   const nextText = text || '—';
   if (value && value.textContent !== nextText) value.textContent = nextText;
   const nextTitle = Array.isArray(titleLines) ? titleLines.join('\n') : '';
@@ -39355,10 +39789,11 @@ function ui2RailTick(force) {
 
   const cache = (vitals && typeof sessionVitalsCacheSegment === 'function')
     ? sessionVitalsCacheSegment(vitals.cache) : null;
-  // cold = no cache yet — neutral, not an alarm (rose on a fresh session
-  // read as a fault); expiring joins crit like v1's red.
-  ui2RailSetRow('ui2-rail-cache', cache ? cache.text : '', cache ? cache.titleLines : null,
-    cache ? (/cache-crit|cache-expiring/.test(cache.cls) ? 'crit' : /cache-warn/.test(cache.cls) ? 'warn' : /cache-cold/.test(cache.cls) ? null : 'ok') : null);
+  // A low hit rate is normal on the first request. Reserve a warning
+  // for actual expiry pressure and keep cold caches neutral.
+  ui2RailSetRow('ui2-rail-cache', cache?.text, cache?.titleLines,
+    cache?.cls.includes('cache-expiring') ? 'warn' :
+      cache?.cls.includes('cache-ok') && !cache.cls.includes('cache-cold') ? 'ok' : null);
 
   const limits = (vitals && typeof sessionVitalsLimitsSegment === 'function')
     ? sessionVitalsLimitsSegment(vitals.limits) : null;
@@ -39369,7 +39804,7 @@ function ui2RailTick(force) {
   // oversight-bar chip reads).
   const pctSrc = document.getElementById('sb-budget-pct');
   const pctText = pctSrc ? (pctSrc.textContent || '').trim() : '';
-  ui2RailSetRow('ui2-rail-ctx', pctText || '—', null, null);
+  ui2RailSetRow('ui2-rail-ctx', pctText === '--' ? '' : pctText, null, null);
   const fill = document.getElementById('ui2-rail-ctx-fill');
   if (fill) {
     const width = Math.max(0, Math.min(100, parseFloat(pctText) || 0)) + '%';
@@ -39466,7 +39901,7 @@ import * as THREE from '/three.module.min.js';
 // daemon upgrade, tabs left open would otherwise keep running old code
 // against the new daemon indefinitely (the "stale photograph" multi-tab
 // failure class).
-const INTENDANT_APP_BUILD = '2f301c9e3e35d86e';
+const INTENDANT_APP_BUILD = '67092a861744f4b5';
 
 let staleBuildNudged = false;
 function maybeNudgeStaleBuild(serverBuild) {
@@ -39478,26 +39913,38 @@ function maybeNudgeStaleBuild(serverBuild) {
   if (server === INTENDANT_APP_BUILD || staleBuildNudged) return;
   staleBuildNudged = true;
   console.info(`[dashboard] daemon serves build ${server}; this tab runs ${INTENDANT_APP_BUILD} — reload to update`);
-  // A draft in the composer must never be reload-clobbered; hidden tabs
-  // with nothing in flight self-heal invisibly.
-  const reloadSafe = () =>
-    !(document.getElementById('new-session-input')?.value || '').trim();
-  if (document.hidden && reloadSafe()) {
+  showDashboardReloadNotice('ui-stale-build-banner', 'A new dashboard version is available.');
+}
+
+// A tab switch must not discard a draft, a staged upload or a file edit.
+// Check at the moment of reload, including later visibility transitions.
+function dashboardHasDraft() {
+  return ['activity-task-input', 'new-session-input', 'ag2-compose-title', 'memory-add-statement']
+    .some(id => document.getElementById(id)?.value)
+    || pendingAttachments.length > 0
+    || [...filesIdeBuffers.values()].some(filesIdeBufferDirty);
+}
+
+function showDashboardReloadNotice(id, message) {
+  if (document.hidden && !dashboardHasDraft()) {
     location.reload();
     return;
   }
+  if (document.querySelector('#ui-stale-build-banner, #ui-daemon-boot-banner')) return;
   const banner = document.createElement('div');
-  banner.id = 'ui-stale-build-banner';
+  banner.id = id;
+  banner.setAttribute('role', 'status');
   const text = document.createElement('span');
-  text.textContent = 'The daemon updated — this dashboard is from an older build.';
+  text.textContent = message;
   const btn = document.createElement('button');
   btn.textContent = 'Reload';
-  btn.addEventListener('click', () => location.reload());
-  banner.appendChild(text);
-  banner.appendChild(btn);
-  document.body.appendChild(banner);
+  btn.addEventListener('click', () => {
+    if (!dashboardHasDraft() || confirm('Reload now and discard unsaved changes?')) location.reload();
+  });
+  banner.append(text, btn);
+  document.getElementById('ui2-oversight').appendChild(banner);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && reloadSafe()) location.reload();
+    if (document.hidden && !dashboardHasDraft()) location.reload();
   });
 }
 
@@ -39520,25 +39967,7 @@ function maybeNudgeDaemonBoot(bootId) {
   if (boot === daemonBootId || daemonBootNudged) return;
   daemonBootNudged = true;
   console.info(`[dashboard] daemon boot ${boot} is answering; this tab attached to ${daemonBootId} — reload to reattach`);
-  const reloadSafe = () =>
-    !(document.getElementById('new-session-input')?.value || '').trim();
-  if (document.hidden && reloadSafe()) {
-    location.reload();
-    return;
-  }
-  const banner = document.createElement('div');
-  banner.id = 'ui-daemon-boot-banner';
-  const text = document.createElement('span');
-  text.textContent = 'The daemon updated — a new process is serving this dashboard.';
-  const btn = document.createElement('button');
-  btn.textContent = 'Reload';
-  btn.addEventListener('click', () => location.reload());
-  banner.appendChild(text);
-  banner.appendChild(btn);
-  document.body.appendChild(banner);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && reloadSafe()) location.reload();
-  });
+  showDashboardReloadNotice('ui-daemon-boot-banner', 'The daemon restarted. Reload to reconnect.');
 }
 
 // ── Per-tab identity ──
@@ -39730,7 +40159,7 @@ function maybeShowStaleLoopbackTokenBanner() {
   btn.addEventListener('click', () => banner.remove());
   banner.appendChild(text);
   banner.appendChild(btn);
-  document.body.appendChild(banner);
+  document.getElementById('ui2-oversight').appendChild(banner);
 }
 
 function noteOwnerLaneApiFailure() {
@@ -40445,64 +40874,63 @@ function applyUnfueledEmptyState(unfueled) {
   const ready = readyExternalAgents();
   const leadWithReady = !DASHBOARD_CONNECT_MODE && ready.length > 0;
   if (DASHBOARD_CONNECT_MODE) {
-    // Scope the claim to the built-in agent: an unfueled daemon still runs
-    // external agents (their accounts), terminal, files, and display.
-    title.textContent = 'The built-in agent has no fuel yet';
-    hint.textContent = 'This daemon is claimed and connected, but holds no provider '
-      + 'credential for the built-in agent. Grant a time-boxed lease from your vault '
-      + 'and it can start working.';
+    title.textContent = 'Connect the built-in agent';
+    hint.textContent = 'This machine is connected. Grant a temporary credential lease from your vault to run the built-in agent.';
   } else if (leadWithReady) {
-    // Signed-in / leased external agents mean this machine can work right
-    // now — lead with that, and demote the built-in agent's missing key to
-    // the explanatory line. The greeting must never read as a blocker
-    // while the daemon is usable.
     const names = ready.map(agent => agent.label || agent.id);
-    const one = names.length === 1;
-    title.textContent = `${joinAgentNames(names)} ${one ? 'is' : 'are'} ready to work`;
-    hint.textContent = (one
-      ? 'It runs on its own account and needs no fuel — send it a task below. '
-      : 'They run on their own accounts and need no fuel — pick one as the target below and send a task. ')
-      + 'The built-in agent has no fuel yet: add a provider key in Settings → API Keys '
-      + '(applies immediately, no restart), or use a .env key on the daemon or a vault credential lease.';
+    title.textContent = joinAgentNames(names) + (names.length === 1 ? ' is ready' : ' are ready');
+    hint.textContent = 'Start a session with a connected agent, or add an API key to use the built-in agent.';
   } else {
-    // Scope the claim to the built-in agent: an unfueled daemon still runs
-    // external agents (their accounts), terminal, files, and display.
-    title.textContent = 'The built-in agent has no fuel yet';
-    hint.textContent = 'The daemon found no provider API key for the built-in agent. '
-      + 'Add a provider key in Settings → API Keys — it applies immediately, '
-      + 'no restart. (A .env key on the daemon or a vault credential lease works too.)';
+    title.textContent = 'Choose how to get started';
+    hint.textContent = 'Use a coding agent on this machine or add a provider API key for the built-in agent.';
   }
-  ensureUnfueledActions(hint);
+  ensureUnfueledActions(hint, ready);
   applyUnfueledExternalAgentNote(empty, { omitReady: leadWithReady });
 }
 
-/* The unfueled CTAs, as peers: add a provider API key, or sign an external
-   agent into its subscription account (the Vault tab's "Agent accounts"
-   section). Per page load the row's content is constant — connect mode
-   never changes mid-load, and both direct variants share the same two
-   buttons — so it is built once and removed when fuel lands. */
-function ensureUnfueledActions(hint) {
-  if (document.getElementById('log-empty-actions')) return;
+// Offer a launch shortcut only for an installed backend. Opening the
+// regular session form leaves credentials and launch approval to the user.
+function ensureUnfueledActions(hint, ready) {
+  const installed = installedExternalAgents();
+  const launch = ready.length ? ready : installed.filter(agent => agent.id === 'agy');
+  const first = launch[0];
+  const existing = document.getElementById('log-empty-actions');
+  const shortcut = DASHBOARD_CONNECT_MODE ? '' : JSON.stringify(launch.map(a => [a.id, a.label]));
+  if (existing?.dataset.shortcut === shortcut) return;
+  existing?.remove();
   const row = document.createElement('div');
+  row.dataset.shortcut = shortcut;
   row.id = 'log-empty-actions';
   row.className = 'ui-empty-actions';
   const makeButton = (id, label, onClick) => {
     const btn = document.createElement('button');
     btn.id = id;
+    btn.type = 'button';
     btn.className = 'ui-empty-btn';
     btn.textContent = label;
     btn.addEventListener('click', onClick);
     return btn;
   };
   if (DASHBOARD_CONNECT_MODE) {
-    row.appendChild(makeButton('log-empty-fuel', 'Fuel from your vault',
+    row.appendChild(makeButton('log-empty-fuel', 'Open vault access',
       () => routeTo('access', 'advanced')));
   } else {
-    row.appendChild(makeButton('log-empty-fuel', 'Add API keys', () => {
+    if (first) {
+      const label = launch.length === 1 ? 'Use ' + (first.label || first.id) : 'New session';
+      row.appendChild(makeButton('log-empty-launch', label, () => {
+        const select = document.getElementById('new-session-agent');
+        if (select && !launch.some(agent => agent.id === select.value)) {
+          select.value = first.id;
+          select.dispatchEvent(new Event('change'));
+        }
+        openNewSessionFromPrompt();
+      }));
+    }
+    row.appendChild(makeButton('log-empty-fuel', 'Add API key', () => {
       if (typeof focusSettingsApiKeys === 'function') focusSettingsApiKeys();
       else routeTo('settings');
     }));
-    row.appendChild(makeButton('log-empty-signin', 'Sign in an agent', () => {
+    row.appendChild(makeButton('log-empty-signin', 'Agent accounts', () => {
       if (typeof focusVaultAgentSignin === 'function') focusVaultAgentSignin();
       else routeTo('vault');
     }));
@@ -40534,7 +40962,7 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
   );
   // Antigravity authenticates on the daemon. No Vault OAuth lease or
   // dashboard sign-in ceremony is available for it.
-  const needsAgyLogin = installed.some(agent => agent.id === 'agy' && agent.local_login !== true);
+  const needsAgyLogin = installed.some(agent => agent.id === 'agy' && !agent.leased && agent.local_login !== true);
   const signedOut = installed.filter(
     agent => agent.id !== 'agy' && !agent.leased && agent.local_login === false
   );
@@ -40569,11 +40997,8 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
       ? `${names(ownLogin)} is installed and runs on its own login — or a subscription lease from your vault`
       : `${names(ownLogin)} are installed and run on their own logins — or a subscription lease from your vault`);
   }
-  if (needsAgyLogin) {
-    parts.push('Antigravity uses its own login. Run agy on the daemon host to sign in');
-  }
   let note = document.getElementById('log-empty-external-agents');
-  if (!parts.length) {
+  if (!parts.length && !needsAgyLogin) {
     if (note) note.remove();
   } else {
     if (!note) {
@@ -40582,7 +41007,12 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
       note.className = 'ui-empty-hint';
       empty.appendChild(note);
     }
-    note.textContent = parts.join('. ') + '.';
+    note.textContent = parts.length ? parts.join('. ') + '. ' : '';
+    if (needsAgyLogin) {
+      const command = document.createElement('code');
+      command.textContent = 'agy login --no-browser';
+      note.append('Antigravity uses its own account. To sign in, run ', command, ' on the host.');
+    }
   }
   applyUnfueledInstallActions(empty);
 }
@@ -40604,16 +41034,23 @@ function applyUnfueledInstallActions(empty) {
     if (row) row.remove();
     return;
   }
-  if (row) row.remove();
-  row = document.createElement('div');
+  // Re-probes must not collapse an open list or steal keyboard focus.
+  const signature = JSON.stringify(missing.map(a => [a.id, a.label, a.install.command]));
+  if (row?.dataset.installers === signature) return;
+  const expanded = row?.open;
+  row?.remove();
+  row = document.createElement('details');
   row.id = 'log-empty-install';
-  row.className = 'ui-empty-actions';
+  row.open = !!expanded;
+  row.dataset.installers = signature;
+  const summary = document.createElement('summary');
+  summary.textContent = 'Install a coding agent';
   const lead = document.createElement('div');
   lead.className = 'ui-empty-hint';
-  lead.textContent = (missing.length === 1
-    ? `${missing[0].label || missing[0].id} is not installed on this machine — Intendant can run its official installer here, with your approval first.`
-    : `${joinAgentNames(missing.map(agent => agent.label || agent.id))} are not installed on this machine — Intendant can run their official installers here, with your approval first.`);
-  row.appendChild(lead);
+  lead.textContent = 'Review and approve the official installer before it runs on this machine.';
+  const actions = document.createElement('div');
+  actions.className = 'ui-empty-actions';
+  row.append(summary, lead, actions);
   for (const agent of missing) {
     const btn = document.createElement('button');
     btn.className = 'ui-empty-btn';
@@ -40631,7 +41068,7 @@ function applyUnfueledInstallActions(empty) {
       if (typeof focusVaultAgentSignin === 'function') focusVaultAgentSignin(agent.id);
       if (typeof agentInstallEnsurePoll === 'function') agentInstallEnsurePoll();
     });
-    row.appendChild(btn);
+    actions.appendChild(btn);
   }
   empty.appendChild(row);
 }
@@ -42280,13 +42717,19 @@ async function hostedControlManagementPost(path, body) {
 
 async function hostedControlRefreshManagement(force = false) {
   if (hostedControlActive()) return null;
-  if (!force && hostedControlManagement && Date.now() - hostedControlManagementFetchedAt < 15000) {
+  if (!force && hostedControlManagementFetchedAt && Date.now() - hostedControlManagementFetchedAt < 15000) {
     return hostedControlManagement;
   }
   if (hostedControlManagementInFlight) return hostedControlManagementInFlight;
   hostedControlManagementInFlight = fetch('/api/access/hosted-control', { cache: 'no-store' })
     .then(async response => {
-      if (response.status === 404) return null;
+      // An unconfigured daemon has no management endpoint. Cache that
+      // result too, or every Access repaint triggers another 404.
+      if (response.status === 404) {
+        hostedControlManagement = null;
+        hostedControlManagementFetchedAt = Date.now();
+        return null;
+      }
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || `Hosted-control state failed (${response.status})`);
       hostedControlManagement = body;
@@ -57080,7 +57523,6 @@ async function main() {
   // DataChannel event frames so both transports exercise identical UI code.
   dashboardServerMessageDispatcher = (msg) => {
     // Handle annotation responses before WASM.
-    // msg is a JS object (from WASM serde), not a raw string.
     try {
       const d = typeof msg === 'string' ? JSON.parse(msg) : msg;
       if (dashboardShouldDropDuplicateServerMessage(d)) return;
@@ -57572,6 +58014,14 @@ async function main() {
         serverMsgStep(d, 'sessions_metadata_refresh', () => scheduleSessionsMetadataRefresh());
       }
       serverMsgStep(d, 'tunneled_server_message', () => maybeHandleDashboardTunneledServerMessage(d));
+      // Rebuild resident windows without the WASM live-start reducer,
+      // which drops the replay flag, switches focus and logs a fake start.
+      if (d.event === 'session_started' && d.replayed === true) {
+        serverMsgStep(d, 'session_started', () => processCommands([{
+          cmd: 'session_started', session_id: d.session_id, task: d.task, replayed: true,
+        }]));
+        return;
+      }
     } catch (e) {
       // Backstop for the pre-branch steps (parse, dedupe key building) —
       // per-branch failures are already isolated and logged above.
@@ -60366,6 +60816,7 @@ function showControlToast(kind, text) {
   const toastKind = kind === 'error' ? 'error' : (kind === 'success' ? 'success' : 'info');
   toast.className = 'control-toast ' + toastKind;
   if (host === document.body) toast.classList.add('global-command-toast');
+  toast.setAttribute('role', toastKind === 'error' ? 'alert' : 'status');
   toast.textContent = text;
   host.appendChild(toast);
   setTimeout(() => {
@@ -63109,9 +63560,13 @@ function wireCollapsibleLogEntry(entry, cnt, sourceEntry = null) {
   }
   _wiredCollapsibleLogEntries.add(entry);
   entry.addEventListener('click', (event) => {
-    if (event.target?.closest?.('.log-edit-message, .log-copy-entry')) return;
+    if (event.target?.closest?.('a, button:not(.collapse-toggle), input, textarea, select')) return;
+    const selection = window.getSelection();
+    if (!event.target?.closest?.('.collapse-toggle') && selection && !selection.isCollapsed
+        && entry.contains(selection.anchorNode)) return;
     const expanding = !entry.classList.contains('expanded');
     entry.classList.toggle('expanded', expanding);
+    entry.querySelector(':scope > button.collapse-toggle')?.setAttribute('aria-expanded', String(expanding));
     if (expanding) appendDeferredLogImages(entry, cnt);
   });
 }
@@ -66730,7 +67185,8 @@ function sessionVitalsCacheSegment(cache) {
   const ttl = models.find((m) => m.key === 'cache-ttl');
   if (ttl) cls += ttl.tone === 'crit' ? ' cache-expiring' : ttl.text === '✗' ? ' cache-cold' : '';
   return {
-    text: models.map((m) => m.text).join(' '),
+    text: models.map(m => m.key === 'cache-hit' ? m.factText + ' hit'
+      : m.ticking ? m.factText + ' left' : 'cold').join(' · '),
     titleLines: models.flatMap((m) => m.explainLines),
     cls,
     ticking: models.some((m) => m.ticking),
@@ -68406,12 +68862,27 @@ function applySessionVitals(raw = {}, options = {}) {
   for (const id of sessionGoalUpdateIds(sid)) {
     const meta = sessionMetadataById.get(id) || {};
     const merged = mergeSessionVitals(vitals, meta.vitals);
+    if (options.replay && meta.vitals?.activity) merged.activity = meta.vitals.activity;
     sessionMetadataById.set(id, {
       ...meta, vitals: merged,
       ...(limitsSequence !== null ? { vitalsLimitsSequence: limitsSequence } : {}),
     });
     if (sessionWindows.has(id)) {
       const win = sessionWindows.get(id);
+      // Bootstrap sends the current activity snapshot after the replayed
+      // window announcement. Only that snapshot can restore a live turn.
+      // History routinely ends at Turn started even for completed work.
+      if (win.awaitingBootstrapActivity && !options.replay && !processingLogReplay && vitals.activity) {
+        win.awaitingBootstrapActivity = false;
+        const state = vitals.activity.state;
+        const phase = ['reasoning', 'awaiting-api', 'rate-limited'].includes(state) ? 'thinking'
+          : ['tool-running', 'responding', 'stalled'].includes(state) ? 'running'
+          : state === 'idle' ? 'idle' : '';
+        if (phase && !win.ended && !win.phase.startsWith('waiting') && win.phase !== 'interrupting') {
+          if (id === resolvePromptTargetSessionId()) setPhase(phase);
+          else updateSessionWindow(id, { phase });
+        }
+      }
       renderSessionWindowVitals(win, merged);
       maybeRefreshSessionWindowActivityPill(id, win, merged);
     }
@@ -74446,6 +74917,7 @@ function ensureSessionWindow(sessionId, meta = {}) {
   const task = document.createElement('div');
   task.className = 'session-window-task';
   task.textContent = meta.task || 'initial message pending';
+  task.classList.toggle('has-message', !!meta.task);
   task.title = meta.task || 'Initial user message not known yet';
   const status = document.createElement('span');
   status.className = 'session-window-status';
@@ -75001,6 +75473,7 @@ function updateSessionWindow(sessionId, meta = {}) {
     );
   }
   if (meta.task) {
+    win.task.classList.add('has-message');
     win.task.textContent = meta.task;
     win.task.title = meta.task;
   }
@@ -75925,13 +76398,16 @@ function appendLogEntryToSessionWindow(entry, batch = null) {
 }
 
 function inferSessionPhaseFromLog(c) {
+  // History can end mid-turn or omit the final phase event. Replaying it
+  // must never override live status or bring back Stop and Steer.
+  if (processingLogReplay) return;
   const sid = sessionWindowTargetForLogSession(c && c.session_id);
   if (!sid) return;
   const content = String(c.content || '');
   const level = String(c.level || '').toLowerCase();
   let phase = '';
   if (content.startsWith('Turn ')) phase = 'thinking';
-  else if (!processingLogReplay && level === 'model') phase = 'thinking';
+  else if (level === 'model') phase = 'thinking';
   else if (level === 'agent' || content.startsWith('Running on display')) phase = 'running';
   else if (content.startsWith('Approval required') || content.startsWith('Question:')) phase = 'waiting';
   else if (content.startsWith('Task complete:')) phase = 'done';
@@ -75951,7 +76427,7 @@ function inferSessionPhaseFromLog(c) {
     updateSessionWindow(sid, { phase });
     // First live activity for the session = its queued follow-up became
     // the running turn's input (see retirePendingFollowUpRowsForSession).
-    if ((phase === 'thinking' || phase === 'running') && !processingLogReplay
+    if ((phase === 'thinking' || phase === 'running')
         && typeof retirePendingFollowUpRowsForSession === 'function') {
       retirePendingFollowUpRowsForSession(sid, String(c.session_id || ''));
     }
@@ -77858,9 +78334,11 @@ function renderLogEntry(c) {
     // remains) but expanded from the start. Image rows keep the collapsed
     // default — expanding is what materializes the deferred gallery.
     if (!hasImages && isConversationalProseLog(c)) entry.classList.add('expanded');
-    const toggle = document.createElement('span');
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
     toggle.className = 'collapse-toggle';
-    toggle.innerHTML = '<span class="arrow">\u25B8 more</span><span class="arrow-up">\u25BE less</span>';
+    toggle.setAttribute('aria-expanded', String(entry.classList.contains('expanded')));
+    toggle.innerHTML = '<span class="arrow">Show more</span><span class="arrow-up">Show less</span>';
     entry.appendChild(toggle);
     wireCollapsibleLogEntry(entry, cnt);
   }
@@ -81116,11 +81594,20 @@ function dashboardAccessRoleLabel(roleId) {
   }[key] || (key ? key.replace(/^role:/, '').replace(/-/g, ' ') : 'Unknown');
 }
 
+// Direct HTTP + /ws has no control-tunnel status frame. Display the
+// current route and role returned by the daemon itself, never an inferred
+// permission, remembered fleet row or browser key. This is only for labels.
+function directDashboardTargetForDisplay(target = dashboardAccessTargetForHost('')) {
+  if (dashboardControlTransport?.lastStatus?.access_principal
+      || dashboardControlTransportEnabled() || dashboardConnectModeEnabled()
+      || hostedControlActive()) return null;
+  if (target?.local !== true || target.source !== 'agent-card' || !target.connected
+      || !target.effective_role || target.auth === 'none') return null;
+  return target;
+}
+
 function dashboardCurrentAccessRouteInfo() {
-  const status = dashboardControlTransport?.lastStatus || {};
-  const principal = status.access_principal && typeof status.access_principal === 'object'
-    ? status.access_principal
-    : {};
+  const principal = dashboardControlTransport?.lastStatus?.access_principal || {};
   const source = String(principal.source || '').trim();
   const transport = String(principal.transport || '').trim();
   const kind = String(principal.kind || '').trim();
@@ -81183,7 +81670,7 @@ function dashboardCurrentAccessRouteInfo() {
 }
 
 function decorateDashboardAccessTarget(target) {
-  if (!target || !target.local) return target;
+  if (!target || !target.local || directDashboardTargetForDisplay(target)) return target;
   const route = dashboardCurrentAccessRouteInfo();
   const principalRole = String(dashboardControlTransport?.lastStatus?.access_principal?.role_id || '');
   return {
@@ -81202,6 +81689,13 @@ function decorateDashboardAccessTarget(target) {
 function dashboardTargetAccessRoute(hostId) {
   const model = dashboardAccessTargetForHost(hostId);
   if (dashboardTargetIsLocal(hostId)) {
+    const direct = directDashboardTargetForDisplay(model);
+    if (direct) return {
+      domain: direct.access_domain_label,
+      route: direct.route_label,
+      role: direct.effective_role_label,
+      detail: direct.auth_label,
+    };
     const route = dashboardCurrentAccessRouteInfo();
     return {
       domain: route.domain,
@@ -81343,7 +81837,7 @@ function dashboardTargetFeatureChips(hostId, context = '') {
 function dashboardLaneBadge(hostId) {
   const target = dashboardTargetDescriptor(hostId);
   if (target.local) {
-    const role = String(target.accessRole || '').trim() || 'root';
+    const role = String(target.accessRole || '').trim() || 'Unknown';
     return { lane: 'user', text: `you · ${role}`, warn: false };
   }
   const conn = peerDashboardControlConnectionsByHost.get(String(hostId || '').trim());
@@ -83674,6 +84168,11 @@ function accessCurrentRouteInfo() {
   if (dashboardConnectModeEnabled()) {
     return { kind: 'connect', label: 'Intendant Connect' };
   }
+  const direct = directDashboardTargetForDisplay();
+  if (direct) {
+    const kind = direct.route === 'trusted_local' ? 'local' : direct.route === 'browser_mtls' ? 'mtls' : 'direct';
+    return { kind, label: direct.route_label };
+  }
   const principal = dashboardControlTransport?.lastStatus?.access_principal;
   const kind = accessModelLabel(principal?.kind);
   const source = accessModelLabel(principal?.source);
@@ -83759,6 +84258,17 @@ function accessCurrentPrincipalInfo() {
   const principal = dashboardControlTransport?.lastStatus?.access_principal;
   const connectMode = dashboardConnectModeEnabled();
   const route = accessCurrentRouteInfo();
+  const direct = directDashboardTargetForDisplay();
+  if (direct) {
+    const roleId = 'role:' + direct.effective_role.replace(/^role:/, '');
+    const current = dashboardAccessOverview?.principals?.find(p => p.local && p.role_id === roleId);
+    return {
+      known: true, roleId, route,
+      kind: current?.kind || 'browser_session',
+      label: current?.label || direct.auth_label,
+      clientKeyFingerprint: accessModelLabel(clientIdentityCache?.fingerprint),
+    };
+  }
   if (principal && typeof principal === 'object') {
     const authn = Array.isArray(principal.authn) ? principal.authn : [];
     const cert = authn.find(item => accessModelLabel(item?.kind) === 'browser_mtls_cert');
@@ -99710,9 +100220,9 @@ function agendaLensSurfacesDeactivate(exceptId) {
 }
 
 const AGENDA_COMPOSE_PLACEHOLDERS = {
-  task: 'Park a task — one actionable line; details can follow in the item…',
-  note: 'Park a note — an idea, a decision, anything worth keeping…',
-  question: 'Park a question — non-blocking; answer it whenever…',
+  task: 'What needs doing?',
+  note: 'Write a note…',
+  question: 'What do you want to ask?',
 };
 
 let agendaComposeKind = 'task';
@@ -99737,13 +100247,13 @@ function agendaEnsureScaffold() {
         <div class="ag2-head">
           <div>
             <h2 class="ag2-title">Agenda</h2>
-            <p class="ag2-sub">Parked intent that outlives any one session — one ledger for this daemon, every project.</p>
+            <p class="ag2-sub">Tasks, notes and reminders across projects on this machine.</p>
           </div>
           <div class="ag2-head-tools">
-            <div class="ag2-seg ag2-depth" id="ag2-depth" role="group" aria-label="How much machinery to show">
-              <button type="button" data-depth="calm" title="Just what needs you — machinery folded away">Calm</button>
+            <div class="ag2-seg ag2-depth" id="ag2-depth" role="group" aria-label="Level of detail">
+              <button type="button" data-depth="calm" title="Show only items that need your attention">Calm</button>
               <button type="button" data-depth="standard" title="The working view">Standard</button>
-              <button type="button" data-depth="everything" title="Ids, digests, raw op coordinates — the whole engine room">Everything</button>
+              <button type="button" data-depth="everything" title="Include IDs, digests and operation details">Everything</button>
             </div>
             <button type="button" class="ag2-bell" id="ag2-bell" title="Reminder delivery policy — owner authority (settings.manage)">
               ${typeof ui2Icon === 'function' ? ui2Icon('bell', 14) : ''}<span>Reminders</span><span class="ag2-bell-dot" id="ag2-bell-dot" hidden title="Quiet hours are active now"></span>
@@ -99775,13 +100285,13 @@ function agendaEnsureScaffold() {
           <div class="ag2-seg ag2-lenses" id="ag2-lenses" role="tablist" aria-label="Agenda lens"></div>
           <span class="ag2-spacer"></span>
           <button type="button" class="ag2-fchip" id="ag2-f-blocked"
-                  title="Open items with an uncleared blocker or unmet prerequisite — derived at render, never stored"></button>
+                  title="Show items waiting on a blocker or prerequisite"></button>
           <button type="button" class="ag2-fchip" id="ag2-f-frontier"
-                  title="The un-triaged frontier: open items newer than the last triage summary, or unplaced with no triage note — the triage mandate’s scope">frontier</button>
+                  title="Show new items since the last triage and unfiled items without a triage note">Untriaged</button>
           <button type="button" class="ag2-fchip" id="ag2-automate"
-                  title="Stamp an automation definition — house or personal, action or workflow — sealing it, parking it, and proposing its schedule; you approve each digest on its card">automate…</button>
+                  title="Choose an automation and review its proposed schedule before approving it">Automate…</button>
           <input id="ag2-search" class="ag2-search" type="text" autocomplete="off"
-                 placeholder="Search the ledger — press /" aria-label="Search the agenda" />
+                 placeholder="Search agenda…" aria-label="Search the agenda" />
         </div>
         <div class="ag2-notice" id="ag2-notice" hidden></div>
         <div id="ag2-groups"></div>
@@ -99978,6 +100488,7 @@ async function agendaComposePark() {
   const due = document.getElementById('ag2-compose-due');
   const btn = document.getElementById('ag2-park');
   const text = (title.value || '').trim();
+  if (btn.disabled) return;
   if (!text) {
     agendaFlashError('Give it a one-line title first.');
     title.focus();
@@ -100011,9 +100522,18 @@ async function agendaComposePark() {
       // ask command itself deliberately carries no reminder field.
       await agendaSendOp({ op: 'patch', id: ok.id, patch: { due_ms: dueMs } });
     }
-    title.value = '';
-    due.value = '';
-    title.focus();
+    // A second draft may have been typed while the request was in flight.
+    if (title.value.trim() === text) {
+      title.value = '';
+      due.value = '';
+    }
+    // Ordinary tasks and notes do not appear in Needs you. Reveal them
+    // on success without resetting an explicit filter or another view.
+    if (!rich && agendaLens === 'now' && !agendaSearch.trim()
+        && !agendaFilterBlocked && !agendaFilterFrontier && ok.status === 'open') {
+      agendaLens = 'open';
+      agendaRenderTab();
+    }
     if (rich) {
       agendaRichOptions = [];
       agendaRichMulti = false;
@@ -100229,7 +100749,7 @@ function agendaLensGroupsOpen() {
   if (!items.length) return [];
   return [{
     label: 'Open items',
-    hint: 'newest first — the flat lens; filing under hubs never hides anything here',
+    hint: 'Newest first, including items filed under hubs',
     rows: items.map((x) => ({ item: x, composer: true })),
   }];
 }
@@ -101354,10 +101874,12 @@ function agendaRenderTab() {
   });
   const blockedBtn = document.getElementById('ag2-f-blocked');
   const nBlocked = (agendaItems || []).filter((x) => agendaItemIsBlocked(x)).length;
-  blockedBtn.textContent = `blocked · ${nBlocked}`;
+  blockedBtn.textContent = `Blocked · ${nBlocked}`;
+  blockedBtn.setAttribute('aria-pressed', String(agendaFilterBlocked));
   blockedBtn.classList.toggle('on-rose', agendaFilterBlocked);
   const frontierBtn = document.getElementById('ag2-f-frontier');
   frontierBtn.classList.toggle('on-iris', agendaFilterFrontier);
+  frontierBtn.setAttribute('aria-pressed', String(agendaFilterFrontier));
   const searchBox = document.getElementById('ag2-search');
   if (searchBox.value !== agendaSearch) searchBox.value = agendaSearch;
   const bellDot = document.getElementById('ag2-bell-dot');
@@ -101407,9 +101929,9 @@ function agendaRenderTab() {
       : agendaLens === 'now' ? 'Nothing needs you'
         : agendaLens === 'automations' ? 'No automations yet' : 'Nothing here yet';
     const hint = filtered
-      ? 'Loosen the search or filters — retire hides nothing from them.'
+      ? 'Try a different search or remove a filter.'
       : agendaLens === 'now'
-        ? 'The agenda is quiet — everything parked is either moving or waiting politely.'
+        ? 'Check Open for saved tasks and notes, or Upcoming for reminders.'
         : agendaLens === 'automations'
           ? 'Schedule a standing session on any item (its Schedule section, or ctl agenda schedule) and it appears here with its approval, cadence, and run history. PR cards appear once GitHub is connected and watching repositories — Vault → GitHub.'
           : 'Park something above, or let your sessions park as they work.';
@@ -108194,8 +108716,8 @@ function memoryRenderTab() {
     note.textContent = memoryPlaneNotice
       ? `Memory is not served by this daemon right now — ${memoryPlaneNotice}.`
       : memoryDurability === 'durable'
-        ? 'Durable plane — claims survive daemon restarts on this machine. Sync across machines arrives in a later phase.'
-        : 'Ephemeral plane — claims live in daemon memory and vanish on restart. Durable storage runs on the primary-OS daemon.';
+        ? 'Claims are saved on this machine and survive restarts.'
+        : 'Temporary storage. Claims disappear when this daemon restarts. Use the primary OS daemon for lasting storage.';
   }
   const counts = document.getElementById('memory-tab-counts');
   if (counts) {
@@ -108213,7 +108735,7 @@ function memoryRenderTab() {
   if (!memoryClaims.length) {
     list.innerHTML = memoryQuery
       ? '<div class="ui-empty">No claims match.</div>'
-      : '<div class="ui-empty">No claims yet — propose one above, or run <code>intendant ctl memory propose</code>.</div>';
+      : '<div class="ui-empty"><strong>No claims yet</strong><span>Propose a claim above or run <code>intendant ctl memory propose</code>.</span></div>';
     return;
   }
   // Newest first reads best in a review list.
@@ -114808,7 +115330,7 @@ function updateEventLaneStalenessBanner() {
   if (!banner) {
     banner = document.createElement('div');
     banner.id = 'ui-event-lane-banner';
-    document.body.appendChild(banner);
+    document.getElementById('ui2-oversight').appendChild(banner);
   }
   if (banner.textContent !== text) banner.textContent = text;
 }
@@ -128655,12 +129177,14 @@ function onSessionStarted(sessionId, task, opts = {}) {
   if (visibleSessionId) {
     setSessionWindowDetached(visibleSessionId, false);
     const meta = {
-      phase: replayed || processingLogReplay || !hasTask ? 'idle' : 'thinking',
+      // Reconnected windows may already have received a current status.
+      ...(!replayed && { phase: processingLogReplay || !hasTask ? 'idle' : 'thinking' }),
       ended: false,
       ...(alias?.source ? { source: alias.source, backendSource: alias.source } : {}),
     };
     if (hasTask) meta.task = task;
-    ensureSessionWindow(visibleSessionId, meta);
+    const win = ensureSessionWindow(visibleSessionId, meta);
+    if (win) win.awaitingBootstrapActivity = replayed;
     if (!replayed) {
       focusSessionWindowFromLifecycle(visibleSessionId, {
         force: shouldFocusActivity,
@@ -129605,8 +130129,7 @@ window.submitActivityTask = function(options = {}) {
   if (!input || !app) return;
   const text = input.value.trim();
   if (!text) return;
-  clearTaskTextarea(input);
-  dispatchTaskText(text, options);
+  if (dispatchTaskText(text, options)) clearTaskTextarea(input);
 };
 
 // Text-parametrized submit core shared by both composers: codex slash
@@ -129719,7 +130242,7 @@ function updateSubmitButtonLabel(phase) {
     : isSteerPhase(phase);
   const canSteer = targetSessionId ? sessionSupportsSteer(targetSessionId) : true;
   if (active && canSteer) {
-    btn.innerHTML = '\u2197 Steer';
+    btn.textContent = 'Steer';
     btn.classList.add('steer-mode');
     btn.title = 'Send a mid-turn message to the agent. May be queued until the current turn ends.';
   } else {
@@ -136056,7 +136579,7 @@ function newSessionAddKeysAction() {
 }
 
 function newSessionSigninAction() {
-  return { label: 'Sign in an agent', onClick: () => focusVaultAgentSignin() };
+  return { label: 'Agent accounts', onClick: () => focusVaultAgentSignin() };
 }
 
 // The unfueled remediations, as peers (the Activity empty state's pair):
@@ -136069,8 +136592,7 @@ function newSessionUnfueledActions() {
 // Leads with the immediate fix (the paired newSessionAddKeysAction deep
 // link lands on that card); .env and vault leases stay as secondary paths.
 const NEW_SESSION_UNFUELED_MESSAGE =
-  'No model credentials for the internal agent yet — add a key in Settings → API Keys (applies immediately, no restart). ' +
-  'A .env key on the daemon or a vault credential lease works too; external agents sign in with their own accounts.';
+  'Add an API key for the built-in agent, grant a vault lease or select a coding agent with its own account.';
 
 // ── Projectless preflight ──
 // A daemon launched outside any project reports project_root: null and has
@@ -136251,8 +136773,8 @@ function updateNewSessionFuelBanner() {
         // wrapper e2e (the Gemini CLI backend was retired 2026-07-03).
         // Agents render only from the /api/external-agents catalog.
         textEl.textContent = names
-          ? `Fueled — ${names} provider ${daemonFuelProviders.length === 1 ? 'API key' : 'API keys'} active for the internal agent, ready to launch.`
-          : 'Fueled — provider credentials active for the internal agent, ready to launch.';
+          ? `Built-in agent ready with ${names}.`
+          : 'Built-in agent ready.';
       }
     }
   }
@@ -138839,6 +139361,11 @@ function sessionsAggregateCostTile(totalCost, loading) {
   };
 }
 
+function sessionHasLiveTurn(session) {
+  const win = sessionWindows.get(String(session.session_id || ''));
+  return !!(win && !win.ended && isAgentActivePhase(win.phase));
+}
+
 function renderSessionsAggregate(sessions, el) {
   if (!el) return;
   const totalSessions = sessions.length;
@@ -138856,10 +139383,7 @@ function renderSessionsAggregate(sessions, el) {
   const statusOpenSessions = sessions.filter(s => s.status === 'running' || s.status === 'in_progress');
   let liveActiveSessions = 0;
   if (typeof sessionWindows !== 'undefined' && typeof isAgentActivePhase === 'function') {
-    liveActiveSessions = statusOpenSessions.filter(s => {
-      const win = sessionWindows.get(String(s.session_id || ''));
-      return win && !win.ended && isAgentActivePhase(win.phase);
-    }).length;
+    liveActiveSessions = statusOpenSessions.filter(sessionHasLiveTurn).length;
   }
   const openSessions = statusOpenSessions.length - liveActiveSessions;
 
@@ -139183,7 +139707,10 @@ function collectSessionsListMatches(sessions, options, ctx) {
       hiddenSubagentCount += 1;
       continue;
     }
-    matched.push({ s, source, shortId, isCurrent, displayStatus, logHit, msgHit });
+    // The on-disk in_progress flag outlives a turn. Match the aggregate
+    // tile's open/active distinction without changing the stored filters.
+    const liveTurn = !ctx.viewingPeer && displayStatus === 'in_progress' && sessionHasLiveTurn(s);
+    matched.push({ s, source, shortId, isCurrent, displayStatus, liveTurn, logHit, msgHit });
   }
   // Message-lane stubs: hits whose sessions are absent from the loaded
   // metadata corpus (mid-hydration, capped peer lists). Only the filters we
@@ -139282,7 +139809,7 @@ function sessionCardSig(m, derived, ctx) {
     ? `${derived.previewHit.role || ''}\u001e${derived.previewHit.text || ''}`
     : '';
   return JSON.stringify(m.s) + '\u001f' + JSON.stringify([
-    m.displayStatus, m.isCurrent, m.source, ctx.viewingPeer,
+    m.displayStatus, m.liveTurn, m.isCurrent, m.source, ctx.viewingPeer,
     derived.relationshipKind, derived.configSource, derived.backendSource,
     derived.hasExternalBackend, derived.nickname, derived.parentId,
     derived.parentLabel, childSig, hitSig, previewHitSig, msgHitSig,
@@ -139604,7 +140131,7 @@ function buildSessionCard(m, derived, ctx) {
       : isResident
         ? "The daemon's own resident session — becomes a task session when you message it"
         : 'No initial message found';
-  titleRow.appendChild(titleKind);
+  if (titleKindText !== 'resident') titleRow.appendChild(titleKind);
   const nameEl = document.createElement('div');
   nameEl.className = 'sc-name';
   nameEl.textContent = primaryText;
@@ -139636,7 +140163,8 @@ function buildSessionCard(m, derived, ctx) {
     statusEl.title = 'Parked under memory pressure: the daemon will not auto-wake this idle session while pressure holds. Nothing was killed — it unparks on activity or when headroom returns.';
   } else {
     statusEl.className = `ui-chip ${sessionStatusChipTone(displayStatus)} sc-status ${displayStatus}`;
-    statusEl.textContent = displayStatus.replace('_', ' ');
+    statusEl.textContent = displayStatus === 'in_progress' && !ctx.viewingPeer
+      ? (m.liveTurn ? 'active' : 'open') : displayStatus.replace('_', ' ');
   }
   top.appendChild(statusEl);
 
@@ -139658,7 +140186,7 @@ function buildSessionCard(m, derived, ctx) {
     top.appendChild(loadingEl);
   }
 
-  if (s.role) {
+  if (s.role && s.role !== statusEl.textContent) {
     const roleEl = document.createElement('span');
     roleEl.className = 'ui-chip muted sc-role';
     roleEl.textContent = s.role;
@@ -148603,10 +149131,17 @@ globalThis.xrProbe.terminal.stdin = (text) => xrTerminalStdin(text);
     peekRenderTail();
   }
 
+  // The Focus timeline already shows the prompt target. A second copy
+  // obscures the very conversation being answered, especially on phones.
+  function peekTargetInFocus(sid) {
+    return activeTab === 'activity' && activeActivitySubtab === 'log'
+      && !!peekTargetWindow(sid)?.el?.classList.contains('ui2-focus-window');
+  }
+
   function peekOpen() {
     if (!peekRoot || peekIsOpen() || peekComposerPill()) return;
     const sid = peekTargetSid();
-    if (!sid) return;
+    if (!sid || peekTargetInFocus(sid)) return;
     peekFollow = true;
     peekRoot.hidden = false;
     peekSyncOpenLabel();
@@ -148682,7 +149217,7 @@ globalThis.xrProbe.terminal.stdin = (text) => xrTerminalStdin(text);
       peekLastTarget = sid;
       peekDismissed = false;
     }
-    if (!sid) {
+    if (!sid || peekTargetInFocus(sid)) {
       peekClose(false);
       return;
     }
@@ -148893,11 +149428,17 @@ globalThis.xrProbe.terminal.stdin = (text) => xrTerminalStdin(text);
       if (((e && e.detail && e.detail.state) || '') === 'pill') peekClose(false);
     });
 
-    // The peek survives expanded→expanded tab switches; keep the
-    // Open-in-Activity label honest for wherever the user now is.
-    window.addEventListener('ui2:tab-changed', () => {
-      if (peekIsOpen()) peekSyncOpenLabel();
-    });
+    // Also handle a tab switch or an initially empty Focus surface that
+    // gains its session after the submit/phase event opened the peek.
+    const syncSurface = () => {
+      if (!peekIsOpen()) return;
+      if (peekTargetInFocus(peekBoundSid)) peekClose(false);
+      else peekSyncOpenLabel();
+    };
+    window.addEventListener('ui2:tab-changed', syncSurface);
+    const surfaceObserver = new MutationObserver(syncSurface);
+    surfaceObserver.observe(document.documentElement, { attributeFilter: ['data-ui2-focus'] });
+    surfaceObserver.observe(document.getElementById('activity-subtabs'), { attributeFilter: ['data-active-subtab'] });
 
     // Minimized-target appends are data-only (no DOM mutations for the
     // log observer to see) — the append paths dispatch this instead;

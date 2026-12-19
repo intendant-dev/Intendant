@@ -798,17 +798,17 @@ html {
 }
 
 /* Stale-build / daemon-boot reload nudges + event-lane staleness and
-   stale-admission-token banners: slim fixed strips at the top of the
-   viewport, above everything, never blocking. */
+   stale-admission-token banners share a row per notice in the measured
+   header so even a multi-line warning never obscures Stop or navigation. */
 #ui-stale-build-banner,
 #ui-daemon-boot-banner,
 #ui-loopback-token-banner,
 #ui-event-lane-banner {
-  position: fixed;
-  top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 10000;
+  flex-basis: 100%;
+  order: 3;
+  margin: 0 0 5px;
+  overflow-wrap: anywhere;
+  justify-content: center;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -823,6 +823,7 @@ html {
 #ui-stale-build-banner button,
 #ui-daemon-boot-banner button,
 #ui-loopback-token-banner button {
+  flex: none; min-height: 30px;
   border: 1px solid var(--blue);
   background: transparent;
   color: var(--blue);

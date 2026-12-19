@@ -70,6 +70,7 @@ function ui2BuildNav() {
         btn.addEventListener('click', () => routeTo(item.route[0], item.route[1]));
       }
       btn.title = item.label;
+      btn.setAttribute('aria-label', item.label);
       btn.innerHTML =
         `<span class="ui2-nav-icon">${ui2Icon(item.icon, 18)}</span>` +
         `<span class="ui2-nav-item-label ui2-nav-label">${item.label}</span>`;
@@ -90,6 +91,56 @@ function ui2BuildNav() {
   if (dialIcon) dialIcon.innerHTML = ui2Icon('dial', 18);
   const chev = document.getElementById('ui2-host-chev');
   if (chev) chev.innerHTML = ui2Icon('chev', 15);
+}
+
+// Keep one set of router buttons. The native modal handles keyboard focus,
+// Escape and background inertness, even over a terminal or Station canvas.
+function ui2WireNavigation() {
+  const drawer = document.getElementById('ui2-nav-drawer');
+  const nav = document.getElementById('ui2-nav');
+  const open = document.getElementById('ui2-nav-open');
+  const close = document.getElementById('ui2-nav-close');
+  const narrow = matchMedia('(max-width: 760px)');
+  open.innerHTML = ui2Icon('menu', 21);
+  close.innerHTML = ui2Icon('close', 20);
+
+  function showNav() {
+    if (!narrow.matches) { nav.focus(); return; }
+    if (drawer.open) return;
+    drawer.appendChild(nav);
+    open.setAttribute('aria-expanded', 'true');
+    drawer.showModal();
+    nav.querySelector('[aria-current="page"]')?.focus();
+  }
+  function hideNav() {
+    if (drawer.open) drawer.close();
+    drawer.after(nav);
+    open.setAttribute('aria-expanded', 'false');
+  }
+  open.addEventListener('click', showNav);
+  document.querySelector('.ui2-skip')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    showNav();
+  });
+  drawer.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    hideNav();
+  });
+  drawer.addEventListener('click', (event) => {
+    if (event.target === drawer || event.target.closest('button')) hideNav();
+  });
+  narrow.addEventListener('change', () => {
+    if (drawer.open) hideNav();
+    if (narrow.matches && nav.contains(document.activeElement)) open.focus();
+  });
+
+  // Live status (capacity, leases, XR, etc.) can add a second line. Reserve
+  // its actual height instead of clipping the actions or covering the pane.
+  const bar = document.getElementById('ui2-oversight');
+  new ResizeObserver(([entry]) => {
+    // contentRect excludes the safe-area padding and the 1px bottom border.
+    document.documentElement.style.setProperty('--ui2-ovs-h', Math.ceil(entry.contentRect.height + 1) + 'px');
+  }).observe(bar);
 }
 
 // Observe one source element; run apply() now and on any mutation.
@@ -132,7 +183,7 @@ function ui2WireMirrors() {
     stop.hidden = !shown;
     stop.disabled = src.disabled;
     const label = document.getElementById('ui2-stop-label');
-    if (label) label.textContent = (src.textContent || 'Stop').replace(/^[■\s]+/, '').trim() || 'Stop';
+    if (label) label.textContent = (src.textContent || 'Stop').replace(/^[■⏹\uFE0F\s]+/, '').trim() || 'Stop';
   });
   const stopBtn = document.getElementById('ui2-stop-btn');
   if (stopBtn) stopBtn.addEventListener('click', () => {
@@ -149,21 +200,18 @@ function ui2WireMirrors() {
     if (label) label.textContent = (src.textContent || '0%').trim();
   });
 
-  // Daemon session id.
-  ui2Mirror('sb-session', (src) => {
-    const out = document.getElementById('ui2-session-id');
-    if (out) {
-      const id = (src.textContent || '').trim();
-      out.textContent = id ? `· session ${id}` : '';
-    }
-  });
+  // ui2ApplyFocusSurface owns the session label. The daemon's own
+  // session (#sb-session) is usually not the conversation on screen.
 
   // Transport summary: label text + ok/warn/err state, click → diagnostics.
   ui2Mirror('sb-dashboard-transport', (src) => {
     const conn = document.getElementById('ui2-conn');
     const label = document.getElementById('ui2-conn-label');
     if (!conn || !label) return;
-    label.textContent = (src.textContent || '').replace(/\s+/g, ' ').trim() || 'connecting…';
+    const status = document.getElementById('sb-dashboard-transport-label')?.textContent?.trim() || 'Connecting…';
+    const route = document.getElementById('sb-dashboard-transport-prefix')?.textContent?.trim();
+    label.textContent = route && route !== 'access' ? route + ' · ' + status : status;
+    conn.setAttribute('aria-label', 'Connection diagnostics, ' + label.textContent);
     const cls = src.className + ' ' + [...src.querySelectorAll('*')].map((n) => n.className).join(' ');
     conn.dataset.state = /err|fail/.test(cls) ? 'err' : /warn|reconnect|checking|relay/i.test(cls) ? 'warn' : /ok|ready/i.test(cls) ? 'ok' : '';
   });
@@ -242,7 +290,7 @@ function ui2WireMirrors() {
     // Always at least the "all sessions" option: an option-less select
     // renders as a bare ~40px chevron with no label at all (the pre-wire
     // boot state), and the control's whole job is showing the selection.
-    const options = [['', 'all sessions']];
+    const options = [['', 'All sessions']];
     if (typeof sessionWindows !== 'undefined') {
       for (const [sid] of sessionWindows) {
         let label = sid.slice(0, 8);
@@ -883,6 +931,8 @@ function ui2PaletteGo(item) {
 function ui2PaletteOpen() {
   const backdrop = document.getElementById('ui2-palette-backdrop');
   if (!backdrop || ui2Palette.open) return;
+  // A modal drawer would otherwise keep the palette background inert.
+  if (document.getElementById('ui2-nav-drawer').open) document.getElementById('ui2-nav-close').click();
   ui2Palette.open = true;
   ui2Palette.selected = 0;
   const activePane = document.querySelector('.tab-pane.active');
@@ -1235,6 +1285,7 @@ ui2BuildNav();
   // open-then-close the palette and arrows double-step. Same idiom as the
   // ui2-activity boot.
   const wire = () => {
+    ui2WireNavigation();
     ui2WireMirrors();
     ui2WirePalette();
     ui2WireComposerMech();
