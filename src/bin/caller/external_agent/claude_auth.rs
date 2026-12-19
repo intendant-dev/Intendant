@@ -201,11 +201,23 @@ fn format_spawn_error(
         }
         _ => format!("'{executable}'"),
     };
-    match error.kind() {
-        std::io::ErrorKind::NotFound if !working_dir.is_dir() => format!(
-            "Could not start Claude Code ({target}): working directory '{}' does not exist ({error}).",
+    // Windows can report an invalid directory (267) instead of NotFound.
+    // Check the directory itself only after spawn fails.
+    let directory_problem = match working_dir.metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some("does not exist"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => {
+            Some("has a non-directory component")
+        }
+        Ok(meta) if !meta.is_dir() => Some("is not a directory"),
+        _ => None,
+    };
+    if let Some(problem) = directory_problem {
+        return format!(
+            "Could not start Claude Code ({target}): working directory '{}' {problem} ({error}).",
             working_dir.display()
-        ),
+        );
+    }
+    match error.kind() {
         std::io::ErrorKind::NotFound if resolved_program.is_some() => {
             format!("Could not start Claude Code ({target}): {error}.")
         }
@@ -434,6 +446,17 @@ mod tests {
         assert!(missing_workdir.contains("working directory"));
         assert!(missing_workdir.contains(&missing_dir.display().to_string()));
         assert!(missing_workdir.contains("/opt/bin/claude"));
+
+        let invalid_dir = std::io::Error::from(std::io::ErrorKind::NotADirectory);
+        let missing = format_spawn_error("claude", None, &missing_dir, &invalid_dir);
+        assert!(missing.contains("working directory"));
+        assert!(missing.contains("does not exist"));
+        assert!(!missing.contains("Install the Claude Code CLI"));
+
+        let file = dir.path().join("regular-file");
+        std::fs::write(&file, b"").unwrap();
+        let wrong_type = format_spawn_error("claude", None, &file, &invalid_dir);
+        assert!(wrong_type.contains("is not a directory"));
 
         let bad_interp = format_spawn_error("claude", Some(resolved), dir.path(), &not_found);
         assert!(bad_interp.contains("/opt/bin/claude"));
