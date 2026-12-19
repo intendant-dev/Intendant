@@ -24,7 +24,7 @@
 //! published shard and a generation number on rewrite detection);
 //! nothing here resolves homes or the environment.
 
-use super::cursor::{for_each_complete_line_from, SourceCursor};
+use super::cursor::{for_each_complete_line_from, CursorCheck, SourceCursor};
 use super::record::{cap_text, Locator, MessageRecord, Role, Source, SupersessionMark};
 use super::store::SessionShard;
 use crate::external_agent::codex::rollout::{
@@ -212,6 +212,149 @@ pub(crate) fn extract_codex_session(
         .into_iter()
         .collect();
     Ok((shard, cursors))
+}
+
+/// Fold a Codex rollout append into the session's previously published shard
+/// without re-reading the entire file from byte 0. Sound when the caller
+/// verified `CursorCheck::Appended` on a cursor carrying both rewrite-detection
+/// windows; re-checks `saved.check()` after reading to guard against TOCTOU
+/// rewrites (falling back to a full parse if the file changed under us).
+pub(crate) fn fold_codex_append(
+    session_id: &str,
+    rollout_path: &Path,
+    saved: &SourceCursor,
+    prior: &SessionShard,
+    generation: u32,
+) -> std::io::Result<Option<(SessionShard, SourceCursor)>> {
+    let mut user_turn: u32 = prior
+        .records
+        .iter()
+        .filter(|r| r.generation == generation)
+        .filter_map(|r| r.user_turn)
+        .max()
+        .unwrap_or(0);
+    let mut ts_ms: i64 = prior
+        .records
+        .iter()
+        .filter(|r| r.generation == generation)
+        .map(|r| r.ts_ms)
+        .max()
+        .unwrap_or(0);
+    let mut line_no: u64 = prior
+        .records
+        .iter()
+        .filter(|r| r.generation == generation)
+        .filter_map(|r| match r.locator {
+            Locator::ExternalLine { line_no, .. } => Some(line_no),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+
+    let mut suffix_records: Vec<MessageRecord> = Vec::new();
+    let mut suffix_marks: Vec<SupersessionMark> = Vec::new();
+
+    let consumed =
+        for_each_complete_line_from(rollout_path, saved.last_complete_line_offset, |line| {
+            line_no += 1;
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let Ok(obj) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                return;
+            };
+            if let Some(parsed) = value_str(&obj, "timestamp").as_deref().and_then(rfc3339_ms) {
+                ts_ms = parsed;
+            }
+            let Some(payload) = obj.get("payload") else {
+                return;
+            };
+            match obj.get("type").and_then(|v| v.as_str()).unwrap_or("") {
+                "event_msg" => match payload.get("type").and_then(|v| v.as_str()).unwrap_or("") {
+                    "thread_rolled_back" => {
+                        let num_turns = payload
+                            .get("num_turns")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0);
+                        if num_turns > 0 {
+                            suffix_marks.push(SupersessionMark::TurnCount {
+                                num_turns: num_turns.min(u32::MAX as u64) as u32,
+                                at_ms: ts_ms,
+                            });
+                        }
+                        if let Some((item_id, position)) = codex_thread_rollback_anchor(payload) {
+                            suffix_marks.push(SupersessionMark::ItemAnchor {
+                                item_id,
+                                position,
+                                at_ms: ts_ms,
+                            });
+                        }
+                    }
+                    "user_message" => {
+                        user_turn = user_turn.saturating_add(1);
+                        let Some((_, text)) = codex_event_message_text(payload) else {
+                            return;
+                        };
+                        if text.trim().is_empty() || is_codex_injected_user_text(&text) {
+                            return;
+                        }
+                        let mut rec = message_record(
+                            Role::User,
+                            text,
+                            ts_ms,
+                            generation,
+                            line_no,
+                            None,
+                            Some(user_turn),
+                        );
+                        rec.session_id = session_id.to_string();
+                        suffix_records.push(rec);
+                    }
+                    _ => {}
+                },
+                "response_item" => {
+                    let Some((role, text)) = codex_payload_text(payload) else {
+                        return;
+                    };
+                    if role != "assistant" || text.trim().is_empty() {
+                        return;
+                    }
+                    let item_id = codex_response_item_id(&obj);
+                    let turn = (user_turn > 0).then_some(user_turn);
+                    let mut rec = message_record(
+                        Role::Assistant,
+                        text,
+                        ts_ms,
+                        generation,
+                        line_no,
+                        item_id,
+                        turn,
+                    );
+                    rec.session_id = session_id.to_string();
+                    suffix_records.push(rec);
+                }
+                _ => {}
+            }
+        })?;
+
+    let Some(cursor) = SourceCursor::capture(rollout_path, consumed) else {
+        return Ok(None);
+    };
+    if !matches!(
+        saved.check(),
+        CursorCheck::Appended | CursorCheck::Unchanged
+    ) {
+        return Ok(None);
+    }
+
+    let mut records = Vec::with_capacity(prior.records.len().saturating_add(suffix_records.len()));
+    records.extend_from_slice(&prior.records);
+    records.append(&mut suffix_records);
+    let mut marks = Vec::with_capacity(prior.marks.len().saturating_add(suffix_marks.len()));
+    marks.extend_from_slice(&prior.marks);
+    marks.append(&mut suffix_marks);
+    Ok(Some((SessionShard { records, marks }, cursor)))
 }
 
 fn rfc3339_ms(raw: &str) -> Option<i64> {
