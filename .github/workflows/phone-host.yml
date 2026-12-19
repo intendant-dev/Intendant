@@ -5,6 +5,7 @@ on:
       - "src/bin/caller/web_gateway/phone_pairing.rs"
       - "src/bin/caller/web_gateway/static_assets.rs"
       - "static/app/43b-phone-pair.js"
+      - "tests/e2e/main.rs"
       - ".github/workflows/phone-host.yml"
   workflow_dispatch:
 

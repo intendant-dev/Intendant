@@ -11192,7 +11192,7 @@ async fn capacity_bound_refuses_forks_and_queues_creates_until_headroom() {
 /// The auth-lapse classification end to end (card 01KZCSD1972XYH1PVKZ9A91WN9,
 /// the 2026-08-07T00:00Z nightly): a fake claude whose turn output is an
 /// auth-shaped failure — a 401 stderr line plus the error result envelope —
-/// must surface the ONE named honest state ("… sign in from the Vault tab",
+/// must surface the ONE named honest state ("… sign in under Settings → Agent accounts",
 /// with the credential-file-missing flavor where the probe can prove
 /// absence) while the raw lines keep flowing to the session log, and the
 /// zero-turn round must end FAILED with the named reason instead of a
@@ -11246,7 +11246,7 @@ async fn backend_auth_failure_classifies_to_the_named_signed_out_state() {
         RUN_TIMEOUT,
         || async {
             let logs = rig.session_logs();
-            (logs.contains("sign in from the Vault tab")
+            (logs.contains("sign in under Settings → Agent accounts")
                 && logs.contains("External agent round failed before any turn completed"))
             .then_some(logs)
         },

@@ -1,0 +1,43 @@
+name: Connect Linux binary
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/connect-binary.yml"
+      - "src/bin/connect/**"
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libclang-dev libvpx-dev libpipewire-0.3-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev
+      - name: Build and test Connect
+        run: |
+          cargo build --release --locked --bin intendant-connect
+          cargo test --release --locked --bin intendant-connect
+          git diff --exit-code static/app.html
+          cd target/release
+          ./intendant-connect --help
+          ldd intendant-connect
+          sha256sum intendant-connect > intendant-connect.sha256
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: connect-linux-amd64
+          path: |
+            target/release/intendant-connect
+            target/release/intendant-connect.sha256
+          retention-days: 7
+          if-no-files-found: error

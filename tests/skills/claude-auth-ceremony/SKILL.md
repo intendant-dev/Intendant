@@ -31,8 +31,8 @@ disable-model-invocation: true
 
 1. **Baseline**: `claude auth status` — note `loggedIn` / `email`. This
    must be unchanged at the end.
-2. **Start**: on the dashboard, Vault tab → "Claude account — this
-   daemon" → Start Claude sign-in (or
+2. **Start**: on the dashboard, Settings → Agent accounts → Claude Code
+   → Start Claude sign-in (or
    `curl -s -X POST localhost:<port>/api/claude-auth/start -d '{}'`
    from the daemon box). Expect phase `starting` →
    `awaiting_browser`/`awaiting_code` within ~2s.
