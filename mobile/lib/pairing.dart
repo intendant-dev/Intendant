@@ -22,13 +22,52 @@ String describeFailure(Object error) {
   if (error is FormatException) {
     return 'Scan the QR code in Intendant → Access → Pair phone.';
   }
-  return 'Couldn’t reach the computer. Check that it’s awake and on the same Wi-Fi or VPN.';
+  return 'Couldn’t reach the computer. Check that it’s awake and connected to the network.';
+}
+
+/// Received over the pinned pairing socket, never accepted from a public URL.
+/// DNS and the relay can route bytes but cannot change the pinned identity.
+class ConnectRoute {
+  final String host, serverName;
+  final int port;
+  const ConnectRoute._(this.host, this.port, this.serverName);
+  static ConnectRoute? parse(Object? data) {
+    if (data == null) return null;
+    if (data is! Map ||
+        data['host'] is! String ||
+        data['port'] is! int ||
+        data['server_name'] is! String) {
+      throw const FormatException();
+    }
+    final host = data['host'] as String;
+    final name = data['server_name'] as String;
+    final port = data['port'] as int;
+    if (host.isEmpty ||
+        host.length > 253 ||
+        name.length > 253 ||
+        !(InternetAddress.tryParse(host) != null ||
+            RegExp(r'^[a-zA-Z0-9.-]+$').hasMatch(host)) ||
+        !RegExp(r'^d-[0-9a-f]{20}\.[a-z0-9.-]+$').hasMatch(name) ||
+        port < 1 ||
+        port > 65535) {
+      throw const FormatException();
+    }
+    return ConnectRoute._(host, port, name);
+  }
+
+  Map<String, dynamic> toJson() => {
+    'host': host,
+    'port': port,
+    'server_name': serverName,
+  };
 }
 
 class Computer {
   final String ip, pin, fingerprint, label, p12, password;
   final int port;
+  final ConnectRoute? relay;
   const Computer({
+    this.relay,
     required this.ip,
     required this.port,
     required this.pin,
@@ -38,6 +77,7 @@ class Computer {
     required this.password,
   });
   factory Computer.fromJson(Map<String, dynamic> m) => Computer(
+    relay: ConnectRoute.parse(m['relay']),
     ip: m['ip'],
     port: m['port'],
     pin: m['pin'],
@@ -47,6 +87,7 @@ class Computer {
     password: m['password'],
   );
   Map<String, dynamic> toJson() => {
+    if (relay != null) 'relay': relay!.toJson(),
     'ip': ip,
     'port': port,
     'pin': pin,
@@ -157,6 +198,7 @@ class Pairing {
       );
       final name = (data['label'] as String).trim();
       final computer = Computer(
+        relay: ConnectRoute.parse(data['relay']),
         ip: invite.ip,
         pin: invite.pin,
         port: invite.port,
@@ -183,8 +225,74 @@ class Pairing {
   }
 }
 
-HttpClient pinnedClient(Computer computer) {
+const _phoneProtocol = 'intendant-phone/1';
+
+/// Both the native screens and the optional full dashboard use the same
+/// dialer. The fallback happens during connection establishment, before
+/// any request body or WebSocket frame has been written.
+HttpClient pinnedClient(Computer computer, {void Function(bool)? onRoute}) {
   final context = computer.context();
+  final route = computer.relay;
+  bool preferRelay = false;
+
+  Future<SecureSocket> direct() => SecureSocket.connect(
+    computer.ip,
+    computer.port,
+    context: context,
+    timeout: route == null ? networkTimeout : const Duration(seconds: 3),
+    onBadCertificate: (cert) => matchesPin(cert, computer.pin),
+  );
+
+  Future<SecureSocket> viaConnect(ConnectRoute dest) async {
+    final tcp = await Socket.connect(
+      dest.host,
+      dest.port,
+      timeout: const Duration(seconds: 3),
+    );
+    try {
+      final secure = await SecureSocket.secure(
+        tcp,
+        host: dest.serverName,
+        context: computer.context(),
+        supportedProtocols: const [_phoneProtocol],
+        onBadCertificate: (cert) => matchesPin(cert, computer.pin),
+      ).timeout(const Duration(seconds: 5));
+      if (secure.selectedProtocol != _phoneProtocol) {
+        secure.destroy();
+        throw const PhoneError('The relay didn’t reach the paired computer.');
+      }
+      return secure;
+    } catch (_) {
+      tcp.destroy();
+      rethrow;
+    }
+  }
+
+  Future<SecureSocket> dial() async {
+    // Several background HTTP reads may start together. Each has a local
+    // attempt order and may try the other route only once.
+    final first = preferRelay;
+    Future<SecureSocket> attempt(bool useRelay) async {
+      final socket = useRelay ? await viaConnect(route!) : await direct();
+      if (!matchesPin(socket.peerCertificate, computer.pin)) {
+        socket.destroy();
+        throw const PhoneError('Computer identity changed. Pair again.');
+      }
+      preferRelay = useRelay;
+      onRoute?.call(useRelay);
+      return socket;
+    }
+
+    if (route == null) return attempt(false);
+    try {
+      return await attempt(first);
+    } on SocketException {
+      return attempt(!first);
+    } on TimeoutException {
+      return attempt(!first);
+    }
+  }
+
   final client = HttpClient();
   client.findProxy = (_) => 'DIRECT';
   client
@@ -199,17 +307,7 @@ HttpClient pinnedClient(Computer computer) {
       // The client speaks HTTP over an already-verified SecureSocket. An
       // empty trust store and a post-handshake pin check cover every dial,
       // including a server that the OS would otherwise trust.
-      final socket = await SecureSocket.connect(
-        computer.ip,
-        computer.port,
-        context: context,
-        timeout: networkTimeout,
-        onBadCertificate: (cert) => matchesPin(cert, computer.pin),
-      );
-      if (!matchesPin(socket.peerCertificate, computer.pin)) {
-        socket.destroy();
-        throw const PhoneError('Computer identity changed. Pair again.');
-      }
+      final socket = await dial();
       return ConnectionTask.fromSocket(
         Future<Socket>.value(socket),
         socket.destroy,

@@ -9,6 +9,26 @@ import 'package:intendant/remote.dart';
 import 'package:intendant/settings.dart';
 
 void main() {
+  test('relay access is optional, typed and bound to a fleet destination', () {
+    expect(ConnectRoute.parse(null), isNull);
+    final route = {
+      'host': 'relay.example.test',
+      'port': 8443,
+      'server_name': 'd-0123456789abcdef0123.fleet.example.test',
+    };
+    expect(ConnectRoute.parse(route)!.toJson(), route);
+    for (final bad in [
+      {'port': 0},
+      {'port': 65536},
+      {'host': 'user@other'},
+      {'server_name': 'example.org'},
+    ]) {
+      expect(
+        () => ConnectRoute.parse({...route, ...bad}),
+        throwsFormatException,
+      );
+    }
+  });
   test('open only HTTPS links for the active agent in the system browser', () {
     expect(
       providerLink('codex', 'https://auth.openai.com/codex/device'),

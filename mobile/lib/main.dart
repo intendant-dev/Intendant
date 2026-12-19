@@ -166,6 +166,12 @@ class _ComputersState extends State<Computers> {
               ),
               const SizedBox(height: 10),
               Text('Full control  ·  ${computer.ip}'),
+              const SizedBox(height: 8),
+              Text(
+                computer.relay == null
+                    ? 'Direct connection only. Pair again with Connect enabled to use the relay.'
+                    : 'Connect is available when away from this network.',
+              ),
               const SizedBox(height: 20),
               const Text('Phone certificate', style: TextStyle(color: muted)),
               SelectableText(
@@ -338,10 +344,12 @@ class _ComputersState extends State<Computers> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    const Text(
-                      'Use the same Wi-Fi or a private VPN.',
+                    Text(
+                      empty
+                          ? 'Pair on the same Wi-Fi or a private VPN.'
+                          : 'Tap a computer to view sessions.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: muted, fontSize: 13),
+                      style: const TextStyle(color: muted, fontSize: 13),
                     ),
                   ],
                 ],

@@ -8,7 +8,9 @@ Each phone gets a separate owner identity. Only pair devices you control. Revoke
 
 The phone connects independently to each saved computer. The app renders the computer list, session list, transcript, task composer, steering and action approvals. On a computer’s session list, tap the settings icon to open **Settings → Agent accounts**. The computer runs agents and owns the access policy. **Full dashboard** opens that specific computer’s dashboard for displays, files, terminals, questions, advanced settings and administration. No dashboard is loaded at startup or when reading sessions.
 
-Hosts must be awake and reachable. For use away from Wi-Fi, pair using a stable private VPN address. Keep the dashboard port reachable on that network. Pairing also uses one temporary TLS port for up to two minutes. A changed server certificate or address requires new pairing. No Connect registration, fleet relay, OS-wide CA install or browser opt-in is needed. Live updates run in the foreground. A suspended app reconnects on return. There is no background push service.
+Pairing needs a direct connection and a temporary TLS port for up to two minutes. If the host has a registered Connect fleet name and a configured relay, select **Allow this phone to use Connect** before confirming. Otherwise the phone is direct-only. Existing pairings remain direct-only until paired again.
+
+The phone tries direct access first. If the direct network is unreachable, an opted-in phone can use Connect’s TLS passthrough. **Via Connect** indicates this route. Both routes require the same pinned computer certificate and individual client identity. Remote activation depends on a reachable relay. Use a stable private VPN address if you have no relay. Keep the host awake. Re-pair after changing the access certificate or the relay address. Live updates run in the foreground and reconnect on return. There is no background push service.
 
 ## Build
 

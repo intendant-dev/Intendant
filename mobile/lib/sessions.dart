@@ -47,7 +47,7 @@ class ComputerCard extends StatelessWidget {
               pending > 0
                   ? '$pending awaiting review'
                   : remote.connected
-                  ? 'Connected  ·  $live live'
+                  ? '${remote.status}  ·  $live live'
                   : remote.status,
               style: TextStyle(color: pending > 0 ? amber : secondary),
             ),

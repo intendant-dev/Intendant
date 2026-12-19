@@ -280,10 +280,11 @@ class Remote extends ChangeNotifier {
   Timer? _retry, _redraw;
   int _generation = 0, _tries = 0;
   bool _disposed = false;
+  bool viaConnect = false;
   String? error;
   bool get connected => _events?.readyState == WebSocket.open;
   String get status => connected
-      ? 'Connected'
+      ? (viaConnect ? 'Via Connect' : 'Connected')
       : error == null
       ? 'Connecting…'
       : 'Offline';
@@ -312,7 +313,12 @@ class Remote extends ChangeNotifier {
     final generation = _generation;
     error = null;
     try {
-      final client = pinnedClient(computer);
+      final client = pinnedClient(
+        computer,
+        onRoute: (relayed) {
+          if (_generation == generation) viaConnect = relayed;
+        },
+      );
       _http = client;
       await checkOwner(client, computer);
       if (_generation != generation) return;
