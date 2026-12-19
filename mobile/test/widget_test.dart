@@ -106,6 +106,28 @@ void main() {
       'secret': base64Encode(List.filled(32, 1)),
     };
     expect(Invite.parse(jsonEncode(qr)).port, 8765);
+    final remote = {
+      ...qr,
+      'v': 'intendant-phone-2',
+      'ip': '127.0.0.1',
+      'pair': 0,
+      'relay': {
+        'host': 'phone.example.test',
+        'server_name': 'd-0123456789abcdef0123.fleet.example.test',
+        'port': 8443,
+      },
+    };
+    expect(Invite.parse(jsonEncode(remote)).relay!.host, 'phone.example.test');
+    for (final invalid in [
+      {'pair': 8765},
+      {'relay': null},
+      {'v': 'intendant-phone-1'},
+    ]) {
+      expect(
+        () => Invite.parse(jsonEncode({...remote, ...invalid})),
+        throwsFormatException,
+      );
+    }
     for (final invalid in [
       {'ip': '127.0.0.1'},
       {'ip': 'wrong.invalid'},

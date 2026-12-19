@@ -346,7 +346,7 @@ class _ComputersState extends State<Computers> {
                     const SizedBox(height: 14),
                     Text(
                       empty
-                          ? 'Pair on the same Wi-Fi or a private VPN.'
+                          ? 'With Connect, you can pair over mobile data.'
                           : 'Tap a computer to view sessions.',
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: muted, fontSize: 13),

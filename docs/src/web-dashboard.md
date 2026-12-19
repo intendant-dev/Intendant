@@ -1414,10 +1414,10 @@ does appear, labeled by its hosted lease rather than a Connect account.
 Open **Access → Pair phone** on a trusted dashboard, scan the QR in the
 [iPhone or Android app](https://github.com/intendant-dev/Intendant/tree/main/mobile)
 and enter the code displayed on the phone. Use **People & Devices** to
-revoke that phone without affecting the others. Pair on Wi-Fi or a private
-VPN. With a configured, registered [Connect relay](./self-hosted-rendezvous.md#paired-phones),
-the owner can also allow that phone to reconnect when away. Pairing grants
-full owner access.
+revoke that phone without affecting the others. A registered
+[Connect relay](./self-hosted-rendezvous.md#paired-phones) supports the
+initial scan and later use on separate networks. Local pairing is available
+when the phone can reach the host directly. Pairing grants full owner access.
 
 ### Vault
 

@@ -1,6 +1,6 @@
 # Intendant on iPhone and Android
 
-Run the matching computer build with its normal direct mTLS dashboard. On the computer, open **Access → Pair phone**. Choose an address your phone can reach on Wi-Fi or a private VPN. Scan the QR in the Intendant app. Type the six digits shown on the phone into the computer and choose **Allow full control**.
+Run the matching computer build with its normal direct mTLS dashboard. On the computer, open **Access → Pair phone**. When Connect is available, leave **Use Connect** selected to pair over any internet connection. Scan the QR in the Intendant app. Type the six digits shown on the phone into the computer and choose **Allow full control**.
 
 Each phone gets a separate owner identity. Only pair devices you control. Revoke a lost device under **Access → People & Devices** on the computer. Forgetting a computer in the phone app deletes the local credential. It leaves the computer's grant intact.
 
@@ -8,7 +8,7 @@ Each phone gets a separate owner identity. Only pair devices you control. Revoke
 
 The phone connects independently to each saved computer. The app renders the computer list, session list, transcript, task composer, steering and action approvals. On a computer’s session list, tap the settings icon to open **Settings → Agent accounts**. The computer runs agents and owns the access policy. **Full dashboard** opens that specific computer’s dashboard for displays, files, terminals, questions, advanced settings and administration. No dashboard is loaded at startup or when reading sessions.
 
-Pairing needs a direct connection and a temporary TLS port for up to two minutes. If the host has a registered Connect fleet name and a configured relay, select **Allow this phone to use Connect** before confirming. Otherwise the phone is direct-only. Existing pairings remain direct-only until paired again.
+With Connect registered, the QR code carries the routing address and a pin for the computer’s access certificate. Pairing runs through the relay without opening a temporary inbound port on the host. Only the computer can complete the six-digit approval. Switch off **Use Connect** for local pairing. A local-only code requires direct connectivity and opens a temporary port for up to two minutes. Older direct-only phones can pair again to opt in.
 
 The phone tries direct access first. If the direct network is unreachable, an opted-in phone can use Connect’s TLS passthrough. **Via Connect** indicates this route. Both routes require the same pinned computer certificate and individual client identity. Remote activation depends on a reachable relay. Use a stable private VPN address if you have no relay. Keep the host awake. Re-pair after changing the access certificate or the relay address. Live updates run in the foreground and reconnect on return. There is no background push service.
 

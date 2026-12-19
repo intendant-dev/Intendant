@@ -365,11 +365,13 @@ reach either local lane.
 
 ### Paired phones
 
-Pair locally from **Access → Pair phone**. A host with a configured relay
-and a registered fleet name offers **Allow this phone to use Connect**.
-This checkbox starts off. The invitation captures the relay address and
-fleet name. A changed route requires a new invitation. Only the confirmed
-phone receives that route and a client certificate marked for relay use.
+Open **Access → Pair phone** on the trusted host. A host with a configured
+relay and a registered fleet name offers a Connect QR code by default.
+A phone can scan it on a different network. The phone pins the computer’s
+access certificate from the QR and presents its one-time secret through
+the relay. That connection can only complete pairing. The owner confirms
+the six digits on the computer before it issues an individual certificate.
+Choosing local pairing replaces the code and issues a direct-only credential.
 
 The installed app names the fleet host in SNI for passthrough routing and
 offers the `intendant-phone/1` ALPN for HTTP/1.1 over pinned mutual TLS.

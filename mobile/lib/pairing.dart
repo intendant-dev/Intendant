@@ -117,30 +117,49 @@ class Invite {
   final String ip, pin;
   final int port, pairingPort;
   final Uint8List secret;
-  const Invite._(this.ip, this.pin, this.port, this.pairingPort, this.secret);
+  final ConnectRoute? relay;
+  const Invite._(
+    this.ip,
+    this.pin,
+    this.port,
+    this.pairingPort,
+    this.secret,
+    this.relay,
+  );
   factory Invite.parse(String input) {
     if (input.length > 1024) throw const FormatException();
     final m = jsonDecode(input);
     if (m is! Map ||
-        m['v'] != 'intendant-phone-1' ||
+        !const {'intendant-phone-1', 'intendant-phone-2'}.contains(m['v']) ||
         m['ip'] is! String ||
         m['sha256'] is! String ||
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(m['sha256']) ||
         m['secret'] is! String ||
-        ![m['port'], m['pair']].every((n) => n is int && n > 0 && n <= 65535)) {
+        m['port'] is! int ||
+        m['port'] < 1 ||
+        m['port'] > 65535 ||
+        m['pair'] is! int) {
+      throw const FormatException();
+    }
+    final remote = m['v'] == 'intendant-phone-2';
+    final relay = ConnectRoute.parse(m['relay']);
+    final pair = m['pair'] as int;
+    if (remote
+        ? relay == null || pair != 0
+        : relay != null || pair < 1 || pair > 65535) {
       throw const FormatException();
     }
     final ip = InternetAddress.tryParse(m['ip']);
     final secret = base64Decode(m['secret']);
     if (ip == null ||
-        ip.isLoopback ||
+        (!remote && ip.isLoopback) ||
         ip.isMulticast ||
         ip.address.contains('%') ||
-        ip.rawAddress.every((b) => b == 0) ||
+        (!remote && ip.rawAddress.every((b) => b == 0)) ||
         secret.length != 32) {
       throw const FormatException();
     }
-    return Invite._(ip.address, m['sha256'], m['port'], m['pair'], secret);
+    return Invite._(ip.address, m['sha256'], m['port'], pair, secret, relay);
   }
 }
 
@@ -159,13 +178,16 @@ class Pairing {
     void Function(String code) showCode,
     Future<void> Function(Computer) save,
   ) async {
-    final socket = await SecureSocket.connect(
-      invite.ip,
-      invite.pairingPort,
-      timeout: networkTimeout,
-      context: SecurityContext(),
-      onBadCertificate: (cert) => matchesPin(cert, invite.pin),
-    );
+    final route = invite.relay;
+    final socket = route == null
+        ? await SecureSocket.connect(
+            invite.ip,
+            invite.pairingPort,
+            timeout: networkTimeout,
+            context: SecurityContext(),
+            onBadCertificate: (cert) => matchesPin(cert, invite.pin),
+          )
+        : await _viaConnect(route, SecurityContext(), invite.pin);
     _socket = socket;
     try {
       if (_closed || !matchesPin(socket.peerCertificate, invite.pin)) {
@@ -207,6 +229,12 @@ class Pairing {
         password: data['password'],
         p12: data['p12'],
       );
+      if (route != null &&
+          (route.host != computer.relay?.host ||
+              route.port != computer.relay?.port ||
+              route.serverName != computer.relay?.serverName)) {
+        throw const PhoneError('The Connect address changed. Scan a new code.');
+      }
       if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(computer.fingerprint)) {
         throw const FormatException();
       }
@@ -227,6 +255,36 @@ class Pairing {
 
 const _phoneProtocol = 'intendant-phone/1';
 
+Future<SecureSocket> _viaConnect(
+  ConnectRoute dest,
+  SecurityContext context,
+  String pin,
+) async {
+  final tcp = await Socket.connect(
+    dest.host,
+    dest.port,
+    timeout: const Duration(seconds: 3),
+  );
+  try {
+    final secure = await SecureSocket.secure(
+      tcp,
+      host: dest.serverName,
+      context: context,
+      supportedProtocols: const [_phoneProtocol],
+      onBadCertificate: (cert) => matchesPin(cert, pin),
+    ).timeout(const Duration(seconds: 5));
+    if (secure.selectedProtocol != _phoneProtocol ||
+        !matchesPin(secure.peerCertificate, pin)) {
+      secure.destroy();
+      throw const PhoneError('The relay didn’t reach the paired computer.');
+    }
+    return secure;
+  } catch (_) {
+    tcp.destroy();
+    rethrow;
+  }
+}
+
 /// Both the native screens and the optional full dashboard use the same
 /// dialer. The fallback happens during connection establishment, before
 /// any request body or WebSocket frame has been written.
@@ -243,37 +301,14 @@ HttpClient pinnedClient(Computer computer, {void Function(bool)? onRoute}) {
     onBadCertificate: (cert) => matchesPin(cert, computer.pin),
   );
 
-  Future<SecureSocket> viaConnect(ConnectRoute dest) async {
-    final tcp = await Socket.connect(
-      dest.host,
-      dest.port,
-      timeout: const Duration(seconds: 3),
-    );
-    try {
-      final secure = await SecureSocket.secure(
-        tcp,
-        host: dest.serverName,
-        context: computer.context(),
-        supportedProtocols: const [_phoneProtocol],
-        onBadCertificate: (cert) => matchesPin(cert, computer.pin),
-      ).timeout(const Duration(seconds: 5));
-      if (secure.selectedProtocol != _phoneProtocol) {
-        secure.destroy();
-        throw const PhoneError('The relay didn’t reach the paired computer.');
-      }
-      return secure;
-    } catch (_) {
-      tcp.destroy();
-      rethrow;
-    }
-  }
-
   Future<SecureSocket> dial() async {
     // Several background HTTP reads may start together. Each has a local
     // attempt order and may try the other route only once.
     final first = preferRelay;
     Future<SecureSocket> attempt(bool useRelay) async {
-      final socket = useRelay ? await viaConnect(route!) : await direct();
+      final socket = useRelay
+          ? await _viaConnect(route!, computer.context(), computer.pin)
+          : await direct();
       if (!matchesPin(socket.peerCertificate, computer.pin)) {
         socket.destroy();
         throw const PhoneError('Computer identity changed. Pair again.');
@@ -284,6 +319,10 @@ HttpClient pinnedClient(Computer computer, {void Function(bool)? onRoute}) {
     }
 
     if (route == null) return attempt(false);
+    final address = InternetAddress(computer.ip);
+    if (address.isLoopback || address.rawAddress.every((b) => b == 0)) {
+      return attempt(true);
+    }
     try {
       return await attempt(first);
     } on SocketException {
