@@ -8,6 +8,47 @@
 use crate::*;
 use std::collections::{HashMap, HashSet};
 
+/// The dial belongs to the Intendant wrapper. The external loop labels
+/// it as the alias, the persistent daemon loop labels it as the session.
+/// Scoped child drains have no alias and keep their own identity.
+fn approval_session_id<'a>(
+    session: Option<&'a str>,
+    alias: Option<&'a str>,
+    backend_thread: Option<&str>,
+) -> Option<&'a str> {
+    if session == backend_thread {
+        alias.or(session)
+    } else {
+        session
+    }
+}
+
+// One drain can carry the parent, side conversations and child agents.
+// "Approve all" answers prompts only in the session that received the
+// grant. A subsequent policy rejection always wins.
+#[derive(Default)]
+struct DrainApprovalGrants(HashSet<String>);
+
+impl DrainApprovalGrants {
+    fn grant(&mut self, session: Option<&str>) {
+        // An unaddressed foreground session has its own empty key.
+        self.0.insert(session.unwrap_or_default().to_owned());
+    }
+
+    fn auto_approve(
+        &self,
+        session: Option<&str>,
+        decision: autonomy::ExternalApprovalDecision,
+    ) -> bool {
+        use autonomy::ExternalApprovalDecision::*;
+        match decision {
+            AutoApprove => true,
+            Ask => self.0.contains(session.unwrap_or_default()),
+            Reject => false,
+        }
+    }
+}
+
 pub(crate) fn provider_request_item_count(raw: &serde_json::Value) -> Option<usize> {
     for key in ["input", "messages", "contents"] {
         if let Some(items) = raw.get(key).and_then(|v| v.as_array()) {
@@ -446,12 +487,7 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
         handle: Some(watcher_handle),
     };
 
-    // Per-session "Approve all": once the user approves-all for this external
-    // session, auto-accept subsequent approval requests without prompting until
-    // the session ends. Scoped to this session — does not touch global autonomy.
-    // (Codex doesn't honor `acceptForSession` as a session-wide grant, so
-    // Intendant enforces the session-wide accept itself.)
-    let mut approve_all_session = false;
+    let mut approval_grants = DrainApprovalGrants::default();
 
     loop {
         let event = if let Some(event) = prefetched_events.pop_front() {
@@ -2122,6 +2158,20 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                     | external_agent::ToolCompletionStatus::Cancelled => {}
                 }
             }
+            // The interrupt watcher releases the prompt already on screen.
+            // Concurrent requests may still be queued behind it, even after
+            // the backend has cancelled them. Never reopen a prompt or grant
+            // permission while waiting for the interrupted turn to end.
+            external_agent::AgentEvent::ApprovalRequest { request_id, .. }
+            | external_agent::AgentEvent::FileApprovalRequest { request_id, .. }
+                if interrupt_pending =>
+            {
+                let _ = tokio::time::timeout(
+                    EXTERNAL_INTERRUPT_RPC_TIMEOUT,
+                    agent.resolve_approval(&request_id, external_agent::ApprovalDecision::Cancel),
+                )
+                .await;
+            }
             external_agent::AgentEvent::ApprovalRequest {
                 request_id,
                 command,
@@ -2146,16 +2196,17 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                     }
                     external_agent::ApprovalCategory::McpTool => autonomy::ActionCategory::ToolCall,
                 };
-                let decision = {
-                    config
-                        .autonomy
-                        .read()
-                        .await
-                        .external_approval_decision(config.session_id.as_deref(), cat)
-                };
-                if approve_all_session
-                    || decision == autonomy::ExternalApprovalDecision::AutoApprove
-                {
+                let approval_scope = approval_session_id(
+                    config.session_id.as_deref(),
+                    config.alias_session_id.as_deref(),
+                    config.backend_thread_id.as_deref(),
+                );
+                let decision = config
+                    .autonomy
+                    .read()
+                    .await
+                    .external_approval_decision(approval_scope, cat);
+                if approval_grants.auto_approve(approval_scope, decision) {
                     config.bus.send(AppEvent::AutoApproved {
                         preview: command.clone(),
                     });
@@ -2252,10 +2303,7 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                                     (external_agent::ApprovalDecision::Accept, "approve")
                                 }
                                 event::ApprovalResponse::ApproveAll => {
-                                    // Grant session-wide auto-approval; enforced
-                                    // by Intendant for every later request in
-                                    // this session (see `approve_all_session`).
-                                    approve_all_session = true;
+                                    approval_grants.grant(approval_scope);
                                     (
                                         external_agent::ApprovalDecision::AcceptForSession,
                                         "approve_all",
@@ -2528,18 +2576,19 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                 diff,
             } => {
                 let cat = autonomy::ActionCategory::FileWrite;
-                let decision = {
-                    config
-                        .autonomy
-                        .read()
-                        .await
-                        .external_approval_decision(config.session_id.as_deref(), cat)
-                };
+                let approval_scope = approval_session_id(
+                    config.session_id.as_deref(),
+                    config.alias_session_id.as_deref(),
+                    config.backend_thread_id.as_deref(),
+                );
+                let decision = config
+                    .autonomy
+                    .read()
+                    .await
+                    .external_approval_decision(approval_scope, cat);
                 let preview = format!("file change: {}", path);
 
-                if approve_all_session
-                    || decision == autonomy::ExternalApprovalDecision::AutoApprove
-                {
+                if approval_grants.auto_approve(approval_scope, decision) {
                     config.bus.send(AppEvent::AutoApproved {
                         preview: preview.clone(),
                     });
@@ -2621,10 +2670,7 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                                     (external_agent::ApprovalDecision::Accept, "approve")
                                 }
                                 event::ApprovalResponse::ApproveAll => {
-                                    // Grant session-wide auto-approval; enforced
-                                    // by Intendant for every later request in
-                                    // this session (see `approve_all_session`).
-                                    approve_all_session = true;
+                                    approval_grants.grant(approval_scope);
                                     (
                                         external_agent::ApprovalDecision::AcceptForSession,
                                         "approve_all",
@@ -3111,6 +3157,50 @@ pub(crate) fn codex_subagent_parent_threads_from_log(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_approvals_use_the_wrapper_dial_in_both_id_orders() {
+        use autonomy::{ActionCategory, DialConfig, ExternalApprovalDecision};
+        let mut state = AutonomyState::new(AutonomyLevel::Full, Default::default());
+        state.set_session_dial(
+            "wrapper",
+            DialConfig {
+                autonomy: Some(AutonomyLevel::Low),
+                ..Default::default()
+            },
+        );
+        for (id, alias) in [("wrapper", "native"), ("native", "wrapper")] {
+            let key = approval_session_id(Some(id), Some(alias), Some("native"));
+            assert_eq!(
+                state.external_approval_decision(key, ActionCategory::CommandExec),
+                ExternalApprovalDecision::Ask
+            );
+        }
+        assert_eq!(
+            approval_session_id(Some("child"), None, Some("child")),
+            Some("child")
+        );
+    }
+
+    #[test]
+    fn approve_all_is_session_scoped_and_cannot_override_rejection() {
+        use autonomy::ExternalApprovalDecision::*;
+        let mut grants = DrainApprovalGrants::default();
+        let parent = approval_session_id(Some("native"), Some("wrapper"), Some("native"));
+        let child = approval_session_id(Some("child"), None, Some("child"));
+        let sibling = approval_session_id(Some("sibling"), None, Some("sibling"));
+        grants.grant(child);
+        assert!(grants.auto_approve(child, Ask));
+        assert!(!grants.auto_approve(child, Reject));
+        for session in [parent, sibling, None] {
+            assert!(!grants.auto_approve(session, Ask));
+            assert!(grants.auto_approve(session, AutoApprove));
+            assert!(!grants.auto_approve(session, Reject));
+        }
+        grants.grant(parent);
+        assert!(grants.auto_approve(Some("wrapper"), Ask));
+        assert!(!grants.auto_approve(sibling, Ask));
+    }
 
     #[test]
     fn kimi_side_terminal_uses_native_turn_identity_when_active_marker_raced() {
@@ -4704,9 +4794,13 @@ mod tests {
 
         async fn resolve_approval(
             &mut self,
-            _request_id: &str,
-            _decision: external_agent::ApprovalDecision,
+            request_id: &str,
+            decision: external_agent::ApprovalDecision,
         ) -> Result<(), CallerError> {
+            self.actions
+                .lock()
+                .unwrap()
+                .push((request_id.to_owned(), serde_json::json!(decision)));
             Ok(())
         }
 
@@ -5751,6 +5845,92 @@ mod tests {
         assert!(
             steers.lock().unwrap().is_empty(),
             "completed density handoff replay must not be steered back into density maintenance"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn interrupted_drain_cancels_queued_approvals_without_reopening_prompts() {
+        use external_agent::{AgentEvent, ApprovalCategory};
+        let bus = EventBus::new();
+        let mut bus_rx = bus.subscribe();
+        let dir = tempfile::tempdir().unwrap();
+        let log = session_log::SessionLog::open(dir.path().to_owned()).unwrap();
+        let config = DrainConfig {
+            bus: &bus,
+            web_port: None,
+            session_id: Some("native".into()),
+            alias_session_id: Some("wrapper".into()),
+            backend_thread_id: Some("native".into()),
+            autonomy: autonomy::shared_autonomy(AutonomyState::default()),
+            session_log: &Arc::new(Mutex::new(log)),
+            project_root: dir.path(),
+            log_dir: dir.path(),
+            approval_registry: &Default::default(),
+            json_approval: None,
+            agent_source: None,
+            suppress_agent_started: false,
+            persist_model_responses_inline: true,
+            headless: false,
+            context_injection: &Default::default(),
+            reload_credentials: None,
+            coordination_declaration: None,
+        };
+        let actions = Arc::new(Mutex::new(Vec::new()));
+        let mut agent: Box<dyn external_agent::ExternalAgent> =
+            Box::new(ThreadActionDrainTestAgent {
+                actions: actions.clone(),
+            });
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        // The drain's biased select consumes the interrupt before the
+        // already queued requests and the backend's terminal event.
+        bus.send(AppEvent::InterruptRequested {
+            session_id: Some("wrapper".into()),
+        });
+        tx.send(AgentEvent::ApprovalRequest {
+            request_id: "cmd".into(),
+            command: "ls".into(),
+            category: ApprovalCategory::CommandExecution,
+        })
+        .unwrap();
+        tx.send(AgentEvent::FileApprovalRequest {
+            request_id: "edit".into(),
+            path: "a".into(),
+            diff: "diff".into(),
+        })
+        .unwrap();
+        tx.send(AgentEvent::TurnCompleted { message: None })
+            .unwrap();
+
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            drain_external_agent_events(
+                &mut agent,
+                &mut rx,
+                &mut bus_rx,
+                &config,
+                &mut Default::default(),
+                &mut Default::default(),
+                &mut Default::default(),
+                &mut Default::default(),
+                &mut Default::default(),
+                &mut Default::default(),
+                None,
+                None,
+                false,
+                false,
+                false,
+            ),
+        )
+        .await
+        .expect("queued approvals blocked the interrupted drain");
+        assert!(matches!(outcome, DrainOutcome::Interrupted { .. }));
+        assert!(config.approval_registry.lock().unwrap().is_empty());
+        assert_eq!(
+            *actions.lock().unwrap(),
+            vec![
+                ("cmd".to_string(), serde_json::json!("cancel")),
+                ("edit".to_string(), serde_json::json!("cancel")),
+            ]
         );
     }
 

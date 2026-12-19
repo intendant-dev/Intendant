@@ -464,6 +464,17 @@ impl SessionSupervisor {
         backend: Option<&external_agent::AgentBackend>,
     ) -> Result<Project, CallerError> {
         let mut project = Project::from_root(root)?;
+        self.apply_runtime_config(&mut project, backend).await;
+        Ok(project)
+    }
+
+    /// Overlay the current daemon settings on the exact project snapshot
+    /// used to select the backend. A new session reads intendant.toml once.
+    pub(super) async fn apply_runtime_config(
+        &self,
+        project: &mut Project,
+        backend: Option<&external_agent::AgentBackend>,
+    ) {
         match backend {
             Some(external_agent::AgentBackend::Codex) => {
                 let current = self.config.shared_codex_config.read().await.clone();
@@ -505,12 +516,9 @@ impl SessionSupervisor {
                 cfg.swarm_mode = current.swarm_mode;
                 cfg.allowed_tools = current.allowed_tools;
             }
-            // Pi has no mutable daemon-wide runtime config rail yet; its
-            // project/TOML config is already present on `project`.
-            Some(external_agent::AgentBackend::Pi) => {}
-            None => {}
+            // Pi and Antigravity use the project's settings directly.
+            Some(external_agent::AgentBackend::Pi | external_agent::AgentBackend::Agy) | None => {}
         }
-        Ok(project)
     }
 
     pub(crate) fn loop_error(&self, message: String) {

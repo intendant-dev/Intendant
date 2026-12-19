@@ -2184,7 +2184,7 @@ function sessionsAggregateCostTile(totalCost, loading) {
 function renderSessionsAggregate(sessions, el) {
   if (!el) return;
   const totalSessions = sessions.length;
-  const externalSessions = sessions.filter(s => (s.source || 'intendant') !== 'intendant').length;
+  const externalSessions = sessions.filter(s => sessionAgentId(s) !== 'intendant').length;
   const detailsLoading = sessions.some(s => s && s.partial === true);
   const totalTokens = sessions.reduce((sum, s) => sum + (s.total_tokens || 0), 0);
   const totalInput = sessions.reduce((sum, s) => sum + (s.prompt_tokens || 0), 0);

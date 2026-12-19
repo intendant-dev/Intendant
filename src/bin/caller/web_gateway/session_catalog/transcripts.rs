@@ -1690,11 +1690,27 @@ fn claude_task_child_entries_arc(
     Some(entries)
 }
 
+/// Antigravity owns its conversation store. A direct ACP thread lookup
+/// can only return activity Intendant witnessed in the active wrapper.
+/// Resolve the exact binding and anchor even a persisted path to this
+/// home's logs root.
+pub(super) fn agy_wrapper_dir(home: &Path, session_id: &str) -> Option<PathBuf> {
+    let wrapper = crate::external_wrapper_index::active_wrapper_for(home, "agy", session_id)?;
+    crate::session_names::intendant_session_dir_from_slash_path(home, &wrapper.log_path)
+}
+
 pub(crate) fn external_session_entries_from_home(
     home: &Path,
     source: &str,
     session_id: &str,
 ) -> Option<Vec<serde_json::Value>> {
+    // Keep this outside the native-transcript lookup above. Wrapper
+    // conversion itself calls that lookup while holding its replay lock.
+    if crate::session_names::normalize_source(source) == "agy" {
+        let dir = agy_wrapper_dir(home, session_id)?;
+        let (entries, id) = cached_session_log_replay_entries(&dir)?;
+        return (id.as_deref() == Some(session_id)).then(|| (*entries).clone());
+    }
     external_session_entries_from_home_arc(home, source, session_id)
         .map(|entries| (*entries).clone())
 }
@@ -1736,6 +1752,14 @@ pub(crate) fn external_session_activity_replay_from_home_with_attach(
     compact_for_websocket: bool,
 ) -> Option<String> {
     let source = crate::session_names::normalize_source(source);
+    if source == "agy" {
+        // Use the wrapper's windowed replay directly. Its rows are
+        // already browser events, including the wrapper/thread identity.
+        let dir = agy_wrapper_dir(home, session_id)?;
+        let (payload, id) =
+            session_log_replay_payload_from_dir_with_limit(&dir, (limit > 0).then_some(limit))?;
+        return (id.as_deref() == Some(session_id)).then_some(payload);
+    }
     let mut transcript = external_session_entries_from_home(home, &source, session_id)?;
     if compact_for_websocket {
         transcript.retain(|entry| {

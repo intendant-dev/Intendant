@@ -14,7 +14,7 @@
   <a href="https://intendant.dev/trust">How trust works</a>
 </p>
 
-Intendant is an open-source operating environment for autonomous AI agents, written in Rust. The agent gets a real machine — shell, file editing, a graphical desktop it can see and control, voice, and phone calls — under layered human oversight: an autonomy dial, per-category rules, and per-action approval gates, with every command, diff, and decision logged and replayable. A durable Agenda carries deferred intent across sessions, while a provenance-labeled Memory plane carries explicitly retrieved machine-wide claims. Intendant runs its own agent loop, supervises **Codex, Claude Code, Kimi Code, and Pi** as managed backends, and is portable across OpenAI, Anthropic, and Gemini — on macOS, Linux, and Windows, all first-class.
+Intendant is an open-source operating environment for autonomous AI agents, written in Rust. The agent gets a real machine — shell, file editing, a graphical desktop it can see and control, voice, and phone calls — under layered human oversight: an autonomy dial, per-category rules, and per-action approval gates, with every command, diff, and decision logged and replayable. A durable Agenda carries deferred intent across sessions, while a provenance-labeled Memory plane carries explicitly retrieved machine-wide claims. Intendant runs its own agent loop, supervises **Codex, Claude Code, Kimi Code, Pi, and Antigravity CLI** as managed backends, and is portable across OpenAI, Anthropic, and Gemini — on macOS, Linux, and Windows, all first-class.
 
 Your everyday directory can be a browser tab. Hosted Connect gives any browser zero-install route linking, discovery, and fleet presence, but the default binary gives hosted-origin code an immutable `role:none`: it cannot open a daemon-control session, even after a local grant or configuration edit. Its rendezvous-controlled fleet WebPKI names are likewise discovery-only. Administration and ordinary control start from a trusted local console or an independently reached daemon-served direct/mTLS dashboard. The packaged macOS app contains a local mTLS bridge, but no Developer ID-signed/notarized release has been published for this alpha; an `-unsigned-dev` artifact is for development, not a distribution trust anchor.
 
@@ -65,7 +65,7 @@ Organizations are a root keypair, not a row in someone's database. The org signs
 
 In a theater, performers play and conductors orchestrate. Above them stands the **Intendant** — the general director who runs the house: who gets the stage, which productions run, on whose authority, with the books open. The Intendant doesn't play a note; it makes the performance possible and accountable. The older sense of the word reaches further: royal intendants administered provinces on behalf of the crown — authority delegated, scoped, and revocable.
 
-That is the shape of this system. Agents perform. Orchestrators conduct — the native orchestrator decomposing work across sub-agents, or Codex, Claude Code, Kimi Code, and Pi as guest conductors bringing their own ensembles. The Intendant runs the house — the machine, the schedule, the stage door, the ledger — and answers to you. And houses federate: your companies can tour other houses on signed contracts, honored at the stage door but always subordinate to the house's own rules. A network of agentic networks.
+That is the shape of this system. Agents perform. Orchestrators conduct — the native orchestrator decomposing work across sub-agents, or Codex, Claude Code, Kimi Code, Pi, and Antigravity CLI as guest conductors bringing their own ensembles. The Intendant runs the house — the machine, the schedule, the stage door, the ledger — and answers to you. And houses federate: your companies can tour other houses on signed contracts, honored at the stage door but always subordinate to the house's own rules. A network of agentic networks.
 
 ## Architecture
 
@@ -77,8 +77,8 @@ That is the shape of this system. Agents perform. Orchestrators conduct — the 
   │   socket)                     │                │                         │
   │      ▲                        │                │                         │
   │      │ render          ┌──────┴──────┐   ┌─────┴───────────────┐         │
-  │   presence ◄───────────┤ native loop │   │ external-agent       │        │
-  │   (mediator AI)        │ + sub-agents│   │(Codex/Claude/Kimi/Pi)│        │
+  │   presence ◄───────────┤ native loop │   │ external-agent      │         │
+  │   (mediator AI)        │ + sub-agents│   │ supervised CLI      │         │
   │                        └──────┬──────┘   └─────┬───────────────┘         │
   └───────────────────────────────┼────────────────┼────────────────────────┘
               │                    │                │
@@ -99,7 +99,7 @@ That is the shape of this system. Agents perform. Orchestrators conduct — the 
 
 **WebRTC display pipeline** — agents see and interact with graphical displays through a custom WebRTC transport (built on rtc-rs): macOS/Linux use a VP8 baseline plus on-demand H264 (VideoToolbox on macOS; NVENC/VA-API with x264 fallback on Linux), while Windows uses one always-on software Media Foundation H264 layer. Tile-based dirty-region streaming, bidirectional clipboard, multi-monitor, and peer-to-peer display sharing run across the same pipeline.
 
-**External-agent orchestration** — supervise Codex, Claude Code, Kimi Code, or Pi inside the same EventBus, approval, display, computer-use, shared-view, session, diff, history/search, usage, and cost surfaces as native agents. Intendant preserves backend differences honestly: each backend keeps its native powers and its real limits, surfaced through the same supervision plane rather than flattened to a lowest common denominator.
+**External-agent orchestration** — supervise coding CLIs through the same approval, display, and session controls as native agents. See [backend capabilities](docs/src/external-agent-orchestration.md#per-backend-reference) for differences in steering, history, and usage reporting.
 
 **Persistent daemon** — a control plane supervises many concurrent sessions and is the single writer of shared state; an idle web server runs headless. Federate with peer daemons for multi-host display and capability-based task routing.
 
@@ -107,7 +107,7 @@ That is the shape of this system. Agents perform. Orchestrators conduct — the 
 
 **Phone calls** — outbound SIP calls via pjsua with a voice model conducting the conversation, returning structured data.
 
-Four execution shapes: **Direct** (one native loop), **Orchestrate** (the same loop with the orchestration prompt and native delegation tools), **Sub-Agent** (a supervised child task, optionally in an isolated git worktree), and **External-Agent** (a supervised Codex, Claude Code, Kimi Code, or Pi harness).
+Four execution shapes: **Direct** (one native loop), **Orchestrate** (the same loop with the orchestration prompt and native delegation tools), **Sub-Agent** (a supervised child task, optionally in an isolated git worktree), and **External-Agent** (a supervised third-party coding CLI).
 
 ## Dependencies
 
@@ -118,6 +118,7 @@ Four execution shapes: **Direct** (one native loop), **Orchestrate** (the same l
 - **Linux**: `./scripts/setup-linux.sh` installs everything (build-essential/binutils, libvpx, libxcb, xdotool, PipeWire, ffmpeg, PulseAudio, Xvfb)
 - **Windows**: `./scripts/setup-windows.ps1` (`x86_64-pc-windows-msvc`) — see the [Windows support](https://intendant-dev.github.io/Intendant/windows-support.html) docs
 - **Pi (optional external backend)**: Node.js 22.19+ and `npm install -g @earendil-works/pi-coding-agent`
+- **[Antigravity CLI](https://antigravity.google/docs/cli/acp/) (optional external backend)** — run `agy acp --help` to check support, then sign in once with `agy` or `agy login --no-browser` as the user who runs Intendant.
 
 ## Quick Start
 
@@ -147,7 +148,8 @@ One-shot and headless invocations, when you want them:
 ```bash
 ./target/release/intendant "Fix the flaky CI job"        # submit a task straight from the CLI
 ./target/release/intendant --continue "now the docs"     # resume the most recent session
-./target/release/intendant --agent pi "task"             # supervise a harness (codex | claude-code | kimi | pi)
+./target/release/intendant --agent pi "task"             # supervise Pi
+./target/release/intendant --agent agy "task"            # supervise Antigravity CLI
 ./target/release/intendant --mcp                         # MCP server on stdio (for Claude Code, etc.)
 ./target/release/intendant --direct --no-web --json "t"  # headless single agent, JSONL to stdout
 ```

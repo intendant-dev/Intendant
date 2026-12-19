@@ -24,16 +24,14 @@ pub fn normalize_session_name(raw: &str) -> Result<String, String> {
 }
 
 pub fn normalize_source(raw: &str) -> String {
-    let value = raw.trim().to_lowercase();
+    let raw = raw.trim();
+    if let Some(backend) = crate::external_agent::AgentBackend::from_str_loose(raw) {
+        return backend.as_short_str().to_string();
+    }
+    let value = raw.to_lowercase();
     match value.as_str() {
         "" | "session" => "intendant".to_string(),
-        "intendant" => "intendant".to_string(),
-        "codex" => "codex".to_string(),
-        "claude-code" | "claude_code" | "claudecode" | "claude code" | "cc" => {
-            "claude-code".to_string()
-        }
-        "kimi" | "kimi-code" | "kimi_code" | "kimicode" | "kimi code" => "kimi".to_string(),
-        "pi" | "pi-coding-agent" | "pi_coding_agent" | "pi coding agent" => "pi".to_string(),
+        // Historical overlays remain readable after Gemini CLI's retirement.
         "gemini" | "gemini-cli" | "gemini_cli" | "gemini cli" => "gemini".to_string(),
         _ => value,
     }
@@ -55,32 +53,36 @@ pub fn rename_session(
     Ok(name)
 }
 
+/// Overlay namespace and lookup priority shared by names and launch
+/// configuration. Antigravity has no native catalog row. Its overlays
+/// belong to the ACP thread even when displayed on an Intendant wrapper.
+pub(crate) fn session_overlay_target(session: &Value) -> Option<(String, [&'static str; 3])> {
+    let source = session.get("source")?.as_str()?;
+    if source == "intendant" {
+        return (session.get("backend_source")?.as_str()? == "agy").then(|| {
+            (
+                "agy".to_string(),
+                ["backend_session_id", "resume_id", "session_id"],
+            )
+        });
+    }
+    let source = normalize_source(source);
+    (source != "intendant").then_some((source, ["session_id", "resume_id", "backend_session_id"]))
+}
+
 pub fn apply_session_name_overlays(home: &Path, sessions: &mut [Value]) {
     let overlays = read_overlay_map(home);
     if overlays.is_empty() {
         return;
     }
     for session in sessions {
-        let Some(source) = session
-            .get("source")
-            .and_then(|v| v.as_str())
-            .map(normalize_source)
-        else {
+        let Some((source, keys)) = session_overlay_target(session) else {
             continue;
         };
-        if source == "intendant" {
-            continue;
-        }
-        let name = session
-            .get("session_id")
-            .and_then(|v| v.as_str())
-            .and_then(|id| overlay_lookup(&overlays, &source, id))
-            .or_else(|| {
-                session
-                    .get("resume_id")
-                    .and_then(|v| v.as_str())
-                    .and_then(|id| overlay_lookup(&overlays, &source, id))
-            });
+        let name = keys.into_iter().find_map(|key| {
+            let id = session.get(key)?.as_str()?;
+            overlay_lookup(&overlays, &source, id)
+        });
         if let Some(name) = name {
             if let Some(obj) = session.as_object_mut() {
                 obj.insert("name".to_string(), Value::String(name));
@@ -307,6 +309,24 @@ mod tests {
         for alias in ["kimi", "Kimi Code", "kimi-code", "kimi_code"] {
             assert_eq!(normalize_source(alias), "kimi");
         }
+    }
+
+    #[test]
+    fn antigravity_and_retired_gemini_overlays_are_distinct() {
+        let home = tempfile::tempdir().unwrap();
+        rename_session(home.path(), "Antigravity", "same-id", "new").unwrap();
+        rename_session(home.path(), "Gemini CLI", "same-id", "legacy").unwrap();
+        for alias in ["agy", "Antigravity", "antigravity-cli"] {
+            assert_eq!(normalize_source(alias), "agy");
+            assert_eq!(
+                external_session_name(home.path(), alias, "same-id").as_deref(),
+                Some("new")
+            );
+        }
+        assert_eq!(
+            external_session_name(home.path(), "gemini", "same-id").as_deref(),
+            Some("legacy")
+        );
     }
 
     #[test]

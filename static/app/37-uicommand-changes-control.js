@@ -1291,6 +1291,7 @@ let newSessionAgentCommands = {
   'claude-code': 'claude',
   kimi: 'kimi',
   pi: 'pi',
+  agy: 'agy',
 };
 let newSessionCodexManagedContext = 'vanilla';
 let newSessionCodexContextArchive = 'summary';
@@ -1436,17 +1437,20 @@ function renderControlPane() {
   const claudeSection = document.getElementById('control-claude-section');
   const kimiSection = document.getElementById('control-kimi-section');
   const piSection = document.getElementById('control-pi-section');
+  const agySection = document.getElementById('control-agy-section');
   const emptyMsg = document.getElementById('control-no-backend');
   const isCodex = controlCurrentBackend === 'codex';
   const isClaude = controlCurrentBackend === 'claude-code';
   const isKimi = controlCurrentBackend === 'kimi';
   const isPi = controlCurrentBackend === 'pi';
+  const isAgy = controlCurrentBackend === 'agy';
   if (badge) badge.textContent = controlCurrentBackend || 'none';
   if (codexSection) codexSection.style.display = isCodex ? '' : 'none';
   if (claudeSection) claudeSection.style.display = isClaude ? '' : 'none';
   if (kimiSection) kimiSection.style.display = isKimi ? '' : 'none';
   if (piSection) piSection.style.display = isPi ? '' : 'none';
-  if (emptyMsg) emptyMsg.style.display = (isCodex || isClaude || isKimi || isPi) ? 'none' : '';
+  if (agySection) agySection.style.display = isAgy ? '' : 'none';
+  if (emptyMsg) emptyMsg.style.display = (isCodex || isClaude || isKimi || isPi || isAgy) ? 'none' : '';
   const $ = id => document.getElementById(id);
   if (isClaude) {
     const modelInp = $('control-claude-model');

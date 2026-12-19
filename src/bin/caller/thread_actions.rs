@@ -98,6 +98,7 @@ fn external_thread_rename_name_from_result(
             external_agent::AgentBackend::Kimi => "Kimi session renamed to ",
             external_agent::AgentBackend::ClaudeCode => "Claude Code session renamed to ",
             external_agent::AgentBackend::Pi => "Pi session renamed to ",
+            external_agent::AgentBackend::Agy => return None,
         };
         message
             .strip_prefix(prefix)
@@ -561,6 +562,20 @@ pub(crate) fn pi_external_session_capabilities() -> types::SessionCapabilities {
         codex_fast_mode: None,
         codex_service_tier: None,
     }
+}
+
+pub(crate) fn emit_agy_session_capabilities(bus: &EventBus, session_id: Option<&str>) {
+    let Some(session_id) = session_id.map(str::trim).filter(|id| !id.is_empty()) else {
+        return;
+    };
+    bus.send(AppEvent::SessionCapabilities {
+        session_id: session_id.to_string(),
+        capabilities: types::SessionCapabilities {
+            follow_up: true,
+            interrupt: true,
+            ..Default::default()
+        },
+    });
 }
 
 pub(crate) fn emit_pi_session_capabilities(bus: &EventBus, session_id: Option<&str>) {
@@ -2270,15 +2285,7 @@ pub(crate) async fn handle_external_thread_action(
                         external_agent::AgentBackend::Codex => {
                             format!("Codex thread renamed to {name}")
                         }
-                        external_agent::AgentBackend::ClaudeCode => {
-                            format!("Claude Code session renamed to {name}")
-                        }
-                        external_agent::AgentBackend::Kimi => {
-                            format!("Kimi session renamed to {name}")
-                        }
-                        external_agent::AgentBackend::Pi => {
-                            format!("Pi session renamed to {name}")
-                        }
+                        _ => format!("{backend} session renamed to {name}"),
                     };
                 }
                 Ok(None) => {}
@@ -4260,6 +4267,8 @@ pub(crate) fn persist_native_backend_session_id(config: &DrainConfig<'_>, native
         emit_kimi_session_capabilities(config.bus, Some(native_id));
     } else if backend == external_agent::AgentBackend::Pi {
         emit_pi_session_capabilities(config.bus, Some(native_id));
+    } else if backend == external_agent::AgentBackend::Agy {
+        emit_agy_session_capabilities(config.bus, Some(native_id));
     }
     let mut launch = crate::session_config::read_log_dir_config(config.log_dir).unwrap_or_default();
     if launch.source.is_none() {

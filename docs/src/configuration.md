@@ -476,7 +476,7 @@ Routes coding tasks to an external CLI agent instead of the native loop (see
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `default_backend` | string | unset (use native) | `codex`, `claude-code`, `kimi`, or `pi` |
+| `default_backend` | string | unset (use native) | `codex`, `claude-code`, `kimi`, `pi`, or `agy` |
 
 `[agent.codex]`:
 
@@ -555,6 +555,17 @@ persisted overlay, while active ones use Pi RPC. Supervision
 disables discovered extensions, loads one private approval extension, preserves
 normal `AGENTS.md`/`CLAUDE.md` context, and uses `$INTENDANT ctl` for platform
 capabilities because upstream Pi has no built-in MCP.
+
+`[agent.agy]` (Antigravity CLI)
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `command` | string | `agy` | Executable name or path. Intendant adds the `acp` subcommand |
+| `model` | string | unset | Optional ID from `agy models`, including the thinking level. Omit to keep Antigravity's selection |
+| `sandbox` | bool | `false` | Pass `--sandbox` to enable Antigravity's terminal sandbox |
+
+[Sign in with `agy`](./external-agent-orchestration.md#antigravity-cli) as the
+user running Intendant. The adapter reads these settings at launch.
 
 Unknown or empty values for authority-shaped fields such as Codex
 `approval_policy`/`sandbox` and Kimi `permission_mode` are normalized to their
@@ -1324,6 +1335,11 @@ command = "pi"
 # model = "openai-codex/gpt-5.6-sol"
 # thinking = "high"
 # allowed_tools = ["read", "grep", "find", "ls", "bash"]
+
+[agent.agy]
+command = "agy"
+# model = "gemini-4-hydrogen-low"
+sandbox = false
 
 [live_audio]
 enabled = false

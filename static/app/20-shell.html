@@ -1064,8 +1064,11 @@
                 </div>
               </fieldset>
             </div>
+            <div id="control-agy-section" class="control-hint" style="display:none">
+              Antigravity uses the local <code>agy</code> login. Change its model and terminal sandbox in Settings &rarr; Providers &amp; models. The changes apply on the next launch.
+            </div>
             <div id="control-no-backend" class="control-disabled-overlay" style="display:none">
-              Pick Codex, Claude Code, Kimi Code, or Pi in Settings &rarr; Agent to configure backend-specific knobs.
+              Choose an external agent in Settings &rarr; Providers &amp; models to see its controls.
             </div>
           </div>
         </div>
@@ -1207,6 +1210,8 @@
                 <button type="button" data-agent="all">All</button>
                 <button type="button" data-agent="claude">Claude</button>
                 <button type="button" data-agent="kimi">Kimi</button>
+                <button type="button" data-agent="pi">Pi</button>
+                <button type="button" data-agent="agy">Antigravity</button>
               </div>
               <div class="token-activity-segment" id="token-activity-view" role="tablist" aria-label="Token activity view">
                 <button type="button" data-view="daily">Daily</button>
@@ -1528,6 +1533,7 @@
                     <label><input type="checkbox" value="claude-code"> Claude</label>
                     <label><input type="checkbox" value="kimi"> Kimi</label>
                     <label><input type="checkbox" value="pi"> Pi</label>
+                    <label><input type="checkbox" value="agy"> Antigravity</label>
                   </div>
                 </div>
                 <div class="sessions-control sessions-multi-filter" data-session-filter="status">
@@ -1670,6 +1676,7 @@
                     <label><input type="checkbox" value="claude-code"> Claude</label>
                     <label><input type="checkbox" value="kimi"> Kimi</label>
                     <label><input type="checkbox" value="pi"> Pi</label>
+                    <label><input type="checkbox" value="agy"> Antigravity</label>
                   </div>
                 </div>
                 <div class="sessions-control sessions-multi-filter" data-session-filter="deep-status">
@@ -1827,6 +1834,7 @@
                       <option value="claude-code">Claude Code</option>
                       <option value="kimi">Kimi Code</option>
                       <option value="pi">Pi</option>
+                      <option value="agy">Antigravity</option>
                     </select>
                   </label>
                   <label class="sessions-new-session-field hidden" for="new-session-claude-auth-mode" id="new-session-claude-auth-mode-wrap"
@@ -1854,14 +1862,14 @@
                   <span class="sessions-fueled-text" id="new-session-fueled-text">Fueled &mdash; provider credentials active for the internal agent, ready to launch.</span>
                 </div>
                 <div id="new-session-unfueled-banner" class="sessions-unfueled-banner hidden">
-                  <span class="sessions-unfueled-text">No model credentials on this daemon &mdash; the internal agent can&rsquo;t start. External agents (Codex, Claude Code, Kimi Code, Pi) sign in with their own accounts and still work.</span>
+                  <span class="sessions-unfueled-text">No model credentials on this daemon &mdash; the internal agent can&rsquo;t start. External agents can still run with their own accounts.</span>
                   <button type="button" class="ui-btn sessions-unfueled-add-keys" onclick="focusSettingsApiKeys()">Add API keys</button>
                   <button type="button" class="ui-btn sessions-unfueled-signin" onclick="focusVaultAgentSignin()">Sign in an agent</button>
                 </div>
                 <details class="ui-fold sessions-new-external-fold" id="new-session-external-fold">
                   <summary>External agent options</summary>
                   <div class="ui-fold-body">
-                    <p class="ui-fold-hint">These apply to external agents — pick Codex, Claude Code, Kimi Code, or Pi above to enable.</p>
+                    <p class="ui-fold-hint">Choose an external agent above to enable its options.</p>
                     <div class="sessions-new-agent-row sessions-new-external-grid">
                       <div class="sessions-new-session-field">
                         <label for="new-session-agent-command">Binary path</label>

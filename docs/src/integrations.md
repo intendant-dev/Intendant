@@ -71,13 +71,11 @@ trust framing applies to the MCP *server* side — see
 
 ## External coding-agent CLIs
 
-Instead of the native agent loop, Intendant can delegate coding work to an
-external harness — **Codex**, **Claude Code**, **Kimi Code**, or **Pi** — selected
-per-invocation with `--agent <codex|claude-code|kimi|pi>` or by default via
-`[agent] default_backend`. Each backend's binary path, model, sandbox/approval
-policy, and tool restrictions are configured under `[agent.codex]`,
-`[agent.claude_code]`, `[agent.kimi]`, and `[agent.pi]` (full key reference in
-[Configuration](./configuration.md#agent-and-external-backends)).
+Use `--agent <codex|claude-code|kimi|pi|agy>` to select a coding CLI for
+one invocation, or set `default_backend` under `[agent]`. Each backend has
+its own [configuration](./configuration.md#agent-and-external-backends)
+under `[agent.codex]`, `[agent.claude_code]`, `[agent.kimi]`, `[agent.pi]`,
+or `[agent.agy]`.
 
 Notable details:
 
@@ -99,6 +97,9 @@ Notable details:
   interruption, compaction, fork, rename, and live model/thinking controls.
   Pi has no built-in MCP; the supervised prompt truthfully directs it to the
   scoped `$INTENDANT ctl` bootstrap for platform capabilities.
+- **[Antigravity CLI](./external-agent-orchestration.md#antigravity-cli)**
+  runs `agy acp` over stdio. It reuses the CLI's local sign-in and supports
+  text and image prompts, permission requests, interruption, and resume.
 
 This is a deep topic with its own chapter — see
 [External Agent Orchestration](./external-agent-orchestration.md).

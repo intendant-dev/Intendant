@@ -1,5 +1,5 @@
 //! The external-agent execution shape: run_external_agent_mode
-//! supervises a third-party coding harness (Codex, Claude Code, Kimi Code, Pi) as the
+//! supervises a third-party coding harness (Codex, Claude Code, Kimi Code, Pi, Antigravity) as the
 //! session's backend, draining its events into the app event stream.
 
 // Same entangled class as the drain (external_events.rs): keeps the
@@ -497,6 +497,44 @@ fn undelivered_detail_for_terminal(reason: &str) -> String {
     )
 }
 
+/// ACP resume does not replay history. Continue the wrapper's own indexed
+/// prompts, decoding just those rows so a resume never loads tool output
+/// or transcript side files. Agy has no rewind or fork operation.
+fn agy_user_turn_state_from_wrapper(log_dir: &Path) -> UserTurnRevisionState {
+    let mut state = UserTurnRevisionState::default();
+    let Ok(file) = std::fs::File::open(log_dir.join("session.jsonl")) else {
+        return state;
+    };
+    let mut reader = io::BufReader::new(file);
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        if matches!(reader.read_until(b'\n', &mut buffer), Ok(0) | Err(_)) {
+            break;
+        }
+        let Ok(line) = std::str::from_utf8(&buffer) else {
+            continue;
+        };
+        if !line.contains("\"user_turn_index\"") {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if entry["event"] != "info" {
+            continue;
+        }
+        if let Some(AppEvent::UserMessageLog {
+            user_turn_index: Some(index),
+            ..
+        }) = session_log::session_log_entry_to_app_event(&entry, log_dir)
+        {
+            state.record_active_turn(index);
+        }
+    }
+    state
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_external_agent_mode(
     backend: external_agent::AgentBackend,
@@ -526,7 +564,9 @@ pub(crate) async fn run_external_agent_mode(
     slog(&session_log, |l| {
         l.info(&format!("Mode: external agent ({})", backend));
     });
-    if headless {
+    // A JSONL client expects every stdout line to be a protocol event,
+    // including the first line before the backend is ready.
+    if headless && json_approval.is_none() {
         println!("External agent: {}", backend);
         if task.trim().is_empty() {
             println!("Attached session; waiting for input");
@@ -578,6 +618,8 @@ pub(crate) async fn run_external_agent_mode(
         emit_kimi_session_capabilities(&bus, intendant_session_id.as_deref());
     } else if backend == external_agent::AgentBackend::Pi {
         emit_pi_session_capabilities(&bus, intendant_session_id.as_deref());
+    } else if backend == external_agent::AgentBackend::Agy {
+        emit_agy_session_capabilities(&bus, intendant_session_id.as_deref());
     }
     // Use one control receiver across idle waits and active turn drains.
     // A second parked receiver would retain mid-turn controls and replay them
@@ -709,6 +751,11 @@ pub(crate) async fn run_external_agent_mode(
         if live_session_id != intendant_session_id {
             emit_pi_session_capabilities(&bus, live_session_id.as_deref());
         }
+    } else if backend == external_agent::AgentBackend::Agy {
+        emit_agy_session_capabilities(&bus, intendant_session_id.as_deref());
+        if live_session_id != intendant_session_id {
+            emit_agy_session_capabilities(&bus, live_session_id.as_deref());
+        }
     }
     if emit_session_started_after_identity {
         if let Some(session_id) = live_session_id.clone() {
@@ -736,6 +783,12 @@ pub(crate) async fn run_external_agent_mode(
         resumed_external_session.as_deref(),
         backend_session_id.as_str(),
     ) {
+        (external_agent::AgentBackend::Agy, Some(_), _) => {
+            let dir = log_dir.clone();
+            tokio::task::spawn_blocking(move || agy_user_turn_state_from_wrapper(&dir))
+                .await
+                .unwrap_or_default()
+        }
         (external_agent::AgentBackend::Codex, Some(_), session_id) => {
             codex_user_turn_state_from_history(&platform::home_dir(), session_id)
                 .unwrap_or_default()
@@ -5820,6 +5873,25 @@ pub(crate) async fn run_external_agent_mode(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agy_resume_continues_after_the_last_indexed_wrapper_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            agy_user_turn_state_from_wrapper(dir.path()).active_count(),
+            0
+        );
+        // A damaged line from a previous run must not hide later turns.
+        std::fs::write(dir.path().join("session.jsonl"), b"\xff\n").unwrap();
+        let mut log = session_log::SessionLog::open(dir.path().to_owned()).unwrap();
+        log.user_message("one", Some(1), Some(1), None, &[]);
+        log.user_message("three", Some(3), Some(1), None, &[]);
+        log.user_message("unindexed", None, None, None, &[]);
+        drop(log);
+
+        let mut state = agy_user_turn_state_from_wrapper(dir.path());
+        assert_eq!(state.record_next_turn(), (4, 1));
+    }
 
     /// The delivered wake is honest about its mechanism and carries the
     /// model's own prompt — plus the re-arm reminder, since the harness

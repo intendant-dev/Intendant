@@ -409,6 +409,9 @@ async function loadSettings() {
     document.getElementById('set-claude-command').value = d.claude_command || 'claude';
     document.getElementById('set-kimi-command').value = d.kimi_command || 'kimi';
     document.getElementById('set-pi-command').value = d.pi_command || 'pi';
+    document.getElementById('set-agy-command').value = d.agy_command || 'agy';
+    document.getElementById('set-agy-model').value = d.agy_model || '';
+    document.getElementById('set-agy-sandbox').checked = !!d.agy_sandbox;
     document.getElementById('set-codex-service-tier').value = normalizeCodexServiceTier(d.codex_service_tier || '');
     controlCodexConfig = {
       command: d.codex_command || 'codex',
@@ -600,6 +603,9 @@ async function saveSettings() {
     pi_thinking: selectedPiThinking,
     pi_allowed_tools: selectedPiAllowedTools,
     pi_allowed_tools_cleared: selectedPiAllowedTools === null,
+    agy_command: g('set-agy-command').value.trim() || 'agy',
+    agy_model: g('set-agy-model').value.trim(),
+    agy_sandbox: g('set-agy-sandbox').checked,
   };
   let settingsSaved = false;
   try {
@@ -675,6 +681,7 @@ async function saveSettings() {
   newSessionKimiGlobalSwarmMode = selectedKimiSwarmMode;
   newSessionKimiGlobalAllowedTools = selectedKimiAllowedTools;
   newSessionAgentCommands.pi = selectedPiCommand;
+  newSessionAgentCommands.agy = payload.agy_command;
   newSessionPiGlobalModel = selectedPiModel;
   newSessionPiGlobalThinking = selectedPiThinking;
   newSessionPiGlobalAllowedTools = selectedPiAllowedTools;
@@ -732,10 +739,8 @@ async function saveSettings() {
   dispatchControlMsg({ action: 'set_kimi_plan_mode', enabled: selectedKimiPlanMode });
   dispatchControlMsg({ action: 'set_kimi_swarm_mode', enabled: selectedKimiSwarmMode });
   dispatchControlMsg({ action: 'set_kimi_allowed_tools', tools: selectedKimiAllowedTools });
-  // Pi has no daemon-wide config mirror by design. The POST above persists
-  // `[agent.pi]` for new sessions and as the base beneath reattached session
-  // overlays; active Pi sessions expose model and thinking through their
-  // per-session Configure controls.
+  // Pi and Antigravity read their launch defaults from the persisted
+  // project config on next attach. Neither has a daemon-wide mirror.
   // The save may have recomputed the live write-grant set (extra grants
   // resolve and dedup daemon-side) — re-pull just this card's view so
   // "where it can write" stays truthful.
@@ -1410,10 +1415,9 @@ function summarizeSessionUsage(sessions) {
 }
 
 function agentUsageKey(session) {
-  const source = (session && session.source) || 'intendant';
+  const source = sessionAgentId(session);
   if (source === 'claude-code') return 'claude';
-  if (source === 'codex' || source === 'kimi' || source === 'pi' || source === 'intendant') return source;
-  return 'other';
+  return source === 'intendant' ? source : normalizeAgentId(source) || 'other';
 }
 
 function agentUsageLabel(key) {
@@ -1422,6 +1426,7 @@ function agentUsageLabel(key) {
     claude: 'Claude Code',
     kimi: 'Kimi Code',
     pi: 'Pi',
+    agy: 'Antigravity',
     intendant: 'Intendant Internal',
     other: 'Other',
   }[key] || key;
@@ -1465,7 +1470,7 @@ function addEntryToAgentUsageBucket(bucket, sessionId, entry) {
 }
 
 function summarizeUsageByAgent(sessions) {
-  const order = ['codex', 'claude', 'kimi', 'pi', 'intendant', 'other'];
+  const order = ['codex', 'claude', 'kimi', 'pi', 'agy', 'intendant', 'other'];
   const periods = [
     { key: 'today', label: 'Today' },
     { key: 'week', label: 'Last 7 Days' },
@@ -1524,6 +1529,7 @@ function tokenActivityAgentLabel(key) {
     claude: 'Claude',
     kimi: 'Kimi',
     pi: 'Pi',
+    agy: 'Antigravity',
     intendant: 'Intendant',
     other: 'Other',
   }[key] || key;
@@ -2362,7 +2368,7 @@ const UI2_BY_MODEL_CARD_LIMIT = 8;
 
 // Session-source chip for a model card. Honest labels only: the corpus
 // knows which backend ran a session (source), not which live role
-// (main/presence) a model played — so the chip says native/codex/claude/kimi/pi,
+// (main/presence) a model played — so the chip names the agent,
 // never a role the data can't prove.
 function ui2ModelSourceChipHtml(bucket) {
   const sources = Array.from(bucket.sources);
@@ -2373,6 +2379,7 @@ function ui2ModelSourceChipHtml(bucket) {
     claude: 'claude code',
     kimi: 'kimi code',
     pi: 'pi',
+    agy: 'antigravity',
     other: 'other',
     mixed: 'mixed',
   }[key] || key;

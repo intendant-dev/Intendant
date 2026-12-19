@@ -810,10 +810,11 @@ pub(crate) fn cached_list_sessions_for_ids(home: &Path, ids: &[String]) -> Strin
 /// paths, goals, and lineage that make a whole-corpus fetch megabytes;
 /// the usage view is the same cached data at ~a tenth of the payload.
 pub(crate) fn session_list_body_usage_view(body: &str) -> String {
-    const KEEP: [&str; 20] = [
+    const KEEP: [&str; 21] = [
         "id",
         "session_id",
         "source",
+        "backend_source",
         "model",
         "turns",
         "total_tokens",
@@ -953,6 +954,10 @@ pub(crate) fn targeted_intendant_session_rows_from_home(
         let exact = logs_dir.join(requested_id);
         if exact.is_dir() {
             seen_dirs.insert(session_list_path_key(&exact));
+        } else if let Some(dir) = transcripts::agy_wrapper_dir(home, requested_id) {
+            // Open grid windows poll by backend ID. No independent
+            // Antigravity transcript scan will add this row later.
+            seen_dirs.insert(session_list_path_key(&dir));
         }
     }
     if let Ok(entries) = std::fs::read_dir(&logs_dir) {
@@ -1018,8 +1023,6 @@ pub(crate) fn targeted_external_session_rows_from_home(
             !session_matches_deleted_external(session, &deleted_external_sessions)
         });
     }
-    crate::session_names::apply_session_name_overlays(home, &mut external_sessions);
-    crate::session_config::apply_overlays_to_sessions(home, &mut external_sessions);
     for row in external_sessions {
         push_unique_session_row_for_ids(rows, seen, row, requested_ids);
     }
@@ -1040,6 +1043,8 @@ pub(crate) fn targeted_session_list_for_ids_from_home(home: &Path, ids: &[String
     let mut seen = HashSet::new();
     targeted_intendant_session_rows_from_home(home, &requested_ids, &mut rows, &mut seen);
     targeted_external_session_rows_from_home(home, &requested_ids, &mut rows, &mut seen);
+    crate::session_names::apply_session_name_overlays(home, &mut rows);
+    crate::session_config::apply_overlays_to_sessions(home, &mut rows);
     apply_external_wrapper_index_to_sessions(home, &mut rows);
     sort_sessions_newest_first(&mut rows);
     let body = serde_json::to_string(&rows).unwrap_or_else(|_| "[]".to_string());
@@ -2264,7 +2269,7 @@ pub(crate) fn intendant_session_list_row_from_dir(
 
     let created_at = created_at.unwrap_or_default();
     let updated_at = mtime_secs_to_string(updated_at_secs).unwrap_or_else(|| created_at.clone());
-    let backend_source_label: Option<String> = None;
+    let backend_source_label = external_source.as_deref().map(pretty_external_source_label);
     let relationships = session_relationships_from_log_dir(dir);
 
     let mut wrapper_session = serde_json::json!({
@@ -2383,6 +2388,11 @@ pub(crate) fn apply_external_context_to_intendant_wrapper(
     wrapper_session: &mut serde_json::Value,
     external_context_by_id: &HashMap<String, ExternalSessionContext>,
 ) {
+    // ACP IDs are independent of the native file stores. Never inherit
+    // another provider's cwd or name on an incidental ID collision.
+    if wrapper_session["backend_source"] == "agy" {
+        return;
+    }
     let external_resume_id = value_str(wrapper_session, "backend_session_id");
     if let Some(external_id) = external_resume_id.as_deref() {
         if let Some(context) = external_context_by_id.get(external_id) {
@@ -2715,6 +2725,12 @@ pub(crate) fn list_sessions_from_home_impl(
         }
     }
 
+    // The native rows received overlays before merging. For Antigravity,
+    // the Intendant wrapper itself is the only row.
+    if sessions.iter().any(|row| row["backend_source"] == "agy") {
+        crate::session_names::apply_session_name_overlays(home_path, &mut sessions);
+        crate::session_config::apply_overlays_to_sessions(home_path, &mut sessions);
+    }
     sessions.extend(external_sessions);
     apply_external_wrapper_index_to_sessions(home_path, &mut sessions);
 

@@ -629,7 +629,7 @@ impl SessionAgentSelection {
             .map(Self::External)
             .ok_or_else(|| {
                 format!(
-                    "unknown agent '{}' (expected internal, codex, claude-code, kimi, or pi)",
+                    "unknown agent '{}' (expected internal, codex, claude-code, kimi, pi, or agy)",
                     trimmed
                 )
             })
@@ -1025,6 +1025,9 @@ pub(crate) fn apply_session_agent_command(
         }
         external_agent::AgentBackend::Pi => {
             project.config.agent.pi.command = command;
+        }
+        external_agent::AgentBackend::Agy => {
+            project.config.agent.agy.command = command;
         }
     }
 }
@@ -1439,7 +1442,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-            for backend in ["internal", "codex", "kimi", "pi"] {
+            for backend in ["internal", "codex", "kimi", "pi", "agy"] {
                 assert!(validate_launch_config(&crate::event::AgentLaunchConfig {
                     agent: Some(backend.to_string()),
                     claude_auth_mode: Some(mode.to_string()),
@@ -1916,6 +1919,10 @@ mod tests {
             SessionAgentSelection::from_wire(Some("kimi-code")).unwrap(),
             SessionAgentSelection::External(external_agent::AgentBackend::Kimi)
         );
+        assert_eq!(
+            SessionAgentSelection::from_wire(Some("Antigravity")).unwrap(),
+            SessionAgentSelection::External(external_agent::AgentBackend::Agy)
+        );
         // Retired backend: "gemini" must no longer resolve to a live backend.
         assert!(SessionAgentSelection::from_wire(Some("gemini")).is_err());
         assert!(SessionAgentSelection::from_wire(Some("unknown")).is_err());
@@ -1932,6 +1939,12 @@ mod tests {
             &external_agent::AgentBackend::ClaudeCode,
             "/opt/claude/bin/claude".to_string(),
         );
+        apply_session_agent_command(
+            &mut project,
+            &external_agent::AgentBackend::Agy,
+            "/opt/bin/agy".to_string(),
+        );
+        assert_eq!(project.config.agent.agy.command, "/opt/bin/agy");
         assert_eq!(
             project.config.agent.claude_code.command,
             "/opt/claude/bin/claude"
@@ -2335,6 +2348,19 @@ mod tests {
         };
 
         ok(AgentLaunchConfig::default());
+        ok(AgentLaunchConfig {
+            agent: Some("agy".into()),
+            agent_command: Some("/opt/bin/agy".into()),
+            ..Default::default()
+        });
+        rejects(
+            AgentLaunchConfig {
+                agent: Some("codex".into()),
+                agent_command: Some(r"C:\tools\agy.exe".into()),
+                ..Default::default()
+            },
+            "is the agy CLI but the session's agent is codex",
+        );
         // A dropped-prefix model pin stays ACCEPTED at intake (the AU
         // ruling keeps intake permissive on model pins — fire-time
         // resolution; `apply_session_claude_model` canonicalizes

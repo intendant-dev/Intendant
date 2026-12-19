@@ -580,11 +580,8 @@ pub(crate) fn session_log_search_from_home_with_progress(
                 matched: results.len(),
             });
         }
-        let source = session
-            .get("source")
-            .and_then(|v| v.as_str())
-            .unwrap_or("intendant");
-        if !session_source_matches_filter(source, &source_filter) {
+        let source = session_source(&session);
+        if !session_source_matches_filter(session_backend_source(&session), &source_filter) {
             continue;
         }
         if !session_project_matches_filter(&session, &project_filter) {
@@ -776,11 +773,11 @@ pub(crate) fn normalize_session_source_filter(source_filter: &str) -> String {
     match value.as_str() {
         "" | "all" => "all".to_string(),
         "external" => "external".to_string(),
-        "intendant" | "codex" | "claude-code" | "gemini" | "kimi" | "pi" => value,
-        "kimi-code" | "kimi code" => "kimi".to_string(),
-        "pi-coding-agent" | "pi_coding_agent" | "pi coding agent" => "pi".to_string(),
+        "intendant" | "gemini" => value,
         "claude" => "claude-code".to_string(),
-        _ => "all".to_string(),
+        other => crate::external_agent::AgentBackend::from_str_loose(other)
+            .map(|backend| backend.as_short_str().to_string())
+            .unwrap_or_else(|| "all".to_string()),
     }
 }
 
@@ -1037,6 +1034,14 @@ pub(crate) fn session_log_search_candidate_from_line(
 }
 
 pub(crate) fn session_log_json_is_user_message(value: &serde_json::Value) -> bool {
+    if value.get("event").and_then(|v| v.as_str()) == Some("info")
+        && value
+            .get("message")
+            .and_then(|v| v.as_str())
+            .is_some_and(|text| text.starts_with("[user] "))
+    {
+        return true;
+    }
     [
         value.get("source"),
         value.get("role"),

@@ -1911,13 +1911,11 @@ function agendaSchedExecutorRowsHtml() {
     return `<span class="ag2-sheet-k">${escapeHtml(label)}</span>
       <select data-sheet="${key}" id="${id}" aria-label="${escapeHtml(label)}">${rows.join('')}</select>`;
   };
-  const backendRow = select('execBackend', 'ag2-sched-backend', withCurrent([
-    ['', 'Daemon default'], ['internal', 'Internal agent'],
-    ['claude-code', 'Claude Code'], ['codex', 'Codex'], ['kimi', 'Kimi Code'],
-  ], s.execBackend), s.execBackend, 'Executor');
+  const backendRow = select('execBackend', 'ag2-sched-backend',
+    withCurrent(agendaBackendOptions(), s.execBackend), s.execBackend, 'Executor');
   let modelRows = '';
-  if (s.execBackend && s.execBackend !== 'internal') {
-    const spec = agendaStartBackendConfig(settings || {}, s.execBackend);
+  const spec = agendaStartBackendConfig(settings || {}, s.execBackend);
+  if (s.execBackend && (spec.models || s.execModel || s.execEffort)) {
     const models = withCurrent(
       [['', 'Daemon default']].concat((spec.models || []).map((m) => [m, m])), s.execModel);
     const efforts = withCurrent(
@@ -1984,8 +1982,8 @@ async function agendaSchedConfirm(button) {
   if (s.execBackend) execConfig.agent = s.execBackend;
   if (s.execBackend && s.execBackend !== 'internal') {
     const spec = agendaStartBackendConfig(agendaStartSheetSettings || {}, s.execBackend);
-    if (s.execModel) execConfig[spec.modelKey] = s.execModel;
-    if (s.execEffort) execConfig[spec.effortKey] = s.execEffort;
+    if (s.execModel && spec.modelKey) execConfig[spec.modelKey] = s.execModel;
+    if (s.execEffort && spec.effortKey) execConfig[spec.effortKey] = s.execEffort;
   }
   if (Object.keys(execConfig).length) params.agent_config = execConfig;
   if (button) button.disabled = true;

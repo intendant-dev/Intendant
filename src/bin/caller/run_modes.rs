@@ -12,7 +12,11 @@ use crate::*;
 fn suppress_persistent_tool_starts(backend: Option<&external_agent::AgentBackend>) -> bool {
     !matches!(
         backend,
-        Some(external_agent::AgentBackend::Kimi | external_agent::AgentBackend::Pi)
+        Some(
+            external_agent::AgentBackend::Kimi
+                | external_agent::AgentBackend::Pi
+                | external_agent::AgentBackend::Agy
+        )
     )
 }
 
@@ -2650,7 +2654,7 @@ pub(crate) async fn run_with_presence(
                 turns_to_drop,
             } => {
                 // Three possible states:
-                //   1. External agent active (Codex / Claude / Kimi / Pi)
+                //   1. External agent active
                 //   2. Native agent active (persistent_conv is Some)
                 //   3. Neither — nothing to roll back from
                 //
@@ -3087,6 +3091,8 @@ pub(crate) async fn run_with_presence(
                     emit_kimi_session_capabilities(&bus, session_log_id(&session_log).as_deref());
                 } else if *backend == external_agent::AgentBackend::Pi {
                     emit_pi_session_capabilities(&bus, session_log_id(&session_log).as_deref());
+                } else if *backend == external_agent::AgentBackend::Agy {
+                    emit_agy_session_capabilities(&bus, session_log_id(&session_log).as_deref());
                 }
                 persistent_agent = Some(agent);
                 persistent_thread = Some(thread);
@@ -4693,6 +4699,9 @@ mod tests {
         )));
         assert!(!suppress_persistent_tool_starts(Some(
             &external_agent::AgentBackend::Pi
+        )));
+        assert!(!suppress_persistent_tool_starts(Some(
+            &external_agent::AgentBackend::Agy
         )));
         assert!(suppress_persistent_tool_starts(None));
     }

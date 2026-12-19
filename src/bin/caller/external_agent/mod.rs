@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex as StdMutex, MutexGuard as StdMutexGuard, OnceLock};
 use tokio::sync::mpsc;
 
+pub mod agy;
 pub(crate) mod claude_auth;
 pub mod claude_code;
 pub mod codex;
@@ -174,7 +175,7 @@ pub(crate) fn intendant_bootstrap_mcp_url_at(
 ///
 /// `project_root` (the backend's working dir) additionally binds the
 /// session's coordination space (Track C §3.6): this is the ruled
-/// plumbing site for all four external backends — the child's shell
+/// plumbing site for all external backends — the child's shell
 /// resolves the bus through `INTENDANT_COORDINATION_DIR` instead of
 /// re-deriving the space key. An override already on the supervisor's
 /// own env wins (a supervised controller keeps its parent's space);
@@ -511,6 +512,8 @@ pub(crate) fn backend_local_login(backend: &AgentBackend, home: &Path) -> Option
         AgentBackend::ClaudeCode => claude_code_local_login(home),
         AgentBackend::Kimi => kimi_local_login(home),
         AgentBackend::Pi => pi_local_login(home),
+        // Only the ACP server can say whether its cached login is usable.
+        AgentBackend::Agy => None,
     }
 }
 
@@ -1102,9 +1105,20 @@ pub enum AgentBackend {
     Kimi,
     #[serde(rename = "pi", alias = "pi-coding-agent", alias = "pi_coding_agent")]
     Pi,
+    #[serde(rename = "agy", alias = "antigravity", alias = "antigravity-cli")]
+    Agy,
 }
 
 impl AgentBackend {
+    /// Canonical picker order, also used for wrapper lookups and tool schemas.
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Codex,
+        Self::ClaudeCode,
+        Self::Kimi,
+        Self::Pi,
+        Self::Agy,
+    ];
+
     pub fn from_str_loose(s: &str) -> Option<Self> {
         // Accept the canonical short forms (what the dashboard and new
         // TOML writes use) plus the Display forms ("Claude Code" — with a
@@ -1120,6 +1134,7 @@ impl AgentBackend {
             }
             "kimi" | "kimi-code" | "kimi_code" | "kimicode" | "kimi code" => Some(Self::Kimi),
             "pi" | "pi-coding-agent" | "pi_coding_agent" | "pi coding agent" => Some(Self::Pi),
+            "agy" | "antigravity" | "antigravity-cli" | "antigravity cli" => Some(Self::Agy),
             _ => None,
         }
     }
@@ -1134,6 +1149,7 @@ impl AgentBackend {
             AgentBackend::ClaudeCode => "claude-code",
             AgentBackend::Kimi => "kimi",
             AgentBackend::Pi => "pi",
+            AgentBackend::Agy => "agy",
         }
     }
 
@@ -1149,7 +1165,7 @@ impl AgentBackend {
             // reports a usable native id.
             AgentBackend::ClaudeCode => thread_id != "claude-code-session",
             AgentBackend::Kimi => true,
-            AgentBackend::Pi => true,
+            AgentBackend::Pi | AgentBackend::Agy => true,
         }
     }
 
@@ -1184,6 +1200,7 @@ impl std::fmt::Display for AgentBackend {
             AgentBackend::ClaudeCode => write!(f, "Claude Code"),
             AgentBackend::Kimi => write!(f, "Kimi"),
             AgentBackend::Pi => write!(f, "Pi"),
+            AgentBackend::Agy => write!(f, "Antigravity"),
         }
     }
 }
@@ -1193,7 +1210,7 @@ impl std::fmt::Display for AgentBackend {
 /// supervised a session with it. External agents authenticate with their
 /// own accounts, independent of provider fueling — the dashboard pairs
 /// this with the `fueled` flag so an unfueled daemon that can still run
-/// Codex, Claude Code, Kimi Code, or Pi doesn't read as dead.
+/// Codex, Claude Code, Kimi Code, Pi, or Antigravity doesn't read as dead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackendAvailability {
     pub backend: AgentBackend,
@@ -1411,93 +1428,89 @@ pub fn backend_availability(
     home: &Path,
 ) -> Vec<BackendAvailability> {
     let state_root = crate::platform::intendant_home_in(home);
-    [
-        AgentBackend::Codex,
-        AgentBackend::ClaudeCode,
-        AgentBackend::Kimi,
-        AgentBackend::Pi,
-    ]
-    .into_iter()
-    .map(|backend| {
-        let command = match backend {
-            AgentBackend::Codex => agent_config.codex.command.clone(),
-            AgentBackend::ClaudeCode => agent_config.claude_code.command.clone(),
-            AgentBackend::Kimi => agent_config.kimi.command.clone(),
-            AgentBackend::Pi => agent_config.pi.command.clone(),
-        };
-        // The same ladder launch resolves through (PATH, then the
-        // declared installer destinations, then the generic well-known
-        // install dirs): `installed` is a promise that spawning works.
-        let path_var = std::env::var_os("PATH");
-        let mut installed =
-            resolve_backend_command_path_in(&backend, &command, path_var.clone(), home).is_some();
-        if !installed && backend == AgentBackend::Codex {
-            // Managed sessions spawn the Intendant-aware fork instead
-            // of `command`; either binary makes the backend usable.
-            installed = agent_config
-                .codex
-                .managed_command
-                .as_deref()
-                .is_some_and(|cmd| {
-                    resolve_backend_command_path_in(&backend, cmd, path_var.clone(), home).is_some()
-                });
-        }
-        let last_used_secs =
-            crate::external_wrapper_index::wrappers_for_source(home, backend.as_short_str())
-                .iter()
-                .map(|record| record.updated_at_secs)
-                .max()
-                .filter(|secs| *secs > 0);
-        let leased =
-            crate::credential_leases::kind_is_active(&format!("oauth:{}", backend.as_short_str()));
-        let local_login = match backend {
-            AgentBackend::Codex => codex_local_login(home),
-            AgentBackend::ClaudeCode => claude_code_local_login(home),
-            AgentBackend::Kimi => kimi_local_login(home),
-            AgentBackend::Pi => pi_local_login(home),
-        };
-        let login_incomplete = match backend {
-            AgentBackend::Kimi => kimi_login_incomplete(home),
-            _ => None,
-        };
-        let (compatibility_command, compatibility_profile) = match backend {
-            AgentBackend::Codex => {
-                let managed = crate::project::codex_managed_context_enabled(
-                    &agent_config.codex.managed_context,
-                );
-                (
-                    agent_config.codex.effective_command(managed),
-                    if managed { "managed" } else { "vanilla" },
-                )
+    AgentBackend::ALL
+        .into_iter()
+        .map(|backend| {
+            let command = match backend {
+                AgentBackend::Codex => agent_config.codex.command.clone(),
+                AgentBackend::ClaudeCode => agent_config.claude_code.command.clone(),
+                AgentBackend::Kimi => agent_config.kimi.command.clone(),
+                AgentBackend::Pi => agent_config.pi.command.clone(),
+                AgentBackend::Agy => agent_config.agy.command.clone(),
+            };
+            // The same ladder launch resolves through (PATH, then the
+            // declared installer destinations, then the generic well-known
+            // install dirs): `installed` is a promise that spawning works.
+            let path_var = std::env::var_os("PATH");
+            let mut installed =
+                resolve_backend_command_path_in(&backend, &command, path_var.clone(), home)
+                    .is_some();
+            if !installed && backend == AgentBackend::Codex {
+                // Managed sessions spawn the Intendant-aware fork instead
+                // of `command`; either binary makes the backend usable.
+                installed = agent_config
+                    .codex
+                    .managed_command
+                    .as_deref()
+                    .is_some_and(|cmd| {
+                        resolve_backend_command_path_in(&backend, cmd, path_var.clone(), home)
+                            .is_some()
+                    });
             }
-            AgentBackend::ClaudeCode => (command.clone(), "default"),
-            AgentBackend::Kimi => (command.clone(), "server-v1"),
-            AgentBackend::Pi => (command.clone(), "rpc"),
-        };
-        let compatibility = protocol_watch::passive_status_in(
-            &state_root,
-            &backend,
-            compatibility_profile,
-            &compatibility_command,
-        );
-        let path_hint = if installed {
-            None
-        } else {
-            path_inheritance_hint(&backend, &command, home)
-        };
-        BackendAvailability {
-            backend,
-            command,
-            installed,
-            last_used_secs,
-            leased,
-            local_login,
-            login_incomplete,
-            compatibility,
-            path_hint,
-        }
-    })
-    .collect()
+            let last_used_secs =
+                crate::external_wrapper_index::wrappers_for_source(home, backend.as_short_str())
+                    .iter()
+                    .map(|record| record.updated_at_secs)
+                    .max()
+                    .filter(|secs| *secs > 0);
+            let leased = crate::credential_leases::kind_is_active(&format!(
+                "oauth:{}",
+                backend.as_short_str()
+            ));
+            let local_login = backend_local_login(&backend, home);
+            let login_incomplete = match backend {
+                AgentBackend::Kimi => kimi_login_incomplete(home),
+                _ => None,
+            };
+            let (compatibility_command, compatibility_profile) = match backend {
+                AgentBackend::Codex => {
+                    let managed = crate::project::codex_managed_context_enabled(
+                        &agent_config.codex.managed_context,
+                    );
+                    (
+                        agent_config.codex.effective_command(managed),
+                        if managed { "managed" } else { "vanilla" },
+                    )
+                }
+                AgentBackend::ClaudeCode => (command.clone(), "default"),
+                AgentBackend::Kimi => (command.clone(), "server-v1"),
+                AgentBackend::Pi => (command.clone(), "rpc"),
+                AgentBackend::Agy => (command.clone(), "acp"),
+            };
+            let compatibility = protocol_watch::passive_status_in(
+                &state_root,
+                &backend,
+                compatibility_profile,
+                &compatibility_command,
+            );
+            let path_hint = if installed {
+                None
+            } else {
+                path_inheritance_hint(&backend, &command, home)
+            };
+            BackendAvailability {
+                backend,
+                command,
+                installed,
+                last_used_secs,
+                leased,
+                local_login,
+                login_incomplete,
+                compatibility,
+                path_hint,
+            }
+        })
+        .collect()
 }
 
 /// The honest explanation for a bare-name command that is genuinely not
@@ -3010,6 +3023,7 @@ mod tests {
         config.claude_code.command = "intendant-test-absent-claude".to_string();
         config.kimi.command = "intendant-test-absent-kimi".to_string();
         config.pi.command = "intendant-test-absent-pi".to_string();
+        config.agy.command = "intendant-test-absent-agy".to_string();
 
         // One recorded Codex session: its log-dir mtime becomes last_used.
         crate::external_wrapper_index::upsert(
@@ -3023,7 +3037,7 @@ mod tests {
         .unwrap();
 
         let availability = backend_availability(&config, home.path());
-        assert_eq!(availability.len(), 4);
+        assert_eq!(availability.len(), AgentBackend::ALL.len());
         assert_eq!(availability[0].backend, AgentBackend::Codex);
         assert!(!availability[0].installed);
         assert!(availability[0].last_used_secs.is_some());
@@ -3036,6 +3050,10 @@ mod tests {
         assert_eq!(availability[3].backend, AgentBackend::Pi);
         assert!(!availability[3].installed);
         assert_eq!(availability[3].last_used_secs, None);
+        assert_eq!(availability[4].backend, AgentBackend::Agy);
+        assert!(!availability[4].installed);
+        assert_eq!(availability[4].local_login, None);
+        assert!(!availability[4].leased);
         // A unit-test process holds no vault leases.
         assert!(!availability[0].leased);
         assert!(!availability[1].leased);
@@ -3164,6 +3182,7 @@ mod tests {
         config.claude_code.command = "intendant-test-absent-claude".to_string();
         config.kimi.command = "intendant-test-absent-kimi".to_string();
         config.pi.command = "intendant-test-absent-pi".to_string();
+        config.agy.command = "intendant-test-absent-agy".to_string();
         // The kimi probes honor KIMI_CODE_HOME; pin them to the injected
         // home for the duration (mutate/restore under the env lock).
         let _env = crate::test_support::TEST_ENV_LOCK.blocking_lock();
@@ -3227,6 +3246,7 @@ mod tests {
         config.claude_code.command = "intendant-test-absent-claude".to_string();
         config.kimi.command = "intendant-test-absent-kimi".to_string();
         config.pi.command = "intendant-test-absent-pi".to_string();
+        config.agy.command = "intendant-test-absent-agy".to_string();
 
         let availability = backend_availability(&config, home.path());
         assert!(
@@ -3247,13 +3267,14 @@ mod tests {
         config.claude_code.command = "intendant-test-absent-claude".to_string();
         config.kimi.command = "intendant-test-absent-kimi".to_string();
         config.pi.command = "intendant-test-absent-pi".to_string();
+        config.agy.command = "intendant-test-absent-agy".to_string();
         let value = backend_availability_json(&config, home.path());
         let entries = value.as_array().unwrap();
         let ids: Vec<&str> = entries
             .iter()
             .map(|entry| entry.get("id").and_then(|id| id.as_str()).unwrap())
             .collect();
-        assert_eq!(ids, vec!["codex", "claude-code", "kimi", "pi"]);
+        assert_eq!(ids, vec!["codex", "claude-code", "kimi", "pi", "agy"]);
         for entry in entries {
             assert!(entry
                 .get("installed")
@@ -3482,6 +3503,7 @@ mod tests {
         config.claude_code.command = "intendant-test-absent-claude".to_string();
         config.kimi.command = "intendant-test-availability-kimi".to_string();
         config.pi.command = "intendant-test-absent-pi".to_string();
+        config.agy.command = "intendant-test-absent-agy".to_string();
 
         let availability = backend_availability(&config, home.path());
         let kimi = &availability[2];
@@ -3627,13 +3649,21 @@ mod tests {
         assert_eq!(AgentBackend::ClaudeCode.as_short_str(), "claude-code");
         assert_eq!(AgentBackend::Kimi.as_short_str(), "kimi");
         assert_eq!(AgentBackend::Pi.as_short_str(), "pi");
+        assert_eq!(AgentBackend::Agy.as_short_str(), "agy");
+        assert!(AgentBackend::from_str_loose("gemini").is_none());
+        assert!(AgentBackend::from_str_loose("gemini-cli").is_none());
+        for alias in ["agy", "antigravity", "antigravity-cli"] {
+            let parsed: AgentBackend = serde_json::from_value(serde_json::json!(alias)).unwrap();
+            assert_eq!(parsed, AgentBackend::Agy);
+            assert_eq!(serde_json::to_string(&parsed).unwrap(), r#""agy""#);
+            assert_eq!(AgentBackend::from_str_loose(alias), Some(parsed));
+        }
         // And from_str_loose must round-trip every as_short_str output.
-        for v in [
-            AgentBackend::Codex,
-            AgentBackend::ClaudeCode,
-            AgentBackend::Kimi,
-            AgentBackend::Pi,
-        ] {
+        for v in AgentBackend::ALL {
+            assert_eq!(
+                AgentBackend::from_str_loose(&v.to_string()),
+                Some(v.clone())
+            );
             assert_eq!(AgentBackend::from_str_loose(v.as_short_str()), Some(v));
         }
     }
@@ -3774,15 +3804,10 @@ mod tests {
     #[test]
     fn spa_backend_pickers_match_the_backend_catalog() {
         let app = include_str!("../../../../static/app.html");
-        let canonical: Vec<&str> = [
-            AgentBackend::Codex,
-            AgentBackend::ClaudeCode,
-            AgentBackend::Kimi,
-            AgentBackend::Pi,
-        ]
-        .iter()
-        .map(AgentBackend::as_short_str)
-        .collect();
+        let canonical: Vec<&str> = AgentBackend::ALL
+            .iter()
+            .map(AgentBackend::as_short_str)
+            .collect();
         for select_id in [
             "new-session-agent",
             "session-delegate-agent",

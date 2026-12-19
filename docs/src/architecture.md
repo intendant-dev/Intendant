@@ -188,11 +188,11 @@ optionally isolated in a git worktree. It reports back with the
 Selected with `--agent <backend>` or when an external backend is configured
 (including `backend` on `spawn_sub_agent`). Instead of running Intendant's own
 loop, the controller spawns and supervises an external coding CLI as a
-subordinate worker (`external_agent::AgentBackend`): `Codex`, `ClaudeCode`, or
-`Kimi`.
-Intendant translates its task, approval, and attachment surface onto each
-backend's native protocol (Codex app-server JSON-RPC, Claude Code stream-json,
-or Kimi Code's authenticated local REST/WebSocket server)
+subordinate worker (`external_agent::AgentBackend`).
+Intendant translates tasks, approvals, and attachments into each backend's
+native protocol (Codex app-server JSON-RPC, Claude Code stream-json,
+Kimi Code's authenticated local REST/WebSocket server, Pi RPC, or
+Antigravity CLI's Agent Client Protocol)
 and surfaces their events back onto the EventBus so every frontend renders
 them identically. This is a master/worker relationship — see
 [External-Agent Orchestration](./external-agent-orchestration.md).

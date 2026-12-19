@@ -25,10 +25,10 @@
 //! just leaves a record uncorrelated: it stays active, never wrongly
 //! superseded).
 //!
-//! Wrapper sessions (any `session_identity` event) are skipped entirely:
-//! their `model_response` events mirror messages that are canonical in
-//! the external backend's own log (the Codex/Claude/Kimi/Pi extractors' lane) —
-//! extracting them here would double every wrapped message.
+//! Wrappers with native transcripts are skipped so their messages are
+//! indexed once by the backend's own extractor. Antigravity has no file
+//! extractor. Its Intendant log is the searchable record, keyed by the
+//! wrapper ID so separate runs of a resumed thread remain addressable.
 
 use super::cursor::{for_each_complete_line_from, SourceCursor};
 use super::record::{
@@ -39,9 +39,8 @@ use crate::session_log::{content_hash_hex16, SessionMeta};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path};
 
-/// One session dir's extraction. `wrapper` sessions deliberately carry an
-/// empty shard (see the module doc); the cursor is still captured so the
-/// wiring edge can avoid rescanning a large wrapper log every sweep.
+/// One session dir's extraction. `wrapper` marks a skipped mirror (see
+/// the module doc). Its cursor still lets the indexer skip repeated scans.
 pub(crate) struct IntendantExtraction {
     pub shard: SessionShard,
     pub cursors: Vec<SourceCursor>,
@@ -72,6 +71,7 @@ pub(crate) fn extract_intendant_session(log_dir: &Path) -> std::io::Result<Inten
     // still collected.
     let mut events: Vec<(u64, serde_json::Value)> = Vec::new();
     let mut wrapper = false;
+    let mut agy_thread_id = None;
     let mut first_marker: Option<usize> = None;
     let mut any_conversation_message = false;
     let mut line_no: u64 = 0;
@@ -81,7 +81,21 @@ pub(crate) fn extract_intendant_session(log_dir: &Path) -> std::io::Result<Inten
             return; // torn or foreign line: not extractable, never fatal
         };
         match value.get("event").and_then(|event| event.as_str()) {
-            Some("session_identity") => wrapper = true,
+            Some("session_identity") => {
+                wrapper = true;
+                // The daemon log also receives identity events for its
+                // children. Only this wrapper's own binding is authoritative.
+                if let Some(identity) = crate::session_identity::identity_from_event(&value) {
+                    if crate::session_identity::event_names_session(
+                        identity.wrapper_id.as_deref(),
+                        &session_id,
+                        meta.as_ref().map(|m| m.session_id.as_str()),
+                    ) {
+                        agy_thread_id =
+                            (identity.source == "agy").then_some(identity.backend_session_id);
+                    }
+                }
+            }
             Some("conversation_message_epoch") => {
                 first_marker.get_or_insert(events.len());
             }
@@ -94,7 +108,7 @@ pub(crate) fn extract_intendant_session(log_dir: &Path) -> std::io::Result<Inten
     let cursors = SourceCursor::capture(&session_jsonl, consumed)
         .map(|cursor| vec![cursor])
         .unwrap_or_default();
-    if wrapper {
+    if wrapper && agy_thread_id.is_none() {
         return Ok(IntendantExtraction {
             shard: SessionShard::default(),
             cursors,
@@ -134,7 +148,7 @@ pub(crate) fn extract_intendant_session(log_dir: &Path) -> std::io::Result<Inten
     let foreign = |data: Option<&serde_json::Value>| -> bool {
         data.and_then(|data| data.get("session_id"))
             .and_then(|id| id.as_str())
-            .is_some_and(|id| id != session_id)
+            .is_some_and(|id| id != session_id && agy_thread_id.as_deref() != Some(id))
     };
 
     let record_base = |role: Role, ts_ms: i64, text: String, locator: Locator| {
@@ -210,7 +224,7 @@ pub(crate) fn extract_intendant_session(log_dir: &Path) -> std::io::Result<Inten
                 });
             }
             // ---- Legacy lane (strictly before the era boundary) ----
-            Some("session_started") if position < legacy_end => {
+            Some("session_started") if position < legacy_end && agy_thread_id.is_none() => {
                 if foreign(data) {
                     continue;
                 }
@@ -280,13 +294,18 @@ pub(crate) fn extract_intendant_session(log_dir: &Path) -> std::io::Result<Inten
                 );
             }
             Some("info") if position < legacy_end => {
-                let Some(text) = event
-                    .get("message")
-                    .and_then(|message| message.as_str())
-                    .and_then(parse_round_follow_up)
+                let Some(message) = event.get("message").and_then(|message| message.as_str())
                 else {
                     continue;
                 };
+                let text = if agy_thread_id.is_some() {
+                    // The wrapper logs each sent prompt here. The task in
+                    // meta/session_started would duplicate the first one.
+                    message.strip_prefix("[user] ").map(str::to_string)
+                } else {
+                    parse_round_follow_up(message)
+                };
+                let Some(text) = text else { continue };
                 let ts_ms = dater.date_row(ts_ms_field, event);
                 let hash = content_hash_hex16(&text);
                 push_legacy(
@@ -343,7 +362,7 @@ pub(crate) fn extract_intendant_session(log_dir: &Path) -> std::io::Result<Inten
     }
 
     // Top-level legacy sessions carry the task only in session_meta.json.
-    if legacy_end == events.len() && !legacy_task_seen {
+    if agy_thread_id.is_none() && legacy_end == events.len() && !legacy_task_seen {
         if let Some(task) = meta.as_ref().and_then(|meta| meta.task.as_deref()) {
             let ts_ms = dater.meta_ts_ms();
             let hash = content_hash_hex16(task);
@@ -697,6 +716,69 @@ mod tests {
         assert!(out.wrapper);
         assert!(out.shard.records.is_empty());
         assert_eq!(out.cursors.len(), 1, "cursor still captured for sweep skip");
+    }
+
+    #[test]
+    fn agy_indexes_only_its_own_wrapper_prompts_and_replies_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("wrapper");
+        let mut log =
+            crate::session_log::SessionLog::open_with_retention(dir.clone(), false).unwrap();
+        log.write_meta(None, Some("first"));
+        log.session_started("wrapper", Some("first"));
+        log.session_identity("wrapper", "agy", "thread");
+        log.user_message("first", Some(1), Some(1), None, &[]);
+        log.model_response_for_session(
+            Some("thread"),
+            "answer",
+            0,
+            0,
+            0,
+            0,
+            0,
+            Some("Antigravity"),
+        );
+        log.model_response_for_session(
+            Some("other"),
+            "unrelated",
+            0,
+            0,
+            0,
+            0,
+            0,
+            Some("Antigravity"),
+        );
+        log.user_message("second", Some(2), Some(1), None, &[]);
+        drop(log);
+        let out = extract_intendant_session(&dir).unwrap();
+        assert!(!out.wrapper);
+        let rows = out.shard.records;
+        assert!(rows
+            .iter()
+            .all(|r| r.session_id == "wrapper" && r.source == Source::Intendant));
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.role, r.text.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                (Role::User, "first"),
+                (Role::Assistant, "answer"),
+                (Role::User, "second")
+            ]
+        );
+
+        let parent = tmp.path().join("parent");
+        let mut log =
+            crate::session_log::SessionLog::open_with_retention(parent.clone(), false).unwrap();
+        log.write_meta(None, None);
+        log.session_identity("wrapper", "agy", "thread");
+        log.user_message("copied", Some(1), Some(1), None, &[]);
+        drop(log);
+        assert!(extract_intendant_session(&parent)
+            .unwrap()
+            .shard
+            .records
+            .is_empty());
     }
 
     #[test]

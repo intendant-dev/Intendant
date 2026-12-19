@@ -1376,12 +1376,11 @@ function renderSessionDetailTitle(session) {
   const titleEl = document.getElementById('session-detail-title');
   if (!titleEl || !session) return;
   const sessionId = session.session_id || session.resume_id || '';
-  const source = session.source || 'intendant';
   const sessionName = compactSessionText(session.name);
   const task = compactSessionText(session.task);
   const isResident = session.role === 'resident' || session.status === 'resident';
   const primaryText = sessionName || task || (isResident ? 'Daemon session' : 'Untitled session');
-  const sourceLabel = session.source_label || (source === 'intendant' ? 'Intendant' : prettyAgentName(source) || source);
+  const sourceLabel = sessionAgentLabel(session);
   const titleKindLabel = sessionName ? 'name' : task ? 'initial' : isResident ? 'resident' : 'untitled';
   const titleKindHelp = sessionName
     ? 'User-assigned session name'

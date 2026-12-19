@@ -322,7 +322,7 @@ pub(crate) fn valid_abs_path(s: &str) -> bool {
 pub(crate) fn valid_backend(s: &str) -> bool {
     matches!(
         s,
-        "native" | "codex" | "claude-code" | "kimi" | "pi" | "guest"
+        "native" | "codex" | "claude-code" | "kimi" | "pi" | "agy" | "guest"
     )
 }
 

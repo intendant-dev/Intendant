@@ -96,6 +96,12 @@ pub struct SessionAgentConfig {
     pub pi_thinking: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi_allowed_tools: Option<Vec<String>>,
+    /// Launch settings captured from `[agent.agy]` for resume. Only the
+    /// shared agent_command is an override on the public launch wire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agy_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agy_sandbox: Option<bool>,
     /// Canonical native id of the thread this session was FORKED from
     /// (backend-neutral lineage record). While the fork's own native id is
     /// still unknown, `resume == forked_from` also tells the spawner to add
@@ -161,42 +167,7 @@ impl SessionAgentConfig {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.source.is_none()
-            && self.project_root.is_none()
-            && self.agent_command.is_none()
-            && self.codex_model.is_none()
-            && self.codex_reasoning_effort.is_none()
-            && self.codex_sandbox.is_none()
-            && self.codex_approval_policy.is_none()
-            && self.codex_managed_context.is_none()
-            && self.codex_context_archive.is_none()
-            && self.codex_service_tier.is_none()
-            && self.codex_home.is_none()
-            && self.claude_model.is_none()
-            && self.claude_permission_mode.is_none()
-            && self.claude_allowed_tools.is_none()
-            && self.claude_effort.is_none()
-            && self.claude_auth_mode.is_none()
-            && self.kimi_model.is_none()
-            && self.kimi_thinking.is_none()
-            && self.kimi_permission_mode.is_none()
-            && self.kimi_allowed_tools.is_none()
-            && self.kimi_plan_mode.is_none()
-            && self.kimi_swarm_mode.is_none()
-            && self.kimi_home.is_none()
-            && self.kimi_fork_rollback_turns.is_none()
-            && self.kimi_fork_expected_horizon.is_none()
-            && self.pi_model.is_none()
-            && self.pi_thinking.is_none()
-            && self.pi_allowed_tools.is_none()
-            && self.forked_from.is_none()
-            && self.fork_relationship.is_none()
-            && self.fork_anchor.is_none()
-            && self.codex_fork_rollout_path.is_none()
-            && self.codex_fork_rollback_turns.is_none()
-            && self.codex_fork_rollback_item_id.is_none()
-            && self.codex_fork_rollback_position.is_none()
-            && self.dial.is_none()
+        self == &Self::default()
     }
 
     /// This config reduced to the launch pins a FORKED CHILD may
@@ -305,6 +276,12 @@ impl SessionAgentConfig {
         if self.pi_allowed_tools.is_none() {
             self.pi_allowed_tools = fallback.pi_allowed_tools;
         }
+        if self.agy_model.is_none() {
+            self.agy_model = fallback.agy_model;
+        }
+        if self.agy_sandbox.is_none() {
+            self.agy_sandbox = fallback.agy_sandbox;
+        }
         if self.forked_from.is_none() {
             self.forked_from = fallback.forked_from;
         }
@@ -364,6 +341,7 @@ pub fn agent_command_conflicts_with_source(source: &str, command: &str) -> Optio
         "claude" => AgentBackend::ClaudeCode,
         "kimi" => AgentBackend::Kimi,
         "pi" => AgentBackend::Pi,
+        "agy" => AgentBackend::Agy,
         _ => return None,
     };
     (owner != source_backend).then(|| owner.as_short_str())
@@ -771,6 +749,8 @@ pub fn from_wire_fields(fields: WireSessionAgentFields) -> SessionAgentConfig {
         pi_allowed_tools: is_pi
             .then(|| normalize_pi_allowed_tools(fields.pi_allowed_tools))
             .flatten(),
+        agy_model: None,
+        agy_sandbox: None,
         forked_from: None,
         fork_relationship: None,
     }
@@ -802,31 +782,7 @@ pub fn from_project(backend: &AgentBackend, project: &Project) -> SessionAgentCo
                 project.config.agent.codex.service_tier.as_deref(),
             ),
             codex_home: effective_codex_home(),
-            claude_model: None,
-            claude_permission_mode: None,
-            claude_allowed_tools: None,
-            claude_effort: None,
-            claude_auth_mode: None,
-            kimi_model: None,
-            kimi_thinking: None,
-            kimi_permission_mode: None,
-            kimi_allowed_tools: None,
-            kimi_plan_mode: None,
-            kimi_swarm_mode: None,
-            kimi_home: None,
-            kimi_fork_rollback_turns: None,
-            kimi_fork_expected_horizon: None,
-            pi_model: None,
-            pi_thinking: None,
-            pi_allowed_tools: None,
-            forked_from: None,
-            fork_relationship: None,
-            fork_anchor: None,
-            codex_fork_rollout_path: None,
-            codex_fork_rollback_turns: None,
-            codex_fork_rollback_item_id: None,
-            codex_fork_rollback_position: None,
-            dial: None,
+            ..Default::default()
         },
         AgentBackend::ClaudeCode => {
             let claude = &project.config.agent.claude_code;
@@ -834,14 +790,6 @@ pub fn from_project(backend: &AgentBackend, project: &Project) -> SessionAgentCo
                 source: Some("claude-code".to_string()),
                 project_root: normalize_project_root(Some(&project.root.to_string_lossy())),
                 agent_command: Some(claude.command.clone()),
-                codex_model: None,
-                codex_reasoning_effort: None,
-                codex_sandbox: None,
-                codex_approval_policy: None,
-                codex_managed_context: None,
-                codex_context_archive: None,
-                codex_service_tier: None,
-                codex_home: None,
                 // Pin the launch-time settings (same as the codex arm pins
                 // sandbox/approval): a resume reproduces what this session
                 // was actually launched with, not the current global config.
@@ -852,26 +800,7 @@ pub fn from_project(backend: &AgentBackend, project: &Project) -> SessionAgentCo
                 claude_allowed_tools: Some(claude.allowed_tools.clone()),
                 claude_effort: crate::project::normalize_claude_effort(claude.effort.as_deref()),
                 claude_auth_mode: Some(claude.auth_mode.as_str().to_string()),
-                kimi_model: None,
-                kimi_thinking: None,
-                kimi_permission_mode: None,
-                kimi_allowed_tools: None,
-                kimi_plan_mode: None,
-                kimi_swarm_mode: None,
-                kimi_home: None,
-                kimi_fork_rollback_turns: None,
-                kimi_fork_expected_horizon: None,
-                pi_model: None,
-                pi_thinking: None,
-                pi_allowed_tools: None,
-                forked_from: None,
-                fork_relationship: None,
-                fork_anchor: None,
-                codex_fork_rollout_path: None,
-                codex_fork_rollback_turns: None,
-                codex_fork_rollback_item_id: None,
-                codex_fork_rollback_position: None,
-                dial: None,
+                ..Default::default()
             }
         }
         AgentBackend::Kimi => {
@@ -880,19 +809,6 @@ pub fn from_project(backend: &AgentBackend, project: &Project) -> SessionAgentCo
                 source: Some("kimi".to_string()),
                 project_root: normalize_project_root(Some(&project.root.to_string_lossy())),
                 agent_command: Some(kimi.command.clone()),
-                codex_model: None,
-                codex_reasoning_effort: None,
-                codex_sandbox: None,
-                codex_approval_policy: None,
-                codex_managed_context: None,
-                codex_context_archive: None,
-                codex_service_tier: None,
-                codex_home: None,
-                claude_model: None,
-                claude_permission_mode: None,
-                claude_allowed_tools: None,
-                claude_effort: None,
-                claude_auth_mode: None,
                 kimi_model: normalize_kimi_model(kimi.model.as_deref()),
                 kimi_thinking: normalize_kimi_thinking(kimi.thinking.as_deref()),
                 kimi_permission_mode: Some(crate::project::normalize_kimi_permission_mode(
@@ -901,20 +817,20 @@ pub fn from_project(backend: &AgentBackend, project: &Project) -> SessionAgentCo
                 kimi_allowed_tools: kimi.allowed_tools.clone(),
                 kimi_plan_mode: Some(kimi.plan_mode),
                 kimi_swarm_mode: Some(kimi.swarm_mode),
-                kimi_home: None,
                 kimi_fork_rollback_turns: kimi.kimi_fork_rollback_turns,
                 kimi_fork_expected_horizon: kimi.kimi_fork_expected_horizon.clone(),
-                pi_model: None,
-                pi_thinking: None,
-                pi_allowed_tools: None,
-                forked_from: None,
-                fork_relationship: None,
-                fork_anchor: None,
-                codex_fork_rollout_path: None,
-                codex_fork_rollback_turns: None,
-                codex_fork_rollback_item_id: None,
-                codex_fork_rollback_position: None,
-                dial: None,
+                ..Default::default()
+            }
+        }
+        AgentBackend::Agy => {
+            let agy = &project.config.agent.agy;
+            SessionAgentConfig {
+                source: Some(backend.as_short_str().to_string()),
+                project_root: normalize_project_root(Some(&project.root.to_string_lossy())),
+                agent_command: Some(agy.command.clone()),
+                agy_model: agy.model_id().map(str::to_owned),
+                agy_sandbox: Some(agy.sandbox),
+                ..Default::default()
             }
         }
         AgentBackend::Pi => {
@@ -1016,6 +932,18 @@ pub fn apply_to_project(
             }
             kimi.kimi_fork_rollback_turns = config.kimi_fork_rollback_turns;
             kimi.kimi_fork_expected_horizon = config.kimi_fork_expected_horizon.clone();
+        }
+        AgentBackend::Agy => {
+            let agy = &mut project.config.agent.agy;
+            if let Some(command) = config.agent_command.clone() {
+                agy.command = command;
+            }
+            if let Some(model) = config.agy_model.clone() {
+                agy.model = Some(model);
+            }
+            if let Some(sandbox) = config.agy_sandbox {
+                agy.sandbox = sandbox;
+            }
         }
         AgentBackend::Pi => {
             let pi = &mut project.config.agent.pi;
@@ -1363,24 +1291,23 @@ fn with_overlay_lock<T>(
     result
 }
 
-pub fn lookup_external_overlay(
+/// Return the normalized launch settings keyed by session ID. Read the
+/// shared file once so wrapper and backend IDs resolve from one snapshot.
+fn external_overlays_for_source(home: &Path, source: &str) -> HashMap<String, SessionAgentConfig> {
+    if source == "intendant" {
+        return HashMap::new();
+    }
+    read_overlay_map(home).remove(source).unwrap_or_default()
+}
+
+#[cfg(test)]
+pub(crate) fn lookup_external_overlay(
     home: &Path,
     source: &str,
     session_id: &str,
 ) -> Option<SessionAgentConfig> {
     let source = crate::session_names::normalize_source(source);
-    let session_id = session_id.trim();
-    if source == "intendant" || session_id.is_empty() {
-        return None;
-    }
-    read_overlay_map(home)
-        .get(&source)
-        .and_then(|by_id| by_id.get(session_id))
-        .cloned()
-        // Re-normalize on read: entries written before the cross-agent
-        // command guard existed may carry another backend's binary; they
-        // must not feed a resume while they wait to be rewritten.
-        .map(|config| normalize_session_agent_config(config, Some(&source)))
+    external_overlays_for_source(home, &source).remove(session_id.trim())
 }
 
 /// Fork fidelity: fill a forked child's still-missing launch pins from
@@ -1424,8 +1351,9 @@ pub fn load_for_resume(
     ];
 
     let mut found = SessionAgentConfig::default();
+    let mut overlays = external_overlays_for_source(home, &source);
     for id in ids.into_iter().flatten() {
-        if let Some(config) = lookup_external_overlay(home, &source, id) {
+        if let Some(config) = overlays.remove(id) {
             found.merge_missing_from(config);
         }
     }
@@ -1573,6 +1501,12 @@ pub fn apply_config_to_session_json(session: &mut Value, config: &SessionAgentCo
     if let Some(home) = config.kimi_home.as_deref() {
         obj.insert("kimi_home".to_string(), Value::String(home.to_string()));
     }
+    if let Some(model) = config.agy_model.as_deref() {
+        obj.insert("agy_model".to_string(), Value::String(model.to_string()));
+    }
+    if let Some(sandbox) = config.agy_sandbox {
+        obj.insert("agy_sandbox".to_string(), Value::Bool(sandbox));
+    }
     if let Some(model) = config.pi_model.as_deref() {
         obj.insert("pi_model".to_string(), Value::String(model.to_string()));
     }
@@ -1601,15 +1535,10 @@ pub fn apply_overlays_to_sessions(home: &Path, sessions: &mut [Value]) {
         return;
     }
     for session in sessions {
-        let source = session
-            .get("source")
-            .and_then(|v| v.as_str())
-            .map(crate::session_names::normalize_source)
-            .unwrap_or_default();
-        if source == "intendant" || source.is_empty() {
+        let Some((source, keys)) = crate::session_names::session_overlay_target(session) else {
             continue;
-        }
-        for key in ["session_id", "resume_id", "backend_session_id"] {
+        };
+        for key in keys {
             let Some(session_id) = session.get(key).and_then(|v| v.as_str()) else {
                 continue;
             };
@@ -1655,7 +1584,7 @@ fn read_overlay_map(home: &Path) -> HashMap<String, HashMap<String, SessionAgent
             return HashMap::new();
         }
     };
-    let Some(obj) = value.as_object() else {
+    let Value::Object(obj) = value else {
         eprintln!(
             "[session_config] agent-config overlay {} is not a JSON object; ignoring it",
             path.display()
@@ -1664,18 +1593,18 @@ fn read_overlay_map(home: &Path) -> HashMap<String, HashMap<String, SessionAgent
     };
     let mut out = HashMap::new();
     for (source, entries) in obj {
-        let source = crate::session_names::normalize_source(source);
-        let Some(entries) = entries.as_object() else {
+        let source = crate::session_names::normalize_source(&source);
+        let Value::Object(entries) = entries else {
             continue;
         };
         let mut by_id = HashMap::new();
         for (session_id, value) in entries {
-            let Ok(config) = serde_json::from_value::<SessionAgentConfig>(value.clone()) else {
+            let Ok(config) = serde_json::from_value::<SessionAgentConfig>(value) else {
                 continue;
             };
             let config = normalize_session_agent_config(config, Some(&source));
             if !config.is_empty() {
-                by_id.insert(session_id.clone(), config);
+                by_id.insert(session_id, config);
             }
         }
         if !by_id.is_empty() {
@@ -2431,6 +2360,56 @@ mod tests {
         })
         .kimi_home
         .is_none());
+    }
+
+    #[test]
+    fn agy_resume_preserves_project_pins_and_allows_a_command_override() {
+        let home = tempfile::tempdir().unwrap();
+        let mut project = Project::from_root(home.path().to_path_buf()).unwrap();
+        project.config.agent.agy.model = Some("  acp-model  ".into());
+        project.config.agent.agy.sandbox = true;
+        let saved = from_project(&AgentBackend::Agy, &project);
+        assert_eq!(saved.source.as_deref(), Some("agy"));
+        assert_eq!(saved.agent_command.as_deref(), Some("agy"));
+        assert_eq!(saved.agy_model.as_deref(), Some("acp-model"));
+        write_external_overlay(home.path(), "agy", "conversation", &saved).unwrap();
+
+        let mut launch = from_wire_fields(WireSessionAgentFields {
+            source: Some("Antigravity"),
+            agent_command: Some("  /opt/bin/agy  "),
+            pi_model: Some("ignored"),
+            codex_sandbox: Some("danger-full-access"),
+            ..Default::default()
+        });
+        assert_eq!(launch.source.as_deref(), Some("agy"));
+        assert!(launch.pi_model.is_none());
+        assert!(launch.codex_sandbox.is_none());
+        launch.merge_missing_from(
+            load_for_resume(home.path(), "agy", "wrapper", Some("conversation")).unwrap(),
+        );
+        let mut resumed = Project::from_root(home.path().to_path_buf()).unwrap();
+        apply_to_project(&mut resumed, &AgentBackend::Agy, &launch).unwrap();
+        let agy = &resumed.config.agent.agy;
+        assert_eq!(agy.command, "/opt/bin/agy");
+        assert_eq!(agy.model_id(), Some("acp-model"));
+        assert!(agy.sandbox);
+
+        // Antigravity has a wrapper row and no separate native history
+        // row. The canonical backend overlay wins over a stale wrapper.
+        write_external_overlay(home.path(), "agy", "wrapper", &saved).unwrap();
+        write_external_overlay(home.path(), "agy", "conversation", &launch).unwrap();
+        let mut rows = [
+            serde_json::json!({
+                "source": "intendant", "session_id": "wrapper",
+                "backend_source": "agy", "backend_session_id": "conversation"
+            }),
+            serde_json::json!({"source": "intendant", "session_id": "conversation"}),
+        ];
+        apply_overlays_to_sessions(home.path(), &mut rows);
+        assert_eq!(rows[0]["agent_command"], "/opt/bin/agy");
+        assert_eq!(rows[0]["agy_model"], "acp-model");
+        assert_eq!(rows[0]["agy_sandbox"], true);
+        assert!(rows[1].get("agent_command").is_none());
     }
 
     #[test]

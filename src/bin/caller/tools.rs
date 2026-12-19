@@ -497,7 +497,7 @@ fn build_built_in_tools() -> Vec<ToolDefinition> {
                 },
                 "backend": {
                     "type": "string",
-                    "enum": ["internal", "codex", "claude-code", "kimi", "pi"],
+                    "enum": std::iter::once("internal").chain(crate::external_agent::AgentBackend::ALL.iter().map(crate::external_agent::AgentBackend::as_short_str)).collect::<Vec<_>>(),
                     "description": "Which agent runs the task: the internal native loop (default), or a supervised external coding agent."
                 },
                 "worktree": {

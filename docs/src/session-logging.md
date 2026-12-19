@@ -302,10 +302,16 @@ folded in), and the loop continues from the rehydrated turn. `session_meta.json`
 is updated with the new task.
 
 `conversation.jsonl` is specific to Intendant's **internal** agent. External
-backends (Codex / Claude Code / Kimi Code / Pi) own their own conversation history; the
+backends own their own conversation history. The
 session supervisor resumes those through each backend's native resume token (see
 [Control Plane & Persistent Daemon](./control-plane-and-daemon.md) →
 `ResumeSession`), keyed by the session `source`.
+
+For Antigravity, the Sessions list shows the Intendant log with
+`backend_source: agy` and the ACP `sessionId` as `backend_session_id`.
+History, message indexing, and transcript export use that Intendant log
+(`source=intendant` and the wrapper ID). Deep Search accepts `source=agy`
+or `source=external`. Intendant doesn't scan the CLI's private history.
 
 ## Multi-Session and the Session Graph
 
@@ -327,7 +333,7 @@ session is an Intendant session or an external backend's. This lives in
 `session_names.rs`.
 
 - **Source normalization.** Free-form source strings collapse to a canonical set:
-  `intendant`, `codex`, `claude-code`, `kimi`, `pi` (so `"claude code"`/`"cc"`,
+  `intendant`, `codex`, `claude-code`, `kimi`, `pi`, `agy` (so `"claude code"`/`"cc"`,
   `"kimi code"`/`"kimi-code"`, and `"pi coding agent"` map correctly).
 - **Intendant sessions** store the name directly in their own
   `session_meta.json` (`write_intendant_session_name`), located by id or prefix

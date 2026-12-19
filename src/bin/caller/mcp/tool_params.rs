@@ -1469,8 +1469,10 @@ pub(crate) fn persisted_log_dir_for_session_in_home(
     if let Some(log_dir) = find_session_log_dir_in_home(home, session_id) {
         return Some(log_dir);
     }
-    ["codex", "claude-code", "gemini", "kimi", "pi"]
-        .into_iter()
+    crate::external_agent::AgentBackend::ALL
+        .iter()
+        .map(crate::external_agent::AgentBackend::as_short_str)
+        .chain(["gemini"]) // Preserve read access to retired wrappers.
         .find_map(|source| {
             crate::external_wrapper_index::active_wrapper_for(home, source, session_id)
                 .map(|record| std::path::PathBuf::from(record.log_path))

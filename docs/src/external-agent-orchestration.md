@@ -1,12 +1,10 @@
 # External-Agent Orchestration
 
-Intendant can hand a whole task to a third-party coding harness — **OpenAI
-Codex**, **Claude Code**, **Kimi Code**, or **Pi** — and supervise it as a
-subordinate worker. The external tool does the actual coding; Intendant wraps
-it in its own oversight, lifecycle, display, and computer-use surfaces. Codex,
-Claude Code, and Kimi receive a scoped Intendant MCP bootstrap. Pi intentionally
-does not pretend to have MCP: its supervised system prompt points at the scoped
-`$INTENDANT ctl` bootstrap instead.
+Intendant can supervise **OpenAI Codex**, **Claude Code**, **Kimi Code**,
+**Pi**, or **[Antigravity CLI](#antigravity-cli)** as a subordinate worker.
+The external tool does the coding. Intendant manages its lifecycle, approvals,
+display, and computer use. Codex, Claude Code, Kimi, and Antigravity receive
+a scoped Intendant MCP server. Pi uses the scoped `$INTENDANT ctl` bootstrap.
 
 This is one of the four current execution shapes — Direct, Orchestrate,
 Sub-Agent, and External-Agent (see
@@ -133,10 +131,10 @@ passes them, and a pick the install refuses rides the same degrade-once to
 Kimi's default with the visible note.
 
 The supported backend identities are the `AgentBackend` enum (`Codex`,
-`ClaudeCode`, `Kimi`, `Pi`). `from_str_loose()` accepts the canonical short
+`ClaudeCode`, `Kimi`, `Pi`, `Agy`). `from_str_loose()` accepts the canonical short
 forms plus older/display forms (`codex`, `claude-code`/`claude_code`/`cc`,
-`kimi`/`kimi-code`/`kimi_code`, and
-`pi`/`pi-coding-agent`/`pi_coding_agent`/`pi coding agent`, case-insensitive);
+`kimi`/`kimi-code`/`kimi_code`, `pi`/`pi-coding-agent`/`pi_coding_agent`/`pi coding agent`,
+and `agy`/`antigravity`/`antigravity-cli`, case-insensitive).
 `as_short_str()` emits the canonical wire form that matches the dashboard
 dropdown's `<option value>`.
 
@@ -183,23 +181,23 @@ native sessions alike:
 adapter from `[agent.<backend>]` config, then `run_external_agent_mode()`
 (`external_mode.rs`) drives the supervise loop.
 
-| | **Codex** (reference impl) | **Claude Code** | **Kimi Code** | **Pi** |
-|---|---|---|---|---|
-| Module | `external_agent/codex/` (mod, threads, wire, context_trace, reader) | `external_agent/claude_code.rs` | `external_agent/kimi_code/` (mod, bridge, events, review, rpc, runtime, websocket, wire) | `external_agent/pi.rs` |
-| Spawn command | `codex app-server` | `claude -p --output-format stream-json --input-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --permission-mode <mode>` | Kimi 0.27: `kimi server run --foreground --port 0 --log-level silent`; Kimi 0.28+: `kimi web --no-open --port 0 --log-level silent --debug-endpoints` | `pi --mode rpc --no-extensions --no-approve --extension <private> --append-system-prompt <bootstrap>` plus session/model/thinking/tool flags |
-| Wire protocol | JSON-RPC over JSONL (`app-server`) | stream-json over stdio | bearer-authenticated loopback REST + reconnecting cursor/snapshot WebSocket (`server-v1`), plus a typed allowlist over the authenticated reflected dispatcher (`/api/v2` on 0.27; opt-in `/api/v1/debug` on 0.28+) | documented LF-delimited JSON RPC over stdio |
-| Intendant capability injection | Per-process `-c mcp_servers.intendant.{type,url,bearer_token_env_var}` overrides plus scoped env; no workspace config file | Inline `--mcp-config '{…}'` JSON with an environment-expanded Authorization header | Per-session bridge home containing generated `mcp.json`; scoped bearer stays in the child environment | No MCP. Scoped `$INTENDANT`, `INTENDANT_MCP_URL`, and session authority support on-demand `intendant ctl` calls |
-| Multi-thread | Yes — many threads per process | No | Yes — the main session plus native `:btw` and swarm agents | No — one Pi RPC process/session per wrapper |
-| Native thread id | Yes | Yes — announced via `AgentEvent::NativeSessionId` on the first turn (placeholder `claude-code-session` until then; `--resume` keeps the id stable so resumed threads are canonical immediately) | Yes — returned at create/resume before the first prompt | Yes — `get_state.sessionId` before the first prompt |
-| Mid-turn steer | Yes (`turn/steer`) | Yes — a stdin user message is absorbed into the running turn at the CLI's next checkpoint (verified on 2.1.215; 2.1.207 discarded such lines). No stdout echo, so delivery is inferred at the next model checkpoint; an idle session delivers the steer immediately as its own turn | Yes — Kimi queued prompts plus `prompts::steer`; a completion race becomes an ordinary immediate follow-up without losing text | Yes (`steer`) |
-| Mid-turn interrupt | Yes (`turn/interrupt`) | Yes (`control_request` `interrupt`; the process survives for follow-up turns) | Yes — active prompt abort, with a session abort fallback | Yes (`abort`) |
-| Token usage / context meter | Yes | Yes (`message_delta` + `result` usage; context window from `modelUsage`) | Yes — usage events plus typed `agentRPCService.getContext` snapshots: Kimi's current post-compaction model history and measured `tokenCount`, scoped to the exact selected main/composite agent, with the configured model catalog's context window | Yes — assistant-message usage/cache fields plus model context window from state/model events |
-| Reasoning trace | Yes | Yes (`thinking` blocks) — but print-mode CC ≥ 2.1.217 withholds summarized-thinking text on spawned seats (see the Usage bullet); adopted/attached interactive sessions keep it | Yes — thinking deltas/messages | Yes — thinking deltas/messages |
-| Rollback turns | Yes (`thread/rollback`) | No → session reset | Yes — native `undo`, including edit-and-rerun of an active historical user turn | No → fork or reset |
-| Fork / side threads / review / goals / compact / fast / memory-reset | Yes (`thread_action`) | `compact`, `fork` (respawns via `--resume <id> --fork-session`), `side` (`/btw` — the same respawn carrying a side boundary + question as the child's first prompt; lineage `fork_relationship: "side"`), the full `goal*` family (wrapper goal engine), and live `model` / `permission-mode` — all via universal `thread_actions`. No fast/review/memory-reset — see [Dashboard and Station parity](#dashboard-and-station-parity-codex-vs-claude-code) | Native `compact`, head and exact historical real-user-turn-boundary `fork`, `side`/`:btw`, `undo`, archive/restore/rename, goal get/set/pause/resume/complete/clear with enforced token/turn/wall-clock budgets, live model/thinking/permission/plan/swarm switches, official normal↔highspeed model toggling, supervisor-enforced tool-free read-only review turns over bounded controller-collected workspace evidence, background-task list/output/cancel, exact per-agent active-tool control, model catalog, and destructive per-agent context clear. Kimi has no persistent-memory plane equivalent to Codex `memory-reset`, explicit “mark budget-limited” setter, arbitrary item/message/child fork anchor, or child-only undo | Native compact and rename; fork/side respawn from the parent session; live model and thinking. No native goals/review/fast/memory reset |
-| Native sub-agents | Yes — collab tools spawn real attachable threads (`SubAgentToolCall`) | Yes — the in-band `Agent`/`Task` tool; async children stream `parent_tool_use_id`-tagged envelopes, surfaced as ephemeral `task-*` child sessions on the same `SubAgentToolCall`/relationship rail | Yes — native swarm and `:btw` agents retain their own ids, scoped activity, relationships, status, and results | No — upstream Pi deliberately omits built-in sub-agents |
+| | **Codex** (reference impl) | **Claude Code** | **Kimi Code** | **Pi** | **Antigravity CLI** |
+|---|---|---|---|---|---|
+| Module | `external_agent/codex/` (mod, threads, wire, context_trace, reader) | `external_agent/claude_code.rs` | `external_agent/kimi_code/` (mod, bridge, events, review, rpc, runtime, websocket, wire) | `external_agent/pi.rs` | `external_agent/agy/` |
+| Spawn command | `codex app-server` | `claude -p --output-format stream-json --input-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --permission-mode <mode>` | Kimi 0.27: `kimi server run --foreground --port 0 --log-level silent`; Kimi 0.28+: `kimi web --no-open --port 0 --log-level silent --debug-endpoints` | `pi --mode rpc --no-extensions --no-approve --extension <private> --append-system-prompt <bootstrap>` plus session/model/thinking/tool flags | `agy acp --disable-telemetry` plus optional `--sandbox` |
+| Wire protocol | JSON-RPC over JSONL (`app-server`) | stream-json over stdio | bearer-authenticated loopback REST + reconnecting cursor/snapshot WebSocket (`server-v1`), plus a typed allowlist over the authenticated reflected dispatcher (`/api/v2` on 0.27; opt-in `/api/v1/debug` on 0.28+) | documented LF-delimited JSON RPC over stdio | ACP v1 JSON-RPC over stdio |
+| Intendant capability injection | Per-process `-c mcp_servers.intendant.{type,url,bearer_token_env_var}` overrides plus scoped env; no workspace config file | Inline `--mcp-config '{…}'` JSON with an environment-expanded Authorization header | Per-session bridge home containing generated `mcp.json`; scoped bearer stays in the child environment | No MCP. Scoped `$INTENDANT`, `INTENDANT_MCP_URL`, and session authority support on-demand `intendant ctl` calls | Session-scoped HTTP MCP via ACP `mcpServers` |
+| Multi-thread | Yes — many threads per process | No | Yes — the main session plus native `:btw` and swarm agents | No — one Pi RPC process/session per wrapper | One session per process |
+| Native thread id | Yes | Yes — announced via `AgentEvent::NativeSessionId` on the first turn (placeholder `claude-code-session` until then; `--resume` keeps the id stable so resumed threads are canonical immediately) | Yes — returned at create/resume before the first prompt | Yes — `get_state.sessionId` before the first prompt | Yes — `sessionId` from `session/new` |
+| Mid-turn steer | Yes (`turn/steer`) | Yes — a stdin user message is absorbed into the running turn at the CLI's next checkpoint (verified on 2.1.215; 2.1.207 discarded such lines). No stdout echo, so delivery is inferred at the next model checkpoint; an idle session delivers the steer immediately as its own turn | Yes — Kimi queued prompts plus `prompts::steer`; a completion race becomes an ordinary immediate follow-up without losing text | Yes (`steer`) | No — queued for the next turn |
+| Mid-turn interrupt | Yes (`turn/interrupt`) | Yes (`control_request` `interrupt`; the process survives for follow-up turns) | Yes — active prompt abort, with a session abort fallback | Yes (`abort`) | Yes (`session/cancel`) |
+| Token usage / context meter | Yes | Yes (`message_delta` + `result` usage; context window from `modelUsage`) | Yes — usage events plus typed `agentRPCService.getContext` snapshots: Kimi's current post-compaction model history and measured `tokenCount`, scoped to the exact selected main/composite agent, with the configured model catalog's context window | Yes — assistant-message usage/cache fields plus model context window from state/model events | Context from ACP `usage_update` when available |
+| Reasoning trace | Yes | Yes (`thinking` blocks) — but print-mode CC ≥ 2.1.217 withholds summarized-thinking text on spawned seats (see the Usage bullet); adopted/attached interactive sessions keep it | Yes — thinking deltas/messages | Yes — thinking deltas/messages | When supplied as `agent_thought_chunk` |
+| Rollback turns | Yes (`thread/rollback`) | No → session reset | Yes — native `undo`, including edit-and-rerun of an active historical user turn | No → fork or reset | No |
+| Fork / side threads / review / goals / compact / fast / memory-reset | Yes (`thread_action`) | `compact`, `fork` (respawns via `--resume <id> --fork-session`), `side` (`/btw` — the same respawn carrying a side boundary + question as the child's first prompt; lineage `fork_relationship: "side"`), the full `goal*` family (wrapper goal engine), and live `model` / `permission-mode` — all via universal `thread_actions`. No fast/review/memory-reset — see [Dashboard and Station parity](#dashboard-and-station-parity-codex-vs-claude-code) | Native `compact`, head and exact historical real-user-turn-boundary `fork`, `side`/`:btw`, `undo`, archive/restore/rename, goal get/set/pause/resume/complete/clear with enforced token/turn/wall-clock budgets, live model/thinking/permission/plan/swarm switches, official normal↔highspeed model toggling, supervisor-enforced tool-free read-only review turns over bounded controller-collected workspace evidence, background-task list/output/cancel, exact per-agent active-tool control, model catalog, and destructive per-agent context clear. Kimi has no persistent-memory plane equivalent to Codex `memory-reset`, explicit “mark budget-limited” setter, arbitrary item/message/child fork anchor, or child-only undo | Native compact and rename; fork/side respawn from the parent session; live model and thinking. No native goals/review/fast/memory reset | No |
+| Native sub-agents | Yes — collab tools spawn real attachable threads (`SubAgentToolCall`) | Yes — the in-band `Agent`/`Task` tool; async children stream `parent_tool_use_id`-tagged envelopes, surfaced as ephemeral `task-*` child sessions on the same `SubAgentToolCall`/relationship rail | Yes — native swarm and `:btw` agents retain their own ids, scoped activity, relationships, status, and results | No — upstream Pi deliberately omits built-in sub-agents | No separate child controls |
 
-All four spawn through `crate::platform::spawn_command(&cfg.command)` with the
+All adapters spawn through `crate::platform::spawn_command(&cfg.command)` with the
 working dir set to the project root. Codex and Claude pipe their protocol over
 stdio and forward stderr into the session activity log; Pi does the same for
 its RPC stream. Kimi starts its local server in silent mode. For 0.28+,
@@ -219,8 +217,8 @@ deduplicated lifecycle boundary.
 
 ### Passive protocol compatibility watch
 
-Every supervised Codex, Claude Code, Kimi Code, or Pi process carries a passive
-compatibility watch. It fingerprints the resolved executable with filesystem metadata and,
+Every supervised external agent carries a passive compatibility watch.
+It fingerprints the resolved executable with filesystem metadata and,
 while a user-started session is already running, compares fixed wire
 discriminants against the adapter's embedded vocabulary. Unknown message
 types, methods, subtypes, item types, and critical root-field type changes are
@@ -276,15 +274,15 @@ known-but-unsupported request is itself a compatibility finding.
 
 What each supervised backend actually receives:
 
-| | **Codex** | **Claude Code** | **Kimi Code** | **Pi** |
-|---|---|---|---|---|
-| MCP tool exposure | `tool_profile=core` (bootstrap set) | `tool_profile=core` (bootstrap set) | `tool_profile=core` (bootstrap set) | none — Pi has no built-in MCP |
-| Session-scoped authority | child env → MCP Authorization header | child env → environment-expanded MCP Authorization header | child env → generated bridge MCP bearer-variable reference | child env → scoped `intendant ctl` bootstrap |
-| `session_id` scope in URL | yes | yes | yes | yes, consumed by `ctl`, not advertised as Pi MCP |
-| `$INTENDANT` + `INTENDANT_MCP_URL` env (`ctl` bootstrap) | yes (+ `INTENDANT_MANAGED_CONTEXT`) | yes | yes | yes |
-| Guidance channel | managed-context developer message | none — the materialized skill catalog + self-describing MCP schemas | generated bridge-home MCP config + ordinary tool discovery | appended system prompt naming truthful `ctl --help` discovery |
+| | **Codex** | **Claude Code** | **Kimi Code** | **Pi** | **Antigravity CLI** |
+|---|---|---|---|---|---|
+| MCP tool exposure | `tool_profile=core` (bootstrap set) | `tool_profile=core` (bootstrap set) | `tool_profile=core` (bootstrap set) | none — Pi has no built-in MCP | `tool_profile=core` (bootstrap set) |
+| Session-scoped authority | child env → MCP Authorization header | child env → environment-expanded MCP Authorization header | child env → generated bridge MCP bearer-variable reference | child env → scoped `intendant ctl` bootstrap | ACP HTTP MCP Authorization header |
+| `session_id` scope in URL | yes | yes | yes | yes, consumed by `ctl`, not advertised as Pi MCP | yes |
+| `$INTENDANT` + `INTENDANT_MCP_URL` env (`ctl` bootstrap) | yes (+ `INTENDANT_MANAGED_CONTEXT`) | yes | yes | yes | yes |
+| Guidance channel | managed-context developer message | none — the materialized skill catalog + self-describing MCP schemas | generated bridge-home MCP config + ordinary tool discovery | appended system prompt naming truthful `ctl --help` discovery | MCP tool discovery |
 
-The MCP bootstrap set for Codex, Claude Code, and Kimi includes the CU path
+The MCP bootstrap set includes the CU path
 (`read_screen`, `take_screenshot`, `execute_cu_actions`, `list_displays`,
 `grant_user_display`, `revoke_user_display`) and the shared-view tools
 regardless of managed context; managed-context/fission tools remain
@@ -310,8 +308,8 @@ shape), ambient host credentials (`SSH_AUTH_SOCK`, `AWS_*` secrets,
 the Linux D-Bus session bus (`DBUS_SESSION_BUS_ADDRESS` — desktop-keyring
 reach), and `NODE_OPTIONS`. Backends authenticate with their own
 subscription auth under their own homes (`~/.codex`, `~/.claude`,
-`~/.kimi-code`, `~/.pi/agent`) or a vault-leased home injected explicitly at
-spawn by default.
+`~/.kimi-code`, `~/.pi/agent`, or Antigravity's own login cache). Where supported,
+Intendant can also inject a vault-leased home at launch.
 
 Claude Code has an explicit per-session billing choice: **Subscription** or
 **API key** (`[agent.claude_code].auth_mode = "subscription"` or `"api-key"`).
@@ -1168,6 +1166,44 @@ leased home can therefore leave the vault holding the superseded refresh
 token; prefer access-token mode for `openai-codex`, and re-import a changed
 full credential before tearing its lease down.
 
+### Antigravity CLI
+
+[Install Antigravity CLI with ACP support](https://antigravity.google/docs/cli/acp/).
+Run these commands on the machine that hosts Intendant, under the same OS account.
+
+```bash
+agy acp --help                            # check for ACP support
+agy login --no-browser                   # or sign in interactively with agy
+agy models                               # list model IDs for [agent.agy]
+intendant --agent agy "Review the parser tests"
+```
+
+Antigravity uses its cached login. If the session reports **Authentication
+required**, sign in locally with `agy` and retry. Intendant does not pass its
+Gemini API key to this process or manage an Antigravity vault lease. If the
+daemon cannot find `agy`, set `command` under `[agent.agy]` to its absolute path.
+
+Intendant starts `agy acp --disable-telemetry` in the project directory and
+speaks the [Agent Client Protocol](https://antigravity.google/docs/ide/extensions/acp/)
+over stdio. It passes the session's HTTP MCP server in `session/new` or
+`session/resume`, leaving the user's global MCP settings untouched. Resume
+requires ACP `session/resume`. The CLI restores its own context without
+replaying old turns into the activity stream. For `intendant --resume <id>`,
+use the Intendant session ID. A `ResumeSession` control message with
+`source: "agy"` can also address the native ACP session ID.
+
+Antigravity's local permission rules still apply. Actions already allowed or
+denied by those rules do not generate prompts. Intendant routes
+`session/request_permission` through its approval policy and sends single-use
+decisions back to the CLI. **Approve all** covers later prompts in the same turn.
+It never creates a permanent Antigravity permission.
+
+The adapter accepts text and images and supports interruption. Intendant
+queues mid-turn steering messages for the next turn. The adapter does not
+expose forks, rewind, or live configuration changes. Intendant applies the
+optional `model` with `session/set_config_option` at launch. Set
+`sandbox = true` to add `--sandbox` for Antigravity's terminal commands.
+
 ## Rate-limit Parking
 
 Claude Code's `rate_limit_event` with status `rejected`, correlated with the
@@ -1424,8 +1460,9 @@ Because the request becomes an ordinary `AppEvent::ApprovalRequired`, every
 frontend that already renders native approvals — the web dashboard,
 the MCP `approve`/`deny` tools, and `--json` stdin — handles external-agent
 approvals identically. `ApprovalDecision` (re-exported from `crate::approval`) is
-the shared decision vocabulary; `AcceptForSession` is how "approve all" sticks for
-the rest of the session. Note that `--web` providing a `web_port` is what keeps an
+the shared decision vocabulary. Intendant applies **Approve all** to later
+prompts during the turn and sends `AcceptForSession` to the adapter. The
+backend determines whether a grant carries into later turns. A `web_port` keeps an
 otherwise-headless run from auto-denying: it signals that an interactive frontend
 exists.
 
@@ -1486,7 +1523,7 @@ defaults, so a bare `[agent]` with just `default_backend` works.
 ```toml
 [agent]
 # Which backend to use when --agent is not passed. Omit/empty = native agent.
-# Accepts: "codex", "claude-code", "kimi", "pi".
+# Accepts: "codex", "claude-code", "kimi", "pi", "agy".
 default_backend = "codex"
 
 [agent.codex]
@@ -1527,6 +1564,11 @@ model         = "openai-codex/gpt-5.6-sol"
 thinking      = "high" # off | minimal | low | medium | high | xhigh | max
 # Exact active-tool replacement. Omit for Pi's profile; [] means no tools.
 allowed_tools = ["read", "grep", "find", "ls", "bash"]
+
+[agent.agy]
+command = "agy"
+# model = "<ACP model ID>"  # omit to keep Antigravity's selection
+sandbox = false
 ```
 
 Values are normalized at dispatch (`normalize_sandbox_mode`,
@@ -1547,6 +1589,7 @@ intendant --agent codex "refactor the auth module"
 intendant --agent claude-code "add tests for the parser"
 intendant --agent kimi "implement the parser tests"
 intendant --agent pi "implement the parser tests"
+intendant --agent agy "review the parser tests"
 ```
 
 `--agent <name>` parses via `AgentBackend::from_str_loose` and overrides

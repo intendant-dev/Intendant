@@ -84,6 +84,9 @@ agents (Codex, Claude Code, Kimi Code, Pi). Each entry carries a kind, a label,
 provider metadata, and
 optional per-daemon scoping rules (below).
 
+Antigravity CLI uses its own cached login. Intendant offers no vault lease
+or sign-in wizard for `agy`.
+
 Entries may also carry an **unseal policy** (`unseal_policy:
 "trusted"`; absent = anywhere): a trusted-only entry refuses use from
 hosted-origin vault code — no reveal, no lease fueling, no egress relay, no

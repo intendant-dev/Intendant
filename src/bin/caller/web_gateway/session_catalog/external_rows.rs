@@ -433,12 +433,11 @@ pub(crate) fn external_agent_source_from_message(message: &str) -> Option<String
 
 pub(crate) fn pretty_external_source_label(source: &str) -> String {
     match crate::session_names::normalize_source(source).as_str() {
-        "codex" => "Codex".to_string(),
-        "claude-code" => "Claude Code".to_string(),
         "gemini" => "Gemini CLI".to_string(),
-        "kimi" => "Kimi".to_string(),
         "intendant" => "Intendant".to_string(),
-        other => other.to_string(),
+        other => crate::external_agent::AgentBackend::from_str_loose(other)
+            .map(|backend| backend.to_string())
+            .unwrap_or_else(|| other.to_string()),
     }
 }
 
@@ -2256,6 +2255,76 @@ mod tests {
             resolve_bare_session_dir_from_home(home.path(), "safe").as_deref(),
             Some(expected.as_path())
         );
+    }
+
+    #[test]
+    fn agy_wrapper_lists_searches_and_replays_without_a_native_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let wrapper = "wrapper-session";
+        let thread = "acp-thread";
+        let mut log = crate::session_log::SessionLog::open_with_retention(
+            home.join(".intendant/logs").join(wrapper),
+            false,
+        )
+        .unwrap();
+        log.write_meta(None, Some("ask Antigravity"));
+        log.session_started(wrapper, Some("ask Antigravity"));
+        log.session_identity(wrapper, "agy", thread);
+        log.user_message("unique-agy-prompt", Some(1), Some(1), None, &[]);
+        drop(log);
+        crate::session_names::rename_session(home, "Antigravity", thread, "new name").unwrap();
+
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(&list_sessions_from_home(home)).unwrap();
+        let row = rows
+            .iter()
+            .find(|row| row["session_id"] == wrapper)
+            .unwrap();
+        assert_eq!(row["source"], "intendant");
+        assert_eq!(row["backend_source"], "agy");
+        assert_eq!(row["backend_source_label"], "Antigravity");
+        assert_eq!(row["backend_session_id"], thread);
+        assert_eq!(row["can_resume"], true);
+        assert_eq!(row["name"], "new name");
+
+        let targeted: Vec<serde_json::Value> = serde_json::from_str(
+            &targeted_session_list_for_ids_from_home(home, &[thread.to_string()]),
+        )
+        .unwrap();
+        assert_eq!(targeted[0]["session_id"], wrapper);
+        assert_eq!(targeted[0]["name"], "new name");
+
+        let hits: serde_json::Value = serde_json::from_str(&session_log_search_from_home(
+            home,
+            "unique-agy-prompt",
+            "antigravity-cli",
+            "user_message_all_keywords",
+        ))
+        .unwrap();
+        assert_eq!(hits["source_filter"], "agy");
+        assert_eq!(hits["results"][0]["session_id"], wrapper);
+
+        for id in [wrapper, thread] {
+            let replay = resume_session_activity_replay_from_home(
+                home,
+                "agy",
+                id,
+                Some(thread),
+                None,
+                EXTERNAL_ACTIVITY_REPLAY_LIMIT,
+            )
+            .expect("wrapper replay");
+            let replay: serde_json::Value = serde_json::from_str(&replay).unwrap();
+            assert!(replay["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["session_id"] == thread
+                    && entry["content"] == "unique-agy-prompt"));
+        }
+        assert!(external_session_entries_from_home(home, "Antigravity", thread).is_some());
+        assert!(external_session_entries_from_home(home, "agy", "other").is_none());
     }
 
     #[test]

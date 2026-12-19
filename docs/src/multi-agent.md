@@ -2,8 +2,8 @@
 
 Intendant runs a task through four execution shapes. Direct is one native loop;
 Orchestrate is that loop with the delegation prompt; Sub-Agent is a supervised
-child; External-Agent hands the task to a third-party coding harness (Codex,
-Claude Code, Kimi Code, or Pi) and supervises it — that path has its own chapter,
+child; External-Agent hands the task to a third-party coding harness
+and supervises it — that path has its own chapter,
 [External-Agent Orchestration](./external-agent-orchestration.md).
 
 This chapter covers Intendant's *native* execution: how a session's shape is
@@ -68,7 +68,7 @@ SessionSupervisor::start_sub_agent_session
     ├─ optional git worktree branched off the parent project's HEAD
     ├─ records the parent link ("subagent" relationship — the same kind
     │  Codex-spawned children use, so the dashboard renders both alike)
-    └─ spawns the child session: internal loop, or codex / claude-code / kimi / pi
+    └─ spawns the child session: internal loop or supervised coding CLI
     ▼
 Child session — its own dashboard row, live activity, approvals under the
 daemon's autonomy, steerable, stoppable, lineage-tracked
@@ -97,7 +97,7 @@ Parent's wait_sub_agents call returns the structured results
   `sub_agent.rs`). A child that finishes without submitting gets a result
   synthesized from its final message and exit state; usage always comes from
   session accounting, not self-report.
-- **Backends compose**: `backend: "codex"` / `"claude-code"` / `"kimi"` / `"pi"` runs the child as
+- **Backends compose**: `backend: "codex"` / `"claude-code"` / `"kimi"` / `"pi"` / `"agy"` runs the child as
   a supervised external agent instead of the internal loop. The
   orchestrator/worker matrix is fully general — native conducting Codex
   workers, or (via the MCP `start_task` tool external agents already have)
@@ -125,7 +125,7 @@ Both halves of the delegation surface are exposed in the web dashboard:
   external agent is selected.
 - **Delegate on a live session**: every internal session's window menu has
   **Delegate…** — task, optional name, role, backend (internal / Codex /
-  Claude Code / Kimi / Pi), and worktree isolation. It sends
+  Claude Code / Kimi / Pi / Antigravity), and worktree isolation. It sends
   `ControlMsg::SpawnSubAgent { session_id, task, name?, role?, agent?,
   worktree? }`, and the supervisor (`delegate_sub_agent`) runs the same
   `start_sub_agent_session` path the tool uses: same relationship kind, same
@@ -333,7 +333,7 @@ Three document kinds live on the bus:
 - **`sessions/`** — one **session declaration** per live session (who it
   is, where it works, its intent, its believed-dirty paths), heartbeat
   by mtime. The daemon declares supervised sessions automatically —
-  native and all four external backends — removes the declaration on
+  native and all external backends — removes the declaration on
   clean exit, flags staleness past 45 minutes, and its GC sweep deletes
   declarations a day past their last heartbeat.
 - **`messages/<writer>/`** — bounded, TTL'd notes between sessions
@@ -353,7 +353,7 @@ Writers touch only their own files; writes are atomic
 without blinding a scan).
 
 Supervised sessions inherit **`INTENDANT_COORDINATION_DIR`** — set for
-the native runtime and all four external backends, pointing at the space
+the native runtime and all external backends, pointing at the space
 directory, so children in isolated worktrees land in their parent's
 space. Everything else resolves the space keylessly with
 `intendant coordination dir [--root <path>]` (an administrative local

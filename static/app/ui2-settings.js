@@ -431,24 +431,25 @@ function ui2SettingsBuild() {
     if (keys) panes.providers.appendChild(keys);
 
     // External agent → "Managed backend" with a segmented proxy over the
-    // existing select, daemon-wide model defaults for both backends, and an
+    // existing select, daemon-wide model defaults, and an
     // Advanced fold for binaries and tier.
     const ext = cardOf('settings-external-agent-heading');
     if (ext) {
       panes.providers.appendChild(ext);
-      const seg = ui2SettingsSegProxy('set-external-agent', [
-        { value: '', label: 'Native', note: 'Intendant’s internal agent loop' },
-        { value: 'codex', label: 'Codex', note: 'Supervise OpenAI Codex as the backend' },
-        { value: 'claude-code', label: 'Claude Code', note: 'Supervise Claude Code as the backend' },
-        { value: 'kimi', label: 'Kimi Code', note: 'Supervise Moonshot AI Kimi Code as the backend' },
-        { value: 'pi', label: 'Pi', note: 'Supervise Pi RPC as the backend' },
-      ], 'Managed backend');
+      // The server's parity test checks the select against AgentBackend.
+      // Derive the visible buttons from it so a new agent can't go missing.
+      const choices = Array.from(document.getElementById('set-external-agent').options, option => ({
+        value: option.value,
+        label: option.value ? prettyAgentName(option.value) : 'Native',
+        note: option.value ? option.textContent : 'Intendant’s internal agent loop',
+      }));
+      const seg = ui2SettingsSegProxy('set-external-agent', choices, 'Managed backend');
       if (seg) {
         const carrier = document.getElementById('set-external-agent').closest('.settings-row');
         carrier.parentNode.insertBefore(seg, carrier);
       }
       ui2SettingsFoldRows(ext, 'Binaries & service tier', [
-        'set-codex-command', 'set-codex-managed-command', 'set-claude-command', 'set-kimi-command', 'set-pi-command', 'set-codex-service-tier',
+        'set-codex-command', 'set-codex-managed-command', 'set-claude-command', 'set-kimi-command', 'set-pi-command', 'set-agy-command', 'set-codex-service-tier',
       ]);
       const link = ui2SettingsEl('p', 'settings-note ui2-crosslink');
       link.innerHTML = 'Advanced live controls — sandbox, approval policy, allowed tools, and thread actions — are in <a href="#activity/control">Activity → Control</a>.';

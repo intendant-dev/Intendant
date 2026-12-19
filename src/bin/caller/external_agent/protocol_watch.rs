@@ -551,6 +551,37 @@ const PI_EXTENSION_UI_METHODS: &[&str] = &[
     "set_editor_text",
 ];
 
+// ACP v1, agy 1.6.1. Recognize even ignored notifications, but any request
+// outside the client's supported permission exchange is a compatibility error.
+const AGY_REQUESTS: &[&str] = &["session/request_permission"];
+const AGY_NOTIFICATIONS: &[&str] = &[
+    "session/update",
+    "auth/status_update",
+    "elicitation/complete",
+    "$/cancel_request",
+];
+const AGY_SESSION_UPDATES: &[&str] = &[
+    "user_message_chunk",
+    "agent_message_chunk",
+    "agent_thought_chunk",
+    "tool_call",
+    "tool_call_update",
+    "plan",
+    "plan_update",
+    "plan_removed",
+    "available_commands_update",
+    "current_mode_update",
+    "config_option_update",
+    "session_info_update",
+    "usage_update",
+    "notice",
+    "compaction_update",
+    "compaction_summary_chunk",
+    "subagent_update",
+    "session_message",
+    "session_message_chunk",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ProtocolSurface {
@@ -579,6 +610,10 @@ pub(crate) enum ProtocolSurface {
     PiResponseCommand,
     PiMessageDelta,
     PiExtensionUi,
+    AgyRootField,
+    AgyRequest,
+    AgyNotification,
+    AgySessionUpdate,
     MonitorCapacity,
 }
 
@@ -610,6 +645,10 @@ impl ProtocolSurface {
             Self::PiResponseCommand => "pi_response_command",
             Self::PiMessageDelta => "pi_message_delta",
             Self::PiExtensionUi => "pi_extension_ui",
+            Self::AgyRootField => "agy_root_field",
+            Self::AgyRequest => "agy_request",
+            Self::AgyNotification => "agy_notification",
+            Self::AgySessionUpdate => "agy_session_update",
             Self::MonitorCapacity => "monitor_capacity",
         }
     }
@@ -772,6 +811,7 @@ fn profile_key(profile: &str) -> &'static str {
         "vanilla" => "vanilla",
         "server-v1" => "server-v1",
         "rpc" => "rpc",
+        "acp" => "acp",
         "voice" => "voice",
         _ => "other",
     }
@@ -1461,6 +1501,97 @@ pub(crate) fn pi_findings(value: &serde_json::Value) -> Vec<ProtocolFinding> {
     findings
 }
 
+/// Observe only the ACP envelope and discriminators. Neither request IDs
+/// nor session data, tool parameters or error text enter the watch.
+pub(crate) fn agy_findings(value: &serde_json::Value) -> Vec<ProtocolFinding> {
+    use FindingSeverity::{Error, Warning};
+    use ProtocolSurface::{AgyNotification, AgyRequest, AgyRootField, AgySessionUpdate};
+
+    let Some(object) = value.as_object() else {
+        return vec![ProtocolFinding::kind_mismatch(
+            AgyRootField,
+            "root",
+            JsonValueKind::Object,
+            JsonValueKind::of(Some(value)),
+        )];
+    };
+    let mut findings = Vec::new();
+    if value["jsonrpc"] != "2.0" {
+        findings.push(ProtocolFinding::fixed(
+            AgyRootField,
+            "jsonrpc_unexpected_version",
+            Error,
+        ));
+    }
+    let id = object.get("id");
+    if id.is_some_and(|id| !id.is_string() && !id.is_i64() && !id.is_null()) {
+        findings.push(ProtocolFinding::fixed(AgyRootField, "invalid_id", Error));
+    }
+    let has_result = object.contains_key("result");
+    let has_error = object.contains_key("error");
+    let Some(method) = object.get("method") else {
+        if id.is_none() || has_result == has_error {
+            findings.push(ProtocolFinding::fixed(
+                AgyRootField,
+                "invalid_response",
+                Error,
+            ));
+        } else if has_error
+            && (!value["error"]["code"].is_i64() || !value["error"]["message"].is_string())
+        {
+            findings.push(ProtocolFinding::fixed(AgyRootField, "invalid_error", Error));
+        } else if value["result"]
+            .get("protocolVersion")
+            .is_some_and(|version| version != 1)
+        {
+            findings.push(ProtocolFinding::fixed(
+                AgyRootField,
+                "unsupported_acp_version",
+                Error,
+            ));
+        }
+        return findings;
+    };
+    if has_result || has_error {
+        findings.push(ProtocolFinding::fixed(
+            AgyRootField,
+            "method_with_response",
+            Error,
+        ));
+    }
+    let Some(method) = require_string(&mut findings, AgyRootField, "method", Some(method)) else {
+        return findings;
+    };
+    if id.is_some() {
+        unknown_if_not_in(&mut findings, AgyRequest, &method, AGY_REQUESTS, Error);
+    } else {
+        unknown_if_not_in(
+            &mut findings,
+            AgyNotification,
+            &method,
+            AGY_NOTIFICATIONS,
+            Warning,
+        );
+        if method == "session/update" {
+            if let Some(update) = require_string(
+                &mut findings,
+                AgySessionUpdate,
+                "params.update.sessionUpdate",
+                value["params"]["update"].get("sessionUpdate"),
+            ) {
+                unknown_if_not_in(
+                    &mut findings,
+                    AgySessionUpdate,
+                    &update,
+                    AGY_SESSION_UPDATES,
+                    Warning,
+                );
+            }
+        }
+    }
+    findings
+}
+
 pub(crate) fn codex_server_request_is_supported(method: &str) -> bool {
     CODEX_SUPPORTED_SERVER_REQUEST_METHODS.contains(&method)
 }
@@ -1478,7 +1609,7 @@ pub(crate) fn claude_reported_version(value: &serde_json::Value) -> Option<Strin
     ["/claudeCodeVersion", "/claude_code_version", "/version"]
         .into_iter()
         .find_map(|path| value.pointer(path).and_then(|v| v.as_str()))
-        .and_then(sanitize_claude_reported_version)
+        .and_then(numeric_reported_version)
 }
 
 pub(crate) fn codex_reported_version(initialize_result: &serde_json::Value) -> Option<String> {
@@ -1488,12 +1619,7 @@ pub(crate) fn codex_reported_version(initialize_result: &serde_json::Value) -> O
         .and_then(sanitize_codex_reported_version)
 }
 
-pub(crate) fn kimi_reported_version(raw: &str) -> Option<String> {
-    let value = raw.trim();
-    strict_version_token(value).then(|| value.to_string())
-}
-
-fn sanitize_claude_reported_version(raw: &str) -> Option<String> {
+fn numeric_reported_version(raw: &str) -> Option<String> {
     let value = raw.trim();
     strict_version_token(value).then(|| value.to_string())
 }
@@ -1595,11 +1721,13 @@ pub(crate) fn manifest_digest(backend: &AgentBackend) -> String {
     static CODEX_DIGEST: OnceLock<String> = OnceLock::new();
     static KIMI_DIGEST: OnceLock<String> = OnceLock::new();
     static PI_DIGEST: OnceLock<String> = OnceLock::new();
+    static AGY_DIGEST: OnceLock<String> = OnceLock::new();
     let cache = match backend {
         AgentBackend::ClaudeCode => &CLAUDE_DIGEST,
         AgentBackend::Codex => &CODEX_DIGEST,
         AgentBackend::Kimi => &KIMI_DIGEST,
         AgentBackend::Pi => &PI_DIGEST,
+        AgentBackend::Agy => &AGY_DIGEST,
     };
     cache
         .get_or_init(|| compute_manifest_digest(backend))
@@ -1641,6 +1769,11 @@ fn compute_manifest_digest(backend: &AgentBackend) -> String {
             ("response", PI_RESPONSE_COMMANDS),
             ("message_delta", PI_MESSAGE_DELTA_TYPES),
             ("extension_ui", PI_EXTENSION_UI_METHODS),
+        ],
+        AgentBackend::Agy => &[
+            ("request", AGY_REQUESTS),
+            ("notification", AGY_NOTIFICATIONS),
+            ("session_update", AGY_SESSION_UPDATES),
         ],
     };
     let mut material = format!(
@@ -1808,13 +1941,12 @@ impl ProtocolWatchHandle {
             return;
         }
         let reported_version = match &self.inner.store.backend {
-            AgentBackend::ClaudeCode => reported_version
+            AgentBackend::ClaudeCode | AgentBackend::Kimi | AgentBackend::Agy => reported_version
                 .as_deref()
-                .and_then(sanitize_claude_reported_version),
+                .and_then(numeric_reported_version),
             AgentBackend::Codex => reported_version
                 .as_deref()
                 .and_then(sanitize_codex_reported_version),
-            AgentBackend::Kimi => reported_version.as_deref().and_then(kimi_reported_version),
             // Pi's RPC handshake does not report a version. The executable
             // fingerprint still gives exact passive artifact identity.
             AgentBackend::Pi => None,
@@ -2591,6 +2723,56 @@ mod tests {
     }
 
     #[test]
+    fn agy_accepts_acp_handshake_responses_requests_and_updates() {
+        use serde_json::json;
+        for value in [
+            json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"version":"1.6.1"}}}),
+            json!({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required"}}),
+            json!({"jsonrpc":"2.0","id":"abc","method":"session/request_permission","params":{}}),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{
+                "sessionId":"s","update":{"sessionUpdate":"agent_message_chunk"}
+            }}),
+        ] {
+            assert!(agy_findings(&value).is_empty(), "{value}");
+        }
+        assert_eq!(profile_key("acp"), "acp");
+        assert_eq!(numeric_reported_version("1.6.1").as_deref(), Some("1.6.1"));
+    }
+
+    #[test]
+    fn agy_redacts_acp_methods_and_updates_and_flags_malformed_responses() {
+        use serde_json::json;
+        let request =
+            agy_findings(&json!({"jsonrpc":"2.0","id":"SENTINEL_ID","method":"SENTINEL_METHOD"}));
+        assert_eq!(request[0].surface, ProtocolSurface::AgyRequest);
+        assert_eq!(request[0].severity, FindingSeverity::Error);
+        let notification = agy_findings(&json!({"jsonrpc":"2.0","method":"SENTINEL_METHOD"}));
+        assert_eq!(notification[0].surface, ProtocolSurface::AgyNotification);
+        assert_eq!(notification[0].severity, FindingSeverity::Warning);
+        let mut update = json!({"jsonrpc":"2.0","method":"session/update","params":{
+            "update":{"sessionUpdate":"SENTINEL_UPDATE","content":"SENTINEL_TEXT"}
+        }});
+        let unknown = agy_findings(&update);
+        assert_eq!(unknown[0].surface, ProtocolSurface::AgySessionUpdate);
+        update["params"]["update"]["sessionUpdate"] = json!(["SENTINEL_KIND"]);
+        let malformed = agy_findings(&update);
+        assert_eq!(malformed[0].actual_kind, Some(JsonValueKind::Array));
+        let findings = [request, notification, unknown, malformed];
+        assert!(!serde_json::to_string(&findings)
+            .unwrap()
+            .contains("SENTINEL"));
+
+        for value in [
+            json!({"jsonrpc":"2.0","id":1}),
+            json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2}}),
+            json!({"jsonrpc":"2.0","id":1,"result":{},"error":{}}),
+            json!({"jsonrpc":"2.0","id":1,"error":{"code":"bad","message":"SENTINEL"}}),
+        ] {
+            assert_eq!(agy_findings(&value)[0].severity, FindingSeverity::Error);
+        }
+    }
+
+    #[test]
     fn codex_rejects_non_u64_numeric_request_ids_as_shape_drift() {
         for id in [serde_json::json!(-1), serde_json::json!(1.5)] {
             let findings = codex_findings(&serde_json::json!({
@@ -3152,9 +3334,12 @@ mod tests {
             "version": "SECRET 12.34",
         }))
         .is_none());
-        assert_eq!(kimi_reported_version(" 0.27.0 ").as_deref(), Some("0.27.0"));
-        assert!(kimi_reported_version("kimi 0.27.0").is_none());
-        assert!(kimi_reported_version("secret\n0.27.0").is_none());
+        assert_eq!(
+            numeric_reported_version(" 0.27.0 ").as_deref(),
+            Some("0.27.0")
+        );
+        assert!(numeric_reported_version("kimi 0.27.0").is_none());
+        assert!(numeric_reported_version("secret\n0.27.0").is_none());
     }
 
     #[test]

@@ -84,7 +84,7 @@ pub struct ExperimentalConfig {
     /// task with a fast vision model that either completes it on the
     /// display or escalates to the main agent. Vaulted because the extra
     /// hop adds latency to every task, and under subscription-based
-    /// external agents (Codex, Claude Code, Kimi Code, Pi) it drags in an API-key model
+    /// external agents it drags in an API-key model
     /// the deployment otherwise doesn't need. Frame-grounded dashboard
     /// dispatches (the user points at a display and issues a task) are
     /// NOT behind this flag — they are an explicit CU request, and the
@@ -259,6 +259,9 @@ pub struct ExternalAgentConfig {
     /// Pi coding-agent settings.
     #[serde(default)]
     pub pi: PiConfig,
+    /// Google Antigravity CLI settings.
+    #[serde(default)]
+    pub agy: AgyConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -930,6 +933,37 @@ impl Default for KimiConfig {
             kimi_fork_rollback_turns: None,
             kimi_fork_expected_horizon: None,
         }
+    }
+}
+
+/// Configuration for Antigravity's Agent Client Protocol server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgyConfig {
+    /// Executable name or path, without the `acp` subcommand.
+    pub command: String,
+    /// ACP model ID. Unset delegates to Antigravity.
+    pub model: Option<String>,
+    /// Request Antigravity's terminal sandbox with `agy acp --sandbox`.
+    pub sandbox: bool,
+}
+
+impl Default for AgyConfig {
+    fn default() -> Self {
+        Self {
+            command: "agy".to_string(),
+            model: None,
+            sandbox: false,
+        }
+    }
+}
+
+impl AgyConfig {
+    pub fn model_id(&self) -> Option<&str> {
+        self.model
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
     }
 }
 
@@ -3199,6 +3233,9 @@ context_window = 200000
         assert!(config.agent.pi.model.is_none());
         assert!(config.agent.pi.thinking.is_none());
         assert!(config.agent.pi.allowed_tools.is_none());
+        assert_eq!(config.agent.agy.command, "agy");
+        assert!(config.agent.agy.model.is_none());
+        assert!(!config.agent.agy.sandbox);
     }
 
     #[test]
@@ -3233,6 +3270,11 @@ command = "/usr/local/bin/pi"
 model = "openai-codex/gpt-5.6-codex"
 thinking = "HIGH"
 allowed_tools = ["read", "bash", "read"]
+
+[agent.agy]
+command = "/usr/local/bin/agy"
+model = "  acp-model  "
+sandbox = true
 "#;
         let config: ProjectConfig = toml::from_str(toml_str).unwrap();
         assert_eq!(config.agent.default_backend.as_deref(), Some("codex"));
@@ -3268,6 +3310,9 @@ allowed_tools = ["read", "bash", "read"]
         );
         assert!(config.agent.kimi.plan_mode);
         assert!(config.agent.kimi.swarm_mode);
+        assert_eq!(config.agent.agy.command, "/usr/local/bin/agy");
+        assert_eq!(config.agent.agy.model_id(), Some("acp-model"));
+        assert!(config.agent.agy.sandbox);
         assert_eq!(config.agent.pi.command, "/usr/local/bin/pi");
         assert_eq!(
             config.agent.pi.model.as_deref(),
@@ -3311,6 +3356,9 @@ default_backend = "codex"
         assert!(config.agent.pi.model.is_none());
         assert!(config.agent.pi.thinking.is_none());
         assert!(config.agent.pi.allowed_tools.is_none());
+        assert_eq!(config.agent.agy.command, "agy");
+        assert!(config.agent.agy.model.is_none());
+        assert!(!config.agent.agy.sandbox);
     }
 
     #[test]

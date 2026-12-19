@@ -230,12 +230,13 @@ function collectSessionsListMatches(sessions, options, ctx) {
     // Cheap filters first; sessionConfigMetadata (object merges per row)
     // only runs for rows that survive them.
     if (!sessionMatchesProjectFilter(s, projectFilter)) continue;
-    if (!sessionMatchesSourceFilter(source, sourceFilter)) continue;
+    const agent = sessionAgentId(s);
+    if (!sessionMatchesSourceFilter(agent, sourceFilter)) continue;
     if (!sessionMatchesStatusFilter(displayStatus, statusFilter)) continue;
     // Union with the message lane (flagged): a row whose messages match
     // stays visible even when the metadata haystack misses the query.
     const msgHit = ctx.msgSearch ? sessionMessageSearchHitFor(source, s.session_id) : null;
-    if (!sessionMatchesSearch(s, query, displayStatus, source, shortId, isCurrent) && !msgHit) continue;
+    if (!sessionMatchesSearch(s, query, displayStatus, agent, shortId, isCurrent) && !msgHit) continue;
     const logHit = ctx.deepSearchOnly ? sessionDeepSearchHit(s, source) : null;
     if (ctx.deepSearchActive && !logHit) continue;
     if (ctx.hideSubagents && sessionRelationshipKindForRow(s) === 'subagent') {
@@ -700,23 +701,13 @@ function buildSessionCard(m, derived, ctx) {
   top.appendChild(statusEl);
 
   const sourceEl = document.createElement('span');
-  sourceEl.className = 'ui-badge sc-source' + (isExternal ? '' : ' local');
-  sourceEl.textContent = isExternal
-    ? (
-      s.source_label ||
-      s.sourceLabel ||
-      s.backend_source_label ||
-      s.backendSourceLabel ||
-      prettyAgentName(source) ||
-      source
-    )
-    : (s.source_label || s.sourceLabel || 'Intendant');
+  const agent = sessionAgentId(s);
+  sourceEl.className = 'ui-badge sc-source' + (agent === 'intendant' ? ' local' : '');
+  sourceEl.textContent = sessionAgentLabel(s);
   if (!isExternal && hasExternalBackend && backendSource && backendSource !== 'intendant') {
     sourceEl.title = `${prettyAgentName(backendSource) || backendSource} backend`;
   }
-  // Badge tint is CSS-keyed off the normalized source id (native=iris,
-  // codex=neutral, claude-code=amber, kimi=sky; Pi uses the external default).
-  sourceEl.dataset.src = source;
+  sourceEl.dataset.src = agent;
   top.appendChild(sourceEl);
 
   if (rowIsPartial) {

@@ -812,7 +812,37 @@ pub(crate) async fn create_external_agent(
         (None, None)
     };
 
-    let dns_credential_store = Some(crate::access::backend::select_backend().cert_dir());
+    // Keep process custody, MCP identity and resume behavior identical across
+    // adapters. Only backend-specific launch options vary below.
+    let base = AgentConfig {
+        model: None,
+        working_dir: project.root.clone(),
+        request_trace_dir: None,
+        request_trace_temporary: false,
+        context_archive: "off".to_string(),
+        approval_policy: "on-request".to_string(),
+        sandbox: String::new(),
+        reasoning_effort: None,
+        service_tier: None,
+        web_search: false,
+        network_access: false,
+        writable_roots: Vec::new(),
+        codex_managed_context: false,
+        web_port,
+        mcp_auth_token,
+        dns_credential_env: crate::credential_leases::configured_dns_credential_child_scrub(),
+        dns_credential_store: Some(crate::access::backend::select_backend().cert_dir()),
+        mcp_session_id: mcp_session_id.clone(),
+        resume_session: resume_session.clone(),
+        fork_resume,
+        fork_from_rollout_path: None,
+        fork_cut: None,
+        kimi_fork_rollback_turns: None,
+        kimi_fork_expected_horizon: None,
+        kimi_allowed_tools: None,
+        codex_home: None,
+        protocol_watch: None,
+    };
     let (mut agent, config): (Box<dyn external_agent::ExternalAgent>, AgentConfig) = match backend {
         AgentBackend::Codex => {
             let cfg = &project.config.agent.codex;
@@ -860,7 +890,6 @@ pub(crate) async fn create_external_agent(
             ));
             let config = AgentConfig {
                 model: cfg.model.clone(),
-                working_dir: project.root.clone(),
                 request_trace_dir,
                 request_trace_temporary,
                 context_archive,
@@ -873,21 +902,11 @@ pub(crate) async fn create_external_agent(
                 network_access: cfg.network_access,
                 writable_roots: cfg.writable_roots.clone(),
                 codex_managed_context,
-                web_port,
-                mcp_auth_token: mcp_auth_token.clone(),
-                dns_credential_env: crate::credential_leases::configured_dns_credential_child_scrub(
-                ),
-                dns_credential_store: dns_credential_store.clone(),
-                mcp_session_id: mcp_session_id.clone(),
-                resume_session: resume_session.clone(),
-                fork_resume,
                 fork_from_rollout_path: codex_fork_rollout_path.clone(),
                 fork_cut: codex_fork_cut.clone(),
-                kimi_fork_rollback_turns: None,
-                kimi_fork_expected_horizon: None,
-                kimi_allowed_tools: None,
                 codex_home,
                 protocol_watch,
+                ..base
             };
             (agent, config)
         }
@@ -913,33 +932,9 @@ pub(crate) async fn create_external_agent(
             );
             let config = AgentConfig {
                 model: cfg.model.clone(),
-                working_dir: project.root.clone(),
-                request_trace_dir: None,
-                request_trace_temporary: false,
-                context_archive: "off".to_string(),
                 approval_policy: cfg.permission_mode.clone(),
-                sandbox: String::new(),
-                reasoning_effort: None,
-                service_tier: None,
-                web_search: false,
-                network_access: false,
-                writable_roots: Vec::new(),
-                codex_managed_context: false,
-                web_port,
-                mcp_auth_token: mcp_auth_token.clone(),
-                dns_credential_env: crate::credential_leases::configured_dns_credential_child_scrub(
-                ),
-                dns_credential_store,
-                mcp_session_id: mcp_session_id.clone(),
-                resume_session: resume_session.clone(),
-                fork_resume,
-                fork_from_rollout_path: None,
-                fork_cut: None,
-                kimi_fork_rollback_turns: None,
-                kimi_fork_expected_horizon: None,
-                kimi_allowed_tools: None,
-                codex_home: None,
                 protocol_watch,
+                ..base
             };
             (agent, config)
         }
@@ -966,33 +961,13 @@ pub(crate) async fn create_external_agent(
             ));
             let config = AgentConfig {
                 model: cfg.model.clone(),
-                working_dir: project.root.clone(),
-                request_trace_dir: None,
-                request_trace_temporary: false,
-                context_archive: "off".to_string(),
                 approval_policy: project::normalize_kimi_permission_mode(&cfg.permission_mode),
-                sandbox: String::new(),
                 reasoning_effort: project::normalize_kimi_thinking(cfg.thinking.as_deref()),
-                service_tier: None,
-                web_search: false,
-                network_access: false,
-                writable_roots: Vec::new(),
-                codex_managed_context: false,
-                web_port,
-                mcp_auth_token: mcp_auth_token.clone(),
-                dns_credential_env: crate::credential_leases::configured_dns_credential_child_scrub(
-                ),
-                dns_credential_store,
-                mcp_session_id: mcp_session_id.clone(),
-                resume_session: resume_session.clone(),
-                fork_resume,
-                fork_from_rollout_path: None,
-                fork_cut: None,
                 kimi_fork_rollback_turns: cfg.kimi_fork_rollback_turns,
                 kimi_fork_expected_horizon: cfg.kimi_fork_expected_horizon.clone(),
                 kimi_allowed_tools: cfg.allowed_tools.clone(),
-                codex_home: None,
                 protocol_watch,
+                ..base
             };
             (agent, config)
         }
@@ -1020,33 +995,27 @@ pub(crate) async fn create_external_agent(
             ));
             let config = AgentConfig {
                 model: cfg.model.clone(),
-                working_dir: project.root.clone(),
-                request_trace_dir: None,
-                request_trace_temporary: false,
-                context_archive: "off".to_string(),
-                approval_policy: "on-request".to_string(),
-                sandbox: String::new(),
                 reasoning_effort: thinking,
-                service_tier: None,
-                web_search: false,
-                network_access: false,
-                writable_roots: Vec::new(),
-                codex_managed_context: false,
-                web_port,
-                mcp_auth_token: mcp_auth_token.clone(),
-                dns_credential_env: crate::credential_leases::configured_dns_credential_child_scrub(
-                ),
-                dns_credential_store,
-                mcp_session_id: mcp_session_id.clone(),
-                resume_session: resume_session.clone(),
-                fork_resume,
-                fork_from_rollout_path: None,
-                fork_cut: None,
-                kimi_fork_rollback_turns: None,
-                kimi_fork_expected_horizon: None,
-                kimi_allowed_tools: None,
-                codex_home: None,
                 protocol_watch,
+                ..base
+            };
+            (agent, config)
+        }
+        AgentBackend::Agy => {
+            let cfg = &project.config.agent.agy;
+            let agent = Box::new(external_agent::agy::AgyAgent::new(
+                cfg.command.clone(),
+                cfg.sandbox,
+            ));
+            let config = AgentConfig {
+                model: cfg.model_id().map(str::to_owned),
+                protocol_watch: external_agent::protocol_watch::ProtocolWatchHandle::new_in(
+                    crate::platform::intendant_home(),
+                    AgentBackend::Agy,
+                    "acp",
+                    &cfg.command,
+                ),
+                ..base
             };
             (agent, config)
         }
@@ -2037,8 +2006,11 @@ pub(crate) fn note_backend_auth_failure(
     let display_name = backend
         .map(|backend| backend.to_string())
         .unwrap_or_else(|| display_name.to_string());
-    let copy =
-        crate::external_agent::backend_auth_failure_copy(&display_name, credential_file_missing);
+    let copy = if backend == Some(&crate::external_agent::AgentBackend::Agy) {
+        crate::external_agent::agy::LOGIN_HINT.to_string()
+    } else {
+        crate::external_agent::backend_auth_failure_copy(&display_name, credential_file_missing)
+    };
     *noticed = Some(copy.clone());
     slog(session_log, |l| l.error(&copy));
     bus.send(AppEvent::LogEntry {

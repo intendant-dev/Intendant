@@ -2276,7 +2276,7 @@ pub(crate) static ROUTES: &[Route] = &[
         PeerOperation::SessionInspect,
         BodyPolicy::None,
         RouteHandlerId::ExternalAgents,
-        "Detected external coding agents (codex, claude, kimi, pi)",
+        "Detected external coding agents",
     )
     .with_tunnel(tunnel_method("api_external_agents")),
     // Propose installing one backend's CLI on this machine. PROPOSES only:

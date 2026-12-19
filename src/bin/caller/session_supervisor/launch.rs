@@ -294,7 +294,7 @@ impl SessionSupervisor {
             .as_ref()
             .map(|meta| PathBuf::from(&meta.path))
             .unwrap_or(project_root);
-        let project = match Project::from_root(project_root) {
+        let mut project = match Project::from_root(project_root) {
             Ok(project) => project,
             Err(e) => {
                 self.loop_error(format!("Project load failed: {}", e));
@@ -366,16 +366,8 @@ impl SessionSupervisor {
             SessionAgentSelection::Internal => None,
             SessionAgentSelection::External(backend) => Some(backend),
         };
-        let mut project = match self
-            .project_with_runtime_config(project.root.clone(), backend.as_ref())
-            .await
-        {
-            Ok(project) => project,
-            Err(e) => {
-                self.loop_error(format!("Project load failed: {}", e));
-                return None;
-            }
-        };
+        self.apply_runtime_config(&mut project, backend.as_ref())
+            .await;
         let agent_command = normalize_session_agent_command(agent_command.as_deref());
         if let Some(command) = agent_command {
             let Some(ref backend) = backend else {
@@ -876,6 +868,37 @@ impl SessionSupervisor {
         }
     }
 
+    // Idle readoption and resume-with-task both use the effective overlay,
+    // with inherited dials already stripped for forks. Approval checks use
+    // the live wrapper id, which may differ from the backend's resume token.
+    async fn restore_external_session_config(
+        &self,
+        session_id: &str,
+        log_dir: &Path,
+        config: &crate::session_config::SessionAgentConfig,
+    ) {
+        let _ = crate::session_config::write_log_dir_config(log_dir, config);
+        if let Some(dial) = config.dial.as_ref() {
+            self.reattach_session_dial(session_id, dial).await;
+        }
+    }
+
+    async fn reattach_session_dial(&self, session_id: &str, dial: &crate::autonomy::DialConfig) {
+        if dial.is_empty() {
+            return;
+        }
+        self.config
+            .autonomy
+            .write()
+            .await
+            .set_session_dial(session_id, dial.clone());
+        self.info(&format!(
+            "Session {} re-attached its dial override ({})",
+            short_session(session_id),
+            crate::autonomy::describe_dial(dial)
+        ));
+    }
+
     /// Re-attach a session's durable dial override (Track AD S1) from its
     /// log-dir overlay onto the live autonomy state — the resume /
     /// boot-readopt half of the override layer's durability. Fail-closed
@@ -884,18 +907,7 @@ impl SessionSupervisor {
     /// guessed override.
     pub(crate) async fn attach_session_dial_from_log_dir(&self, session_id: &str, log_dir: &Path) {
         match crate::session_config::read_log_dir_dial(log_dir) {
-            Ok(Some(dial)) => {
-                self.config
-                    .autonomy
-                    .write()
-                    .await
-                    .set_session_dial(session_id, dial.clone());
-                self.info(&format!(
-                    "Session {} re-attached its dial override ({})",
-                    short_session(session_id),
-                    crate::autonomy::describe_dial(&dial)
-                ));
-            }
+            Ok(Some(dial)) => self.reattach_session_dial(session_id, &dial).await,
             Ok(None) => {}
             Err(e) => {
                 self.warn(&format!(
@@ -928,7 +940,6 @@ impl SessionSupervisor {
         // from: it always materializes as a fresh wrapper session that keeps
         // the requested resume token verbatim.
         let force_new = force_new || fork;
-        let source_norm = source.trim().to_lowercase();
         let resume_task = task.and_then(|task| {
             let trimmed = task.trim();
             if trimmed.is_empty() {
@@ -937,10 +948,15 @@ impl SessionSupervisor {
                 Some(trimmed.to_string())
             }
         });
-        let external_backend = if source_norm == "intendant" {
+        let external_backend = if source.trim().eq_ignore_ascii_case("intendant") {
             None
         } else {
-            match external_agent::AgentBackend::from_str_loose(&source_norm) {
+            match external_agent::AgentBackend::from_str_loose(source.trim()) {
+                Some(external_agent::AgentBackend::Agy) if fork => {
+                    // Never resume the parent in place of a requested fork.
+                    self.loop_error("Antigravity session forks are not supported".to_string());
+                    return;
+                }
                 Some(backend) => Some(backend),
                 None => {
                     self.loop_error(format!("Unsupported session source: {}", source));
@@ -948,6 +964,12 @@ impl SessionSupervisor {
                 }
             }
         };
+        // Aliases must use the same lineage gates and live wrapper as the
+        // canonical name, including during automated reattachment.
+        let source_norm = external_backend
+            .as_ref()
+            .map_or("intendant", external_agent::AgentBackend::as_short_str)
+            .to_string();
         let is_external = external_backend.is_some();
         let requested_resume_token = resume_id.unwrap_or_else(|| session_id.clone());
         if self
@@ -1279,8 +1301,13 @@ impl SessionSupervisor {
                     }
                 }
                 let (ready_tx, ready_rx) = oneshot::channel();
-                let log_dir =
-                    external_resume_log_dir_in_home(&self.logs_home(), &session_id, force_new);
+                let log_dir = external_resume_log_dir_in_home(
+                    &self.logs_home(),
+                    &source_norm,
+                    &session_id,
+                    &resume_token,
+                    force_new,
+                );
                 let session_log = match session_log::SessionLog::open(log_dir.clone()) {
                     Ok(log) => Arc::new(Mutex::new(log)),
                     Err(e) => {
@@ -1339,8 +1366,13 @@ impl SessionSupervisor {
                     fork,
                 );
                 self.register_git_vitals(&session_id, &project.root);
+                let intendant_session_id = session_log
+                    .lock()
+                    .map(|log| log.session_id().to_string())
+                    .unwrap_or_else(|_| path_file_name(&log_dir));
                 if let Some(config) = effective_session_agent_config.as_ref() {
-                    let _ = crate::session_config::write_log_dir_config(&log_dir, config);
+                    self.restore_external_session_config(&intendant_session_id, &log_dir, config)
+                        .await;
                 }
                 let codex_service_tier = effective_session_agent_config
                     .as_ref()
@@ -1360,30 +1392,6 @@ impl SessionSupervisor {
                     &resume_token,
                     effective_session_agent_config.as_ref(),
                 );
-                let intendant_session_id = session_log
-                    .lock()
-                    .map(|log| log.session_id().to_string())
-                    .unwrap_or_else(|_| path_file_name(&log_dir));
-                // External resume re-attaches the durable dial from the
-                // effective config (persisted overlay merged at
-                // `load_for_resume`; forks stripped it above) onto the live
-                // wrapper's identity — the boot-readopt lane rides this.
-                if let Some(dial) = effective_session_agent_config
-                    .as_ref()
-                    .and_then(|config| config.dial.clone())
-                    .filter(|dial| !dial.is_empty())
-                {
-                    self.config
-                        .autonomy
-                        .write()
-                        .await
-                        .set_session_dial(&intendant_session_id, dial.clone());
-                    self.info(&format!(
-                        "Session {} re-attached its dial override ({})",
-                        short_session(&intendant_session_id),
-                        crate::autonomy::describe_dial(&dial)
-                    ));
-                }
                 self.activate_shared_session(session_log.clone()).await;
                 self.spawn_agent_session(
                     intendant_session_id,
@@ -1446,7 +1454,13 @@ impl SessionSupervisor {
                 }
             }
         } else {
-            external_resume_log_dir_in_home(&self.logs_home(), &session_id, force_new)
+            external_resume_log_dir_in_home(
+                &self.logs_home(),
+                &source_norm,
+                &session_id,
+                &resume_token,
+                force_new,
+            )
         };
         let session_log = match session_log::SessionLog::open(log_dir.clone()) {
             Ok(log) => Arc::new(Mutex::new(log)),
@@ -1518,7 +1532,8 @@ impl SessionSupervisor {
             &project.root,
         );
         if let Some(config) = effective_session_agent_config.as_ref() {
-            let _ = crate::session_config::write_log_dir_config(&log_dir, config);
+            self.restore_external_session_config(&intendant_session_id, &log_dir, config)
+                .await;
         }
         let codex_service_tier = effective_session_agent_config
             .as_ref()
@@ -2274,14 +2289,50 @@ pub(crate) fn native_session_meta_project_root(session_id: &str) -> Option<PathB
     meta.project_root.map(PathBuf::from)
 }
 
+/// Agy's transcript lives in the Intendant wrapper. When addressed by
+/// native ACP id, reopen only its active, verified wrapper. An index entry
+/// alone must never authorize writes to another conversation or log root.
+fn indexed_agy_wrapper_dir(home: &Path, resume_token: &str) -> Option<PathBuf> {
+    let wrapper = crate::external_wrapper_index::active_wrapper_for(home, "agy", resume_token)?;
+    if wrapper.state != crate::external_wrapper_index::WrapperState::Active
+        || wrapper.updated_at_secs == 0
+    {
+        return None;
+    }
+    let dir = crate::session_names::intendant_session_dir_from_slash_path(home, &wrapper.log_path)?;
+    if dir.file_name()?.to_str()? != wrapper.intendant_session_id {
+        return None;
+    }
+    recorded_identity_pairs_for_dir(&dir, &wrapper.intendant_session_id)
+        .first()
+        .is_some_and(|(source, id)| source == "agy" && id == resume_token)
+        .then_some(dir)
+}
+
 pub(crate) fn external_resume_log_dir_in_home(
     home: &Path,
+    source: &str,
     session_id: &str,
+    resume_token: &str,
     force_new: bool,
 ) -> PathBuf {
     if !force_new {
-        if let Some(dir) = session_log::SessionLog::find_session_by_id_in_home(home, session_id) {
-            return dir;
+        let existing = if source == "agy" && session_id.trim() == resume_token {
+            indexed_agy_wrapper_dir(home, resume_token)
+        } else {
+            session_log::SessionLog::find_session_by_id_in_home(home, session_id)
+        };
+        if let Some(dir) = existing {
+            // Never append an ACP transcript to an arbitrary log supplied
+            // alongside an unrelated native ID by a control client.
+            if source != "agy"
+                || session_id.trim() == resume_token
+                || recorded_identity_pairs_for_dir(&dir, session_id)
+                    .first()
+                    .is_some_and(|(backend, id)| backend == "agy" && id == resume_token)
+            {
+                return dir;
+            }
         }
     }
     session_log::SessionLog::resolve_path_in_home(home, None)
@@ -2424,7 +2475,7 @@ pub(crate) fn recorded_backend_conversations_in_home_with_dir(
         }
         out.push((source.to_string(), backend_id.to_string()));
     };
-    for backend in EXTERNAL_BACKENDS {
+    for backend in external_agent::AgentBackend::ALL {
         push(backend.as_short_str(), session_id);
     }
     if let Some(log_dir) = log_dir {
@@ -2433,7 +2484,7 @@ pub(crate) fn recorded_backend_conversations_in_home_with_dir(
         }
     }
     let records = crate::external_wrapper_index::wrapper_records_for_wrapper_id(home, session_id);
-    for backend in EXTERNAL_BACKENDS {
+    for backend in external_agent::AgentBackend::ALL {
         let source = backend.as_short_str();
         for record in records.iter().filter(|record| record.source == source) {
             push(&record.source, &record.backend_session_id);
@@ -2528,14 +2579,6 @@ fn recorded_identity_pairs_for_dir(log_dir: &Path, session_id: &str) -> Vec<(Str
     }
     pairs
 }
-
-/// The three supervisable external backends (no ALL constant exists on
-/// the enum; keep in sync with `AgentBackend`).
-pub(crate) const EXTERNAL_BACKENDS: [external_agent::AgentBackend; 3] = [
-    external_agent::AgentBackend::Codex,
-    external_agent::AgentBackend::ClaudeCode,
-    external_agent::AgentBackend::Kimi,
-];
 
 pub(crate) fn session_log_dir_for_id_in_home(home: &Path, session_id: &str) -> Option<PathBuf> {
     let session_id = session_id.trim();
@@ -2765,6 +2808,9 @@ pub(crate) fn resumed_transcript_cwd(
             .work_dir
             .map(PathBuf::from)
         }
+        // ACP resumes with the wrapper's saved project root. Antigravity
+        // does not supply a local transcript for the offline cwd probe.
+        external_agent::AgentBackend::Agy => None,
         external_agent::AgentBackend::Pi => {
             crate::web_gateway::session_catalog::pi_history::find_pi_session_from_home(home, token)?
                 .cwd
@@ -2888,6 +2934,9 @@ mod tests {
 
         // An id with no records at all yields only the id-form entries.
         let bare = recorded_backend_conversations_in_home(home.path(), "sess-native");
+        for source in ["agy", "pi"] {
+            assert!(bare.iter().any(|(candidate, _)| candidate == source));
+        }
         assert!(bare
             .iter()
             .all(|(_, backend_id)| backend_id.as_str() == "sess-native"));
@@ -3054,9 +3103,93 @@ mod tests {
 
         // Path-form resume ids resolve only inside the logs root (the
         // resolver canonicalizes, so compare canonicalized).
-        let resolved =
-            external_resume_log_dir_in_home(home.path(), wrapper_dir.to_str().unwrap(), false);
+        let resolved = external_resume_log_dir_in_home(
+            home.path(),
+            "codex",
+            wrapper_dir.to_str().unwrap(),
+            "thread",
+            false,
+        );
         assert_eq!(resolved, std::fs::canonicalize(&wrapper_dir).unwrap());
+    }
+
+    #[test]
+    fn agy_native_resume_only_reuses_an_active_matching_wrapper() {
+        let home = tempfile::tempdir().unwrap();
+        let wrapper = "ef0118f4-5124-42ae-9433-665e374db5f8";
+        let thread = "019ea99e-af1d-7c23-a57a-55a89c77f915";
+        write_external_wrapper_identity(home.path(), wrapper, "agy", thread);
+        let dir = home
+            .path()
+            .join(".intendant/logs")
+            .join(wrapper)
+            .canonicalize()
+            .unwrap();
+        let resolve = |force_new| {
+            external_resume_log_dir_in_home(home.path(), "agy", thread, thread, force_new)
+        };
+        assert_eq!(resolve(false), dir);
+        assert_ne!(resolve(true), dir);
+        let by_wrapper =
+            |id| external_resume_log_dir_in_home(home.path(), "agy", wrapper, id, false);
+        assert_eq!(by_wrapper(thread), dir);
+        assert_ne!(by_wrapper("unrelated"), dir);
+
+        // Stale index rows can outlive a wrapper's change of identity.
+        let replacement = "019ea99e-af1d-7c23-a57a-55a89c77f916";
+        write_external_wrapper_identity(home.path(), wrapper, "agy", replacement);
+        assert_ne!(resolve(false), dir);
+        assert_eq!(indexed_agy_wrapper_dir(home.path(), replacement), Some(dir));
+    }
+
+    #[tokio::test]
+    async fn agy_resume_with_task_reattaches_dial_on_original_wrapper() {
+        let project = tempfile::tempdir().unwrap();
+        let supervisor = test_supervisor(project.path().to_owned(), EventBus::new());
+        let wrapper = "4042b3aa-2442-480c-b30f-843d84d0d126";
+        let thread = "019ea99e-af1d-7c23-a57a-55a89c77f917";
+        write_external_wrapper_identity(&supervisor.logs_home(), wrapper, "agy", thread);
+        let dial = crate::autonomy::DialConfig {
+            autonomy: Some(crate::autonomy::AutonomyLevel::Low),
+            ..Default::default()
+        };
+        crate::session_config::write_log_dir_config(
+            &supervisor.logs_home().join(".intendant/logs").join(wrapper),
+            &crate::session_config::SessionAgentConfig {
+                source: Some("agy".into()),
+                dial: Some(dial.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        supervisor
+            .resume_session(
+                "agy".into(),
+                thread.into(),
+                None,
+                None,
+                Some("continue".into()),
+                Some(true),
+                Vec::new(),
+                false,
+                None,
+                LaunchOverrides {
+                    agent_command: Some(
+                        project
+                            .path()
+                            .join("missing-agy")
+                            .to_string_lossy()
+                            .into_owned(),
+                    ),
+                    ..Default::default()
+                },
+                false,
+                false,
+            )
+            .await;
+        let autonomy = supervisor.config.autonomy.read().await;
+        assert_eq!(autonomy.session_dial(Some(wrapper)), Some(&dial));
+        assert!(autonomy.session_dial(Some(thread)).is_none());
     }
 
     #[test]
@@ -3483,6 +3616,67 @@ mod tests {
             .expect("resume task should route to the live backend session");
         assert_eq!(msg.text, "continue after restart");
         assert_eq!(msg.target_session_id.as_deref(), Some(live_backend_id));
+    }
+
+    #[tokio::test]
+    async fn agy_alias_resumes_live_conversation_by_wrapper_and_refuses_a_fork() {
+        let project = tempfile::tempdir().unwrap();
+        let bus = EventBus::new();
+        let supervisor = test_supervisor(project.path().to_owned(), bus.clone());
+        let wrapper = "6036429e-54f9-4f93-b74d-04c060c79054";
+        let conversation = "019ea99e-af1d-7c23-a57a-55a89c77f90b";
+        write_external_wrapper_identity(&supervisor.logs_home(), wrapper, "agy", conversation);
+        assert_eq!(
+            supervisor
+                .external_lineage_backend_id("agy", wrapper, wrapper)
+                .as_deref(),
+            Some(conversation)
+        );
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut session = managed_session(conversation, "agy");
+        session.project_root = project.path().to_owned();
+        session.session_dir = supervisor.logs_home().join(".intendant/logs").join(wrapper);
+        session.follow_up_tx = tx;
+        supervisor
+            .state
+            .lock()
+            .await
+            .sessions
+            .insert(conversation.into(), session);
+
+        let mut events = bus.subscribe();
+        for fork in [true, false] {
+            supervisor
+                .resume_session(
+                    "Antigravity".into(),
+                    wrapper.into(),
+                    None,
+                    None,
+                    Some("continue".into()),
+                    None,
+                    Vec::new(),
+                    fork,
+                    None,
+                    LaunchOverrides {
+                        agent_command: Some("intendant-test-absent-agy".into()),
+                        ..Default::default()
+                    },
+                    false,
+                    false,
+                )
+                .await;
+            if fork {
+                assert!(matches!(events.try_recv(), Ok(AppEvent::LoopError(message))
+                    if message.contains("forks are not supported")));
+                assert!(rx.is_empty());
+            }
+        }
+        let message = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(message.target_session_id.as_deref(), Some(conversation));
+        assert_eq!(supervisor.state.lock().await.sessions.len(), 1);
     }
 
     #[test]

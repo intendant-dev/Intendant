@@ -372,7 +372,7 @@ struct CliFlags {
     /// --record-display <ID>: Record an existing X11 display (repeatable).
     record_displays: Vec<u32>,
 
-    /// --agent <BACKEND>: Use external agent backend (codex, claude-code, kimi, pi).
+    /// --agent <BACKEND>: Use external agent backend (codex, claude-code, kimi, pi, agy).
     agent_backend: Option<external_agent::AgentBackend>,
 
     /// --no-web: Disable web gateway (on by default).
@@ -513,7 +513,9 @@ fn print_help() {
     println!(
         "    --record-display <ID> Record an existing X11 display (e.g. 50 for :50, repeatable)"
     );
-    println!("    --agent <BACKEND>     Use external agent backend (codex, claude-code, kimi, pi)");
+    println!(
+        "    --agent <BACKEND>     Use external agent backend (codex, claude-code, kimi, pi, agy)"
+    );
     println!("    --advertise-url <URL> WebSocket URL to advertise to peers in this daemon's");
     println!("                          Agent Card (repeatable, preference order). Overrides");
     println!("                          [server.advertise] in intendant.toml when given.");
@@ -883,7 +885,7 @@ fn parse_cli_flags_outcome(args: Vec<String>) -> Result<CliParseOutcome, CallerE
                     let backend = external_agent::AgentBackend::from_str_loose(&args[i + 1])
                         .ok_or_else(|| {
                             CallerError::Config(format!(
-                                "Unknown agent backend: '{}'. Valid options: codex, claude-code, kimi, pi",
+                                "Unknown agent backend: '{}'. Valid options: codex, claude-code, kimi, pi, agy",
                                 args[i + 1]
                             ))
                         })?;
@@ -1536,7 +1538,7 @@ async fn start_external_display_recordings(
 ///
 /// External-agent approvals deliberately do NOT route here: their
 /// "Approve all" is Intendant-enforced per external session
-/// (`approve_all_session` in the agent event loop) — the same
+/// (`DrainApprovalGrants` in the agent event loop) — the same
 /// one-session blast radius this arm now gives native cards.
 async fn apply_user_approval(
     response: event::ApprovalResponse,
@@ -4502,7 +4504,7 @@ async fn normal_main() -> Result<(), CallerError> {
             } else {
                 eprintln!(
                     "Note: starting without a model provider — the built-in agent stays off until an API key is configured. \
-                     External agents signed in with their own accounts (Claude Code, Codex, Kimi Code, Pi) still work, \
+                     External agents signed in with their own accounts (Claude Code, Codex, Kimi Code, Pi, Antigravity) still work, \
                      as do the dashboard, display control, and session browsing.",
                 );
             }

@@ -11,7 +11,7 @@ fn delegate_backend(agent: Option<&str>) -> Result<Option<external_agent::AgentB
             .map(Some)
             .ok_or_else(|| {
                 format!(
-                    "unknown sub-agent backend `{value}`; use internal, codex, claude-code, kimi, or pi"
+                    "unknown sub-agent backend `{value}`; use internal, codex, claude-code, kimi, pi, or agy"
                 )
             }),
     }
@@ -284,10 +284,8 @@ impl SessionSupervisor {
         let child_root = worktree_path
             .clone()
             .unwrap_or_else(|| parent_project.root.clone());
-        let project = Project::from_root(child_root)
-            .map_err(|e| format!("sub-agent project load failed: {e}"))?;
         let project = self
-            .project_with_runtime_config(project.root.clone(), params.backend.as_ref())
+            .project_with_runtime_config(child_root, params.backend.as_ref())
             .await
             .map_err(|e| format!("sub-agent project load failed: {e}"))?;
         let mut codex_home = None;
@@ -401,6 +399,12 @@ mod tests {
             delegate_backend(Some("claude_code")).unwrap(),
             Some(external_agent::AgentBackend::ClaudeCode)
         );
+        for alias in ["agy", "Antigravity", "antigravity-cli"] {
+            assert_eq!(
+                delegate_backend(Some(alias)).unwrap(),
+                Some(external_agent::AgentBackend::Agy)
+            );
+        }
         for alias in ["kimi", "kimi-code", "kimi_code", "Kimi Code"] {
             assert_eq!(
                 delegate_backend(Some(alias)).unwrap(),
@@ -409,7 +413,7 @@ mod tests {
         }
         assert!(delegate_backend(Some("unknown"))
             .unwrap_err()
-            .contains("codex, claude-code, kimi, or pi"));
+            .contains("codex, claude-code, kimi, pi, or agy"));
     }
 
     /// The scripted mock provider behind a test-held gate: every chat call

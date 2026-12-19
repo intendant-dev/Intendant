@@ -65,7 +65,7 @@ use crate::types::{
 /// `AppEvent::SessionRecoveredFacts`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RecoveredSessionFacts {
-    /// Backend source ("claude-code", "codex", "kimi", "pi") when known — the
+    /// Canonical backend source when known — the
     /// membership key that lets a restored session inherit the account's
     /// persisted rate-limit windows.
     pub source: Option<String>,
@@ -651,6 +651,7 @@ pub(crate) fn recovered_facts_from_layers(
         (AgentBackend::Pi, Some(config)) => {
             (config.pi_model.as_ref(), config.pi_thinking.as_ref(), None)
         }
+        (AgentBackend::Agy, Some(config)) => (config.agy_model.as_ref(), None, None),
         (_, None) => (None, None, None),
     };
 
@@ -719,6 +720,9 @@ pub(crate) fn recovered_facts_from_layers(
                 config.permission_recovered_at_epoch = stamp_for(true);
             }
         }
+        // agy's terminal sandbox flag says nothing about the effective
+        // ACP permission mode or the CLI's local allow/deny rules.
+        AgentBackend::Agy => {}
         AgentBackend::Pi => {
             // Pi's provider/tool process is always supervised through
             // Intendant's approval extension; unlike the other external
@@ -744,7 +748,7 @@ pub(crate) fn recovered_facts_from_layers(
         .unwrap_or((None, None));
 
     RecoveredSessionFacts {
-        source: Some(backend_source_name(backend).to_string()),
+        source: Some(backend.as_short_str().to_string()),
         claude_auth_mode: (*backend == AgentBackend::ClaudeCode).then(|| {
             launch_config
                 .and_then(|config| config.claude_auth_mode.as_deref())
@@ -754,15 +758,6 @@ pub(crate) fn recovered_facts_from_layers(
         config,
         cache,
         context,
-    }
-}
-
-fn backend_source_name(backend: &AgentBackend) -> &'static str {
-    match backend {
-        AgentBackend::ClaudeCode => "claude-code",
-        AgentBackend::Codex => "codex",
-        AgentBackend::Kimi => "kimi",
-        AgentBackend::Pi => "pi",
     }
 }
 
@@ -1028,7 +1023,7 @@ pub(crate) fn hydrate_resumed_session_vitals(
                         .and_then(|transcript| latest_recorded_session_facts(&transcript))
                 }
             }
-            // Codex/Kimi/Pi: launch-config layer only (transcript extractors
+            // Other backends: launch-config layer only (transcript extractors
             // are a flagged follow-up).
             _ => None,
         };
@@ -1316,6 +1311,24 @@ mod tests {
         let context = recovered_context_vitals(&small, "mystery-model").expect("context");
         assert_eq!(context.context_window, 200_000);
         assert!((context.usage_pct - 25.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn agy_restores_model_without_guessing_permission_rules() {
+        let config = SessionAgentConfig {
+            agy_model: Some("test-model".into()),
+            agy_sandbox: Some(true),
+            ..Default::default()
+        };
+        let facts = recovered_facts_from_layers(&AgentBackend::Agy, Some(&config), Some(11), None);
+        assert_eq!(facts.source.as_deref(), Some("agy"));
+        assert_eq!(facts.config.model.as_deref(), Some("test-model"));
+        assert_eq!(facts.config.model_recovered_at_epoch, Some(11));
+        assert_eq!(facts.config.permission_mode, None);
+        assert_eq!(facts.config.permission_kind, None);
+        assert_eq!(facts.claude_auth_mode, None);
+        assert!(facts.cache.is_none());
+        assert!(facts.context.is_none());
     }
 
     /// Codex/Kimi/Pi launch-config layers map their own vocabulary

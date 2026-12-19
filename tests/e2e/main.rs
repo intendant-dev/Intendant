@@ -11671,3 +11671,87 @@ async fn http_tasks_revocation_denies_session_notifications_on_the_wire() {
         .await
         .expect("stop and reap sibling daemon");
 }
+
+/// Drive the real controller through a local ACP peer. Fail immediately if
+/// a provider key leaks, the project config isn't honored, or the prompt
+/// moves onto argv. No Google account or external process beyond sh needed.
+#[cfg(unix)]
+#[tokio::test]
+async fn agy_acp_launch_streams_an_answer_and_records_the_native_id() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = TestRig::new();
+    rig.write_script(&serde_json::json!({"profiles":[]}));
+    let fake = rig.home.path().join("mock-agy");
+    std::fs::write(&fake, r#"#!/bin/sh
+set -eu
+[ "$*" = "acp --disable-telemetry --sandbox" ]
+[ -z "${GEMINI_API_KEY-}" ]
+read_request() {
+  IFS= read -r request
+  printf '%s\n' "$request" >> ./acp-requests.jsonl
+}
+read_request
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+read_request
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"f450b3cd-611e-4daa-a844-f85faac77190"}}'
+read_request
+echo '{"jsonrpc":"2.0","id":3,"result":{"configOptions":[{"id":"model","currentValue":"test-model"}]}}'
+read_request
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"f450b3cd-611e-4daa-a844-f85faac77190","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Answer from "}}}}'
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"f450b3cd-611e-4daa-a844-f85faac77190","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Antigravity"}}}}'
+echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+while read -r line; do :; done
+"#).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(
+        rig.project.path().join("intendant.toml"),
+        format!(
+            "[agent.agy]\ncommand = {:?}\nmodel = \"test-model\"\nsandbox = true\n",
+            fake
+        ),
+    )
+    .unwrap();
+    let mut cmd = rig.command();
+    cmd.env("GEMINI_API_KEY", "controller-only").args([
+        "--no-web",
+        "--json",
+        "--agent",
+        "agy",
+        "check this task",
+    ]);
+    let output = rig.run(cmd).await;
+    let logs = rig.session_logs();
+    assert!(
+        output.status.success() && logs.contains("Answer from Antigravity"),
+        "{}\n{}",
+        text_of(&output),
+        tail(&logs, 4000)
+    );
+    assert!(logs.contains("f450b3cd-611e-4daa-a844-f85faac77190"));
+    let events: Vec<serde_json::Value> = std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            serde_json::from_str(line).unwrap_or_else(|e| panic!("invalid JSONL {line:?}: {e}"))
+        })
+        .collect();
+    assert!(events
+        .iter()
+        .any(|event| event["event"] == "model_response"
+            && event["summary"] == "Answer from Antigravity"));
+    let requests: Vec<serde_json::Value> =
+        std::fs::read_to_string(rig.project.path().join("acp-requests.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+    assert_eq!(requests[0]["method"], "initialize");
+    assert_eq!(requests[1]["method"], "session/new");
+    assert_eq!(requests[1]["params"]["mcpServers"], serde_json::json!([]));
+    assert_eq!(requests[2]["params"]["value"], "test-model");
+    assert_eq!(requests[3]["method"], "session/prompt");
+    assert!(requests[3]["params"]["prompt"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("check this task"));
+}

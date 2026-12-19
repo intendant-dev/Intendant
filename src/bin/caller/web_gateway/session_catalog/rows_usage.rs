@@ -301,6 +301,16 @@ pub(crate) fn session_source(session: &serde_json::Value) -> &str {
         .unwrap_or("intendant")
 }
 
+/// The backend that performed the work can differ from the storage
+/// source used in detail and replay keys. Antigravity's ACP conversation
+/// is represented by its Intendant wrapper.
+pub(super) fn session_backend_source(session: &serde_json::Value) -> &str {
+    session
+        .get("backend_source")
+        .and_then(|v| v.as_str())
+        .unwrap_or_else(|| session_source(session))
+}
+
 pub(crate) fn session_unique_key(session: &serde_json::Value) -> String {
     let source = session_source(session);
     let session_id = session
@@ -310,14 +320,16 @@ pub(crate) fn session_unique_key(session: &serde_json::Value) -> String {
     format!("{source}:{session_id}")
 }
 
-pub(crate) fn push_unique_session(
+fn push_unique_session(
     out: &mut Vec<serde_json::Value>,
     seen: &mut HashSet<String>,
     session: &serde_json::Value,
-) {
-    if seen.insert(session_unique_key(session)) {
+) -> bool {
+    let fresh = seen.insert(session_unique_key(session));
+    if fresh {
         out.push(session.clone());
     }
+    fresh
 }
 
 pub(crate) fn truncate_sessions_preserving_sources_to(
@@ -330,14 +342,25 @@ pub(crate) fn truncate_sessions_preserving_sources_to(
 
     let mut out = Vec::with_capacity(limit);
     let mut seen = HashSet::new();
-    let source_floor = SESSION_SOURCE_FLOOR.min((limit / 6).max(1));
-    for source in ["intendant", "codex", "claude-code", "gemini", "kimi", "pi"] {
-        for session in sessions
-            .iter()
-            .filter(|session| session_source(session) == source)
-            .take(source_floor)
-        {
-            push_unique_session(&mut out, &mut seen, session);
+    // Reserve a fair share per agent in one pass over newest-first rows.
+    // Small limits must still hold when there are more sources than slots.
+    let agents = crate::external_agent::AgentBackend::ALL.map(|backend| backend.as_short_str());
+    let other = ["intendant", "gemini"]; // Native and retired history.
+    let source_floor = SESSION_SOURCE_FLOOR.min((limit / (agents.len() + other.len())).max(1));
+    let mut remaining: HashMap<_, _> = agents
+        .into_iter()
+        .chain(other)
+        .map(|source| (source, source_floor))
+        .collect();
+    for session in sessions.iter() {
+        if out.len() >= limit {
+            break;
+        }
+        let Some(count) = remaining.get_mut(session_backend_source(session)) else {
+            continue;
+        };
+        if *count > 0 && push_unique_session(&mut out, &mut seen, session) {
+            *count -= 1;
         }
     }
 
@@ -821,6 +844,26 @@ pub(crate) fn codex_daily_usage_with_baseline(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn limited_catalog_reserves_a_slot_for_agy_and_respects_tiny_limits() {
+        let sessions = vec![
+            serde_json::json!({"session_id":"native-1","source":"intendant"}),
+            serde_json::json!({"session_id":"native-2","source":"intendant"}),
+            serde_json::json!({"session_id":"wrapper","source":"intendant","backend_source":"agy"}),
+            serde_json::json!({"session_id":"legacy","source":"gemini"}),
+        ];
+        for limit in 0..=3 {
+            let mut limited = sessions.clone();
+            truncate_sessions_preserving_sources_to(&mut limited, limit);
+            assert_eq!(limited.len(), limit);
+            let ids = limited
+                .iter()
+                .map(|row| row["session_id"].as_str().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(ids, ["native-1", "wrapper", "legacy"][..limit]);
+        }
+    }
 
     #[test]
     fn external_session_json_falls_back_to_created_at_for_updated_at() {

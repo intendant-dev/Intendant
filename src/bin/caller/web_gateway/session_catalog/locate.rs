@@ -295,8 +295,8 @@ fn parsed_session_lines(contents: &str) -> impl Iterator<Item = (u64, serde_json
 
 /// The user-side texts a legacy `NativeEvent` locator can hash: the
 /// extractor mints them from `session_started` tasks, delivered steers
-/// (anchored on the requested line), and `"Round {N} follow-up:"` info
-/// lines — verification re-derives the same candidates.
+/// (anchored on the requested line), native follow-up info lines, and
+/// Antigravity wrapper user rows. Verification uses the same candidates.
 fn native_event_line_texts(event: &serde_json::Value) -> Vec<String> {
     let data = event.get("data");
     match event.get("event").and_then(|value| value.as_str()) {
@@ -313,7 +313,12 @@ fn native_event_line_texts(event: &serde_json::Value) -> Vec<String> {
         Some("info") => event
             .get("message")
             .and_then(|value| value.as_str())
-            .and_then(parse_round_follow_up)
+            .and_then(|message| {
+                message
+                    .strip_prefix("[user] ")
+                    .map(str::to_string)
+                    .or_else(|| parse_round_follow_up(message))
+            })
             .map(|text| vec![text])
             .unwrap_or_default(),
         _ => Vec::new(),

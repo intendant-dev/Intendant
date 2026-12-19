@@ -369,10 +369,11 @@ rides the `workflow_checkpoint` coordination files. Leftover
 
 `--json` is a **controller** flag (headless JSONL stdio), not part of the runtime
 protocol — but it is the closest thing to a machine-readable interface for the
-whole system, so it is documented here. Each stdout line is a JSON object with
-`type` and `data`. Event types include `turn_started`, `model_response`,
-`model_response_delta`, `agent_output`, `done`, `error`, `approval_required`,
-`human_question`, `budget_warning`, `round_complete`, and `context_management`.
+whole system, so it is documented here. JSONL events carry an `event` name and
+event-specific fields. External sessions emit `session_identity`,
+`model_response_delta`, `model_response`, and `round_complete`. For an
+`approval_required` event, echo its `id` in the reply. Intendant ignores
+stale IDs so a delayed approval cannot authorize the next action.
 
 In `--json` mode the controller's stdin accepts both plain-text follow-ups and
 `ControlMsg` JSON (the same vocabulary as the Unix control socket):

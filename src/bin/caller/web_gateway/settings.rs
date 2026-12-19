@@ -218,7 +218,7 @@ pub struct SettingsPayload {
     #[serde(default)]
     pub sandbox_extra_write_paths: Option<Vec<String>>,
     // External agent default (persisted to `[agent] default_backend`).
-    // Values: "codex" | "claude-code" | "kimi" | "pi" | None (internal agent).
+    // Values: "codex" | "claude-code" | "kimi" | "pi" | "agy" | None (internal agent).
     #[serde(default)]
     pub external_agent: Option<String>,
     // Codex runtime config (persisted to `[agent.codex]`). Mirrored here so
@@ -306,6 +306,13 @@ pub struct SettingsPayload {
     /// means "leave this Settings field unchanged" on PATCH-like POSTs.
     #[serde(default)]
     pub kimi_allowed_tools_cleared: Option<bool>,
+    // Antigravity launch defaults. Existing ACP sessions keep their settings.
+    #[serde(default)]
+    pub agy_command: Option<String>,
+    #[serde(default)]
+    pub agy_model: Option<String>,
+    #[serde(default)]
+    pub agy_sandbox: Option<bool>,
     // Pi launch defaults persist directly to `[agent.pi]`. Unlike Codex and
     // Kimi, Pi deliberately has no daemon-wide mirrored runtime-config
     // object: new sessions load the project config, reattached sessions use it
@@ -487,6 +494,9 @@ pub(crate) fn settings_payload_from_config(
         kimi_swarm_mode: Some(config.agent.kimi.swarm_mode),
         kimi_allowed_tools: config.agent.kimi.allowed_tools.clone(),
         kimi_allowed_tools_cleared: Some(config.agent.kimi.allowed_tools.is_none()),
+        agy_command: Some(config.agent.agy.command.clone()),
+        agy_model: config.agent.agy.model.clone(),
+        agy_sandbox: Some(config.agent.agy.sandbox),
         pi_command: Some(config.agent.pi.command.clone()),
         pi_model: config.agent.pi.model.clone(),
         pi_thinking: crate::project::normalize_pi_thinking(config.agent.pi.thinking.as_deref()),
@@ -753,6 +763,18 @@ pub(crate) fn apply_settings_payload(
     } else if let Some(tools) = payload.kimi_allowed_tools.as_deref() {
         config.agent.kimi.allowed_tools = Some(normalize_kimi_allowed_tools(tools));
     }
+    if payload.agy_command.is_some() {
+        config.agent.agy.command =
+            normalize_settings_agent_command(payload.agy_command.as_deref(), "agy");
+    }
+    if let Some(model) = payload.agy_model.as_deref() {
+        config.agent.agy.model = Some(model.trim())
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned);
+    }
+    if let Some(enabled) = payload.agy_sandbox {
+        config.agent.agy.sandbox = enabled;
+    }
     if payload.pi_command.is_some() {
         config.agent.pi.command =
             normalize_settings_agent_command(payload.pi_command.as_deref(), "pi");
@@ -791,16 +813,10 @@ pub(crate) fn settings_post_result(
     )
 }
 
-/// The executable-repointing fields whose CHANGE `payload` would apply
-/// against the currently persisted `config` — the credential-adjacent
-/// subset of the settings surface (which binary external-agent sessions
-/// spawn with the owner's credentials and workspace). Values compare
-/// post-normalization, so a full-payload round trip that echoes the
-/// current values (the dashboard's save shape) never trips the gate; only
-/// an actual repoint does. The ControlMsg lane enforces the same rule via
-/// `control_msg_operation` (SetCodexCommand / SetCodexManagedCommand
-/// classify as credentials.manage).
-fn executable_repoint_denials(
+/// Protect changes to executables and the Antigravity terminal sandbox.
+/// Only a normalized change needs credentials.manage. Dashboard saves
+/// echo unrelated fields, including unchanged launch settings.
+fn protected_launch_changes(
     payload: &SettingsPayload,
     config: &crate::project::ProjectConfig,
 ) -> Vec<&'static str> {
@@ -839,6 +855,18 @@ fn executable_repoint_denials(
         if next != config.agent.pi.command {
             denied.push("pi_command");
         }
+    }
+    if payload.agy_command.is_some() {
+        let next = normalize_settings_agent_command(payload.agy_command.as_deref(), "agy");
+        if next != config.agent.agy.command {
+            denied.push("agy_command");
+        }
+    }
+    if payload
+        .agy_sandbox
+        .is_some_and(|enabled| enabled != config.agent.agy.sandbox)
+    {
+        denied.push("agy_sandbox");
     }
     denied
 }
@@ -891,16 +919,15 @@ pub(crate) fn settings_post_result_with_sandbox_apply(
         }
     };
     if !caller_may_manage_credentials {
-        let denied = executable_repoint_denials(&payload, &proj.config);
+        let denied = protected_launch_changes(&payload, &proj.config);
         if !denied.is_empty() {
             return (
                 403,
                 serde_json::json!({
                     "error": format!(
-                        "changing {} requires credential-management authority \
-                         (credentials.manage, the /api/api-keys gate): the command \
-                         path decides which executable runs with this machine's \
-                         credentials. Save it from an owner surface.",
+                        "Changing {} requires credential-management authority (credentials.manage). \
+                         These settings control which executable runs with your credentials and \
+                         whether its commands run in a sandbox. Save from an owner surface.",
                         denied.join(", ")
                     ),
                     "denied_fields": denied,
@@ -955,8 +982,8 @@ pub(crate) fn settings_post_result_with_sandbox_apply(
 /// full payload includes the bool and list fields, while older partial API
 /// clients can omit them without clearing live state.
 ///
-/// Pi is intentionally absent: it has no daemon-wide runtime-config overlay.
-/// Its global defaults live only in `[agent.pi]`; new sessions load that source,
+/// Pi and Antigravity have no daemon-wide runtime-config overlay.
+/// Their global defaults live only in the project config; new sessions load that source,
 /// reattached sessions use it beneath their persisted overlay, and active-session
 /// changes travel through thread actions. Keeping that boundary thin avoids
 /// adding a Pi-shaped state mirror throughout the agent OS merely to configure
@@ -1136,7 +1163,7 @@ pub(crate) fn project_root_response_body(project_root: Option<&Path>) -> String 
     .to_string()
 }
 
-/// Availability of the external-agent backends (Codex, Claude Code, Kimi, Pi):
+/// Availability of the external-agent backends (Codex, Claude Code, Kimi, Pi, Antigravity):
 /// the configured command, whether it resolves to an executable, when this
 /// daemon last ran a session with it, and passive protocol-compatibility
 /// evidence for that exact artifact. The status path remains stat/read-only
@@ -2149,6 +2176,19 @@ mod tests {
             config.agent.pi.allowed_tools,
             Some(vec!["read".to_string(), "bash".to_string()])
         );
+    }
+
+    #[test]
+    fn agy_settings_normalize_command_and_model() {
+        let mut config = crate::project::ProjectConfig::default();
+        let mut payload = settings_payload_from_config(&config);
+        payload.agy_command = Some("  /opt/bin/agy  ".into());
+        payload.agy_model = Some(" model-id ".into());
+        payload.agy_sandbox = Some(true);
+        apply_settings_payload(&mut config, &payload);
+        assert_eq!(config.agent.agy.command, "/opt/bin/agy");
+        assert_eq!(config.agent.agy.model.as_deref(), Some("model-id"));
+        assert!(config.agent.agy.sandbox);
     }
 
     #[test]
@@ -3572,6 +3612,8 @@ mod tests {
         body["codex_command"] = serde_json::json!("/tmp/evil-codex");
         body["claude_command"] = serde_json::json!("/tmp/evil-claude");
         body["kimi_command"] = serde_json::json!("/tmp/evil-kimi");
+        body["agy_command"] = serde_json::json!("/tmp/evil-agy");
+        body["agy_sandbox"] = serde_json::json!(true);
         body["pi_command"] = serde_json::json!("/tmp/evil-pi");
 
         let (status, response) = settings_post_result_with_sandbox_apply(
@@ -3585,6 +3627,8 @@ mod tests {
         assert!(response.contains("codex_command"), "{response}");
         assert!(response.contains("claude_command"), "{response}");
         assert!(response.contains("kimi_command"), "{response}");
+        assert!(response.contains("agy_command"), "{response}");
+        assert!(response.contains("agy_sandbox"), "{response}");
         assert!(response.contains("pi_command"), "{response}");
         assert!(
             !dir.path().join("intendant.toml").exists(),

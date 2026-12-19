@@ -1081,16 +1081,16 @@ impl SessionSupervisor {
         attachments: Vec<String>,
         overrides: LaunchOverrides,
     ) {
-        let source_norm = source.trim().to_lowercase();
-        if source_norm == "intendant" {
+        if source.trim().eq_ignore_ascii_case("intendant") {
             self.warn("Restart with saved config is only available for external-agent sessions");
             return;
         }
-        if external_agent::AgentBackend::from_str_loose(&source_norm).is_none() {
+        let Some(backend) = external_agent::AgentBackend::from_str_loose(source.trim()) else {
             self.loop_error(format!("Unsupported session source: {}", source));
             return;
-        }
-        let resume_token = resume_id.clone().unwrap_or_else(|| session_id.clone());
+        };
+        let source_norm = backend.as_short_str().to_string();
+        let mut resume_token = resume_id.unwrap_or_else(|| session_id.clone());
         // A retired lineage (replaced by an edit branch) refuses the
         // restart BEFORE anything is stopped: standing the parent back up
         // beside its replacement is the duplicate-orchestrator shape.
@@ -1100,6 +1100,12 @@ impl SessionSupervisor {
         if let Some(backend_group_id) =
             self.external_lineage_backend_id(&source_norm, &session_id, &resume_token)
         {
+            // Restart creates a fresh wrapper. Resolve a wrapper-only
+            // request before stopping the worker, while the mapping is
+            // still live. ACP accepts only the native session ID.
+            if backend == external_agent::AgentBackend::Agy && resume_token == session_id {
+                resume_token.clone_from(&backend_group_id);
+            }
             let (_, successor) = crate::external_wrapper_index::lineage_tombstones(
                 &self.logs_home(),
                 &source_norm,
@@ -1119,8 +1125,6 @@ impl SessionSupervisor {
         }
         // Preflight before stopping: an unavailable key or invalid billing
         // choice must leave the current Claude process and its saved mode intact.
-        let backend = external_agent::AgentBackend::from_str_loose(&source_norm)
-            .expect("source was checked above");
         let mut auth_config = crate::session_config::from_wire_fields(
             overrides.as_wire_fields(backend.as_short_str()),
         );
@@ -1175,7 +1179,7 @@ impl SessionSupervisor {
         self.resume_session(
             source_norm,
             session_id,
-            resume_id,
+            Some(resume_token),
             project_root,
             task,
             direct,

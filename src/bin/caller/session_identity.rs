@@ -123,7 +123,7 @@ pub(crate) fn scan_session_log(
     scan
 }
 
-fn identity_from_event(value: &serde_json::Value) -> Option<PersistedExternalIdentity> {
+pub(crate) fn identity_from_event(value: &serde_json::Value) -> Option<PersistedExternalIdentity> {
     let data = value.get("data")?;
     let source =
         json_str_field(data, "source").and_then(|source| normalized_external_source(&source))?;
