@@ -44,6 +44,8 @@ Add `--connect https://intendant.dev` (`-Connect …` — or your self-hosted re
 
 For full remote control, use the [iPhone or Android app](mobile/README.md) with a matching host build. Open **Access → Pair phone** on the computer. Scan the QR code and confirm the six digits shown on your phone. With Connect enabled, the phone and computer can be on different networks from the first scan. Local-only pairing is also available. Each phone has separate owner access. Revoke it in **Access → People & Devices**.
 
+The separate **Intendant Phone Host** preview on Apple silicon defaults to `phone.intendant.dev` when launched with normal mTLS settings and no custom Connect configuration. It shares local state with the regular Mac app. Quit the regular app before starting the preview. To build the preview from the repository root, run `scripts/package-phone-preview.sh path/to/host` with the unpacked `intendant` and `intendant-runtime` binaries from the Phone host workflow. The locally signed test app is in `target/phone-preview/`. The standard app keeps its existing connection settings.
+
 The Connect directory is for discovery. The separate [hosted browser option](docs/src/hosted-control.md) is off by default and uses restricted, temporary access. Agent sign-in is under **Settings → Agent accounts**. Vault manages stored secrets and leases.
 
 ## Credential custody, with an explicit bridge limit

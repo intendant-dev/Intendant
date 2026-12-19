@@ -57,6 +57,16 @@ protocol BackendSupervisorDelegate: AnyObject {
 final class BackendSupervisor {
     weak var delegate: BackendSupervisorDelegate?
 
+    static func applyPhonePreviewDefaults(to env: inout [String: String], home: URL) {
+        guard env["INTENDANT_HOME"] == nil,
+              !env.keys.contains(where: { $0.hasPrefix("INTENDANT_CONNECT_") }),
+              !["intendant.toml", ".intendant/connect.toml"].contains(where: {
+                  FileManager.default.fileExists(atPath: home.appendingPathComponent($0).path)
+              }) else { return }
+        env["INTENDANT_CONNECT_RENDEZVOUS_URL"] = "https://phone.intendant.dev"
+        env["INTENDANT_CONNECT_RELAY_ENDPOINT"] = "phone.intendant.dev:8443"
+    }
+
     private let binaryPath: String
     /// Arguments WITHOUT the `--web <port>` pair — composed per spawn, so
     /// an update swap can launch the successor on a fresh port with the
@@ -156,6 +166,12 @@ final class BackendSupervisor {
         // var in some grandchild, or a daemon we no longer parent, reads
         // false on the Rust side.
         env["INTENDANT_APP_SUPERVISOR_PID"] = String(ProcessInfo.processInfo.processIdentifier)
+        // The separate phone preview opts in at launch. Leave the normal app,
+        // self-hosted endpoints and existing Connect credentials untouched.
+        if Bundle.main.bundleIdentifier == "dev.intendant.phone-host-preview",
+           scheme == "https", baseArguments == ["--mtls"] {
+            Self.applyPhonePreviewDefaults(to: &env, home: FileManager.default.homeDirectoryForCurrentUser)
+        }
         process.environment = env
 
         // Working directory: plainly the user's home. Nothing derives from
