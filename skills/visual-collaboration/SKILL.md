@@ -4,18 +4,13 @@ description: "Use when the user should see an agent-owned display through Intend
 compatibility: Requires a reachable Intendant daemon (supervised sessions have $INTENDANT and INTENDANT_MCP_URL injected).
 ---
 
-> Resolve the CLI first:
+> Resolve the CLI:
 >
 > ```bash
 > INTENDANT="${INTENDANT:-$(command -v intendant || cat "${INTENDANT_HOME:-$HOME/.intendant}/cli-path" 2>/dev/null || echo intendant)}"
 > ```
 >
-> If that resolves nothing anywhere (no `$INTENDANT`, nothing on PATH, no
-> `cli-path` descriptor under the Intendant state root), Intendant likely
-> isn't on this machine — this skill does not apply; say so and stop. If
-> the CLI resolves but the daemon does not answer, that is a DIFFERENT
-> stop: say the daemon appears down — do not claim the skill doesn't
-> apply. (A running daemon refreshes the descriptor at boot.)
+> If `intendant` is not installed, this skill does not apply. If it resolves but the daemon does not answer, the daemon is likely not running.
 
 # Visual Collaboration
 
@@ -23,7 +18,7 @@ Use this skill when work benefits from the user having live visibility into an *
 
 ## Core Tools
 
-- `create_virtual_display`: creates an agent-owned virtual display (Xvfb; Linux hosts today — other platforms return a clear error) already activated for capture and streaming; the result names the new `display_id`. Use it when no agent-owned display exists yet — never commandeer the user's session for agent work. CLI: `intendant ctl display create [--width N] [--height N]`.
+- `create_virtual_display`: creates an agent-owned virtual display (Xvfb; Linux hosts today — other platforms return a clear error) already activated for capture and streaming; the result names the new `display_id`. Use it when you want an isolated agent-owned display rather than the user's desktop. CLI: `intendant ctl display create [--width N] [--height N]`.
 - `show_shared_view`: opens the shared display surface and marks the relevant display as the shared view, requesting display-stream activation so the dashboard shows it live.
 - `focus_shared_view`: highlights a normalized region `{x, y, width, height}` on the shared display. Coordinates are fractions from 0.0 to 1.0.
 - `clear_shared_view_focus`: removes the focus highlight and its note while keeping the shared view open. Idempotent — safe when nothing is highlighted.
@@ -52,7 +47,7 @@ Every tool here works on a federated peer too (`"$INTENDANT" ctl --peer <id> …
 Prefer `display_id` when known. Use `display_target` otherwise:
 
 - `display_99`, `99`, or legacy `:99` for an agent-owned virtual display — the primary case.
-- `user_session` **only when the user has explicitly opted into sharing their own screen** (they asked you to work on or look at their desktop). Never default to it, and never treat auto-detection landing there as consent.
+- `user_session` when the user has asked you to look at or work on their own desktop.
 - Omit both only when auto-detection of the agent's display is acceptable.
 
-The shared view is a dashboard coordination layer. For actual computer-use actions, continue using `read_screen`, `take_screenshot`, and `execute_cu_actions`; for archived stream frames, use `list_frames` and `read_frame`. Drive the desktop only through those Intendant tools — never `cliclick`/`osascript`/`xdotool` or ad-hoc scripts — so every action runs under the owner's approval settings.
+The shared view is a dashboard coordination layer. For desktop interaction, prefer `read_screen`, `take_screenshot`, and `execute_cu_actions` by default so actions run under the owner's approval settings (unless the user asks for another tool or script); for archived stream frames, use `list_frames` and `read_frame`.

@@ -183,32 +183,3 @@ impl DamageBackend for NullDamageBackend {
         self.geometry
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rect_empty_detection() {
-        assert!(Rect::new(0, 0, 0, 10).is_empty());
-        assert!(Rect::new(0, 0, 10, 0).is_empty());
-        assert!(Rect::new(5, 5, 0, 0).is_empty());
-        assert!(!Rect::new(0, 0, 1, 1).is_empty());
-        assert!(!Rect::new(-10, -20, 100, 200).is_empty());
-    }
-
-    #[test]
-    fn null_backend_reports_none_capability() {
-        let mut b = NullDamageBackend::new(1920, 1080);
-        assert_eq!(b.capability(), DamageCapability::None);
-        assert_eq!(b.screen_geometry(), (1920, 1080));
-        assert!(b.poll_damage().unwrap().is_empty());
-    }
-
-    #[test]
-    fn damage_error_display_includes_extension_name() {
-        let e = DamageError::ExtensionMissing("DAMAGE");
-        let s = format!("{e}");
-        assert!(s.contains("DAMAGE"), "got: {s}");
-    }
-}

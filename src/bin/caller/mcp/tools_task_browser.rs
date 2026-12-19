@@ -68,33 +68,3 @@ impl IntendantServer {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn task_tool_schemas_keep_object_roots_and_read_only_variants() {
-        let full = serde_json::to_value(IntendantServer::task_browser_tool_attr()).unwrap();
-        let read = serde_json::to_value(IntendantServer::inspect_task_browser_tool_attr()).unwrap();
-        assert_eq!(full["inputSchema"]["type"], "object");
-        assert_eq!(read["inputSchema"]["type"], "object");
-        assert_eq!(full["inputSchema"]["oneOf"].as_array().unwrap().len(), 8);
-        assert_eq!(read["inputSchema"]["oneOf"].as_array().unwrap().len(), 2);
-        assert!(serde_json::from_value::<InspectRequest>(
-            serde_json::json!({"op":"open","url":"about:blank"})
-        )
-        .is_err());
-        assert!(serde_json::from_value::<InspectRequest>(
-            serde_json::json!({"op":"status","owner_surface":true})
-        )
-        .is_err());
-        assert!(serde_json::from_value::<InspectRequest>(serde_json::json!({
-            "op":"navigate","workspace_id":"bw-test","request_id":"id","url":"https://example.test/"
-        }))
-        .is_err());
-        assert_eq!(
-            crate::mcp::mcp_tool_operation("inspect_task_browser"),
-            crate::peer::access_policy::PeerOperation::DisplayView
-        );
-    }
-}

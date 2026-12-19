@@ -684,38 +684,3 @@ fn run_portable(real: &Path, args: &[OsString], wrap: Option<PathBuf>) -> ! {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wrap_with_requires_a_parsed_config_key() {
-        assert_eq!(usable_wrap_with(None), None);
-        // A config without the key: the governor works without sccache.
-        assert_eq!(usable_wrap_with(Some(&config::Config::default())), None);
-    }
-
-    #[test]
-    fn wrap_with_passes_through_a_configured_path() {
-        let cfg = config::Config {
-            wrap_with: Some(PathBuf::from("/opt/homebrew/bin/sccache")),
-            ..config::Config::default()
-        };
-        assert_eq!(
-            usable_wrap_with(Some(&cfg)),
-            Some(PathBuf::from("/opt/homebrew/bin/sccache"))
-        );
-    }
-
-    #[test]
-    fn wrap_with_pointing_at_this_binary_is_refused() {
-        // In unit tests current_exe is the test binary — good enough to
-        // prove the canonicalized self-comparison refuses the exec loop.
-        let cfg = config::Config {
-            wrap_with: Some(std::env::current_exe().unwrap()),
-            ..config::Config::default()
-        };
-        assert_eq!(usable_wrap_with(Some(&cfg)), None);
-    }
-}

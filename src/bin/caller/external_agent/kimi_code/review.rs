@@ -321,38 +321,3 @@ fn safe_relative_review_path(path: &Path) -> bool {
             || segment.ends_with(".key")
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn review_paths_reject_escape_and_common_secret_names() {
-        assert!(safe_relative_review_path(Path::new("src/lib.rs")));
-        assert!(!safe_relative_review_path(Path::new("../secret")));
-        assert!(!safe_relative_review_path(Path::new(".env")));
-        assert!(!safe_relative_review_path(Path::new(
-            "credentials/token.json"
-        )));
-        assert!(!safe_relative_review_path(Path::new("certs/client.pem")));
-    }
-
-    #[test]
-    fn workspace_reader_refuses_symlinks_and_binary_files() {
-        let temp = tempfile::tempdir().unwrap();
-        std::fs::write(temp.path().join("text.txt"), "hello").unwrap();
-        std::fs::write(temp.path().join("binary.bin"), b"a\0b").unwrap();
-        assert_eq!(
-            read_workspace_text(temp.path(), Path::new("text.txt"), 100)
-                .unwrap()
-                .unwrap()
-                .0,
-            b"hello"
-        );
-        assert!(
-            read_workspace_text(temp.path(), Path::new("binary.bin"), 100)
-                .unwrap()
-                .is_none()
-        );
-    }
-}

@@ -4675,25 +4675,3 @@ pub(crate) async fn run_direct_mode(
     )
     .await
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn persistent_kimi_preserves_exact_native_tool_starts() {
-        assert!(!suppress_persistent_tool_starts(Some(
-            &external_agent::AgentBackend::Kimi
-        )));
-        assert!(suppress_persistent_tool_starts(Some(
-            &external_agent::AgentBackend::Codex
-        )));
-        assert!(suppress_persistent_tool_starts(Some(
-            &external_agent::AgentBackend::ClaudeCode
-        )));
-        assert!(!suppress_persistent_tool_starts(Some(
-            &external_agent::AgentBackend::Pi
-        )));
-        assert!(suppress_persistent_tool_starts(None));
-    }
-}

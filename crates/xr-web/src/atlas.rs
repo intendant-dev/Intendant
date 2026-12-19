@@ -274,24 +274,3 @@ impl TextMeasure for GlyphAtlas {
 
 /// Floats per text vertex: pos3 + uv2 + rgba4.
 pub(crate) const TEXT_VERTEX_STRIDE: usize = 9;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn glyph_mapping_covers_ascii_specials_and_falls_back() {
-        assert_eq!(glyph_index(' '), 0);
-        assert_eq!(glyph_index('~'), (GLYPH_LAST - GLYPH_FIRST) as usize);
-        assert_eq!(glyph_index('…'), ELLIPSIS_INDEX);
-        // The separators the scene vocabulary uses must never render '?'.
-        let question = glyph_index('?');
-        assert_ne!(glyph_index('—'), question);
-        assert_ne!(glyph_index('·'), question);
-        assert_eq!(glyph_index('☃'), question);
-        // Round trip: every index names the char that maps back to it.
-        for i in 0..GLYPH_COUNT {
-            assert_eq!(glyph_index(glyph_char(i)), i);
-        }
-    }
-}

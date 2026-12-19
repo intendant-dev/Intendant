@@ -1,27 +1,26 @@
 ---
 name: intendant-remote-compute
-description: In ANY session on a machine run by an Intendant daemon — a supervised native, Codex, Claude Code, Kimi Code, or Pi session, an unsupervised coding-harness session, or a subagent — heavy platform-neutral development work (full compiles, workspace builds, broad test suites, workspace lint/clippy sweeps, benchmarks, code generation) MUST be offloaded through Intendant's remote-compute lane instead of loading the local machine. The trigger is the WORK, not tool possession — if you are about to run a heavy build/check/clippy/test sweep locally, read this first; `intendant ctl remote` reaches the lane from every session kind. Never silently fall back to heavy local work when the remote lane fails; report the failure or pick a genuinely cheap alternative. Cheap commands, small platform-specific checks, and validation batteries that assert non-root permission behavior stay local.
+description: Use to offload heavy, platform-neutral development work (full compiles, workspace builds, broad test suites, workspace clippy sweeps, benchmarks, code generation) through Intendant's remote-compute lane (`intendant ctl remote`) when enabled. Prefer offloading heavy jobs by default unless the user asks to run locally; if the remote lane fails, report the failure instead of silently switching to a heavy local build. Cheap commands, small platform-specific checks, and tests asserting non-root permission or sandbox behavior stay local.
 ---
 
 # Remote Compute: offload heavy work
 
-## The rule
+## When to offload
 
-- Heavy, platform-neutral work — full compiles, workspace builds, broad test
-  runs, workspace clippy, benchmarks, code generation — runs remotely
-  through the daemon's provider-neutral remote-compute lane.
-- Do NOT silently fall back to heavy local work if the cloud lane fails.
-  Report the failure, or pick a genuinely cheap alternative (for example,
-  `cargo check` on the one crate you touched).
-- Cheap commands (focused unit tests, single-crate checks, quick greps and
-  small builds) and small platform-specific checks stay local. Platform CI
-  remains authoritative for platform-only behavior and for final
-  cross-platform confidence.
-- Remote workers run as root: test suites that assert non-root permission
-  or sandbox behavior (permission-injection tests, sandbox-denial
-  assertions) fail there, so a validation battery containing such tests
-  stays local — offload the platform-neutral compile/check/clippy volume
-  around it instead.
+- Prefer offloading heavy, platform-neutral work — full compiles, workspace
+  builds, broad test runs, workspace clippy, benchmarks, code generation —
+  through the daemon's provider-neutral remote-compute lane unless the user
+  asks to run locally.
+- If the remote lane fails, report the failure or use a genuinely cheap local
+  alternative (for example, `cargo check` on the one crate you touched) rather
+  than silently falling back to a heavy local build.
+- Cheap commands (focused unit tests, single-crate checks, quick greps, and
+  small builds) and platform-specific checks stay local. Platform CI remains
+  authoritative for platform-only behavior and final cross-platform confidence.
+- Remote workers run as root: test suites that assert non-root permission or
+  sandbox behavior (permission-injection tests, sandbox-denial assertions) fail
+  there, so keep those local and offload the platform-neutral build/clippy
+  volume around them instead.
 
 ## How to invoke — `intendant ctl remote` (every session kind)
 
@@ -49,7 +48,7 @@ git push origin my-branch    # the worker checks out a PUSHED revision
   your recorded project root (this is what `--cache durable_sccache`
   namespaces by). Unsupervised callers run without a project root — omit
   `--cache` and accept a cold build, and pass `--branch` explicitly.
-- Always run from an isolated git worktree, and omit `--host` so
+- Prefer running from an isolated git worktree, and omit `--host` so
   scheduling stays provider-neutral — reusing or acquiring a matching
   worker is the daemon's job.
 - Iterate with `--source working_tree` (an explicit content-addressed
@@ -111,9 +110,8 @@ schema in their toolsets; `"$INTENDANT" ctl remote` is their lane.
 
 - If the lane errors (no worker available, environment missing, enrollment
   broken), report the acquisition stage, task URL, provider status, and last
-  provider error when present, then continue with cheap local steps only.
-  Escalate the lane failure rather than quietly running the expensive thing
-  locally.
+  provider error when present, and continue with cheap local steps unless the
+  user asks to run the heavier command locally.
 - A "Not signed in" / signed-out failure means the provider lease died —
   leases do not survive daemon restarts, so the lane is down for everyone
   until it is re-armed from the Vault tab. The daemon parks one lane-down

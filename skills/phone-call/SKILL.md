@@ -8,26 +8,21 @@ description: >
 compatibility: Requires a reachable Intendant daemon. macOS only. Requires Vortex Audio HAL plugin, pjsua, and a GUI session with TCC mic permission.
 ---
 
-> Resolve the CLI first:
+> Resolve the CLI:
 >
 > ```bash
 > INTENDANT="${INTENDANT:-$(command -v intendant || cat "${INTENDANT_HOME:-$HOME/.intendant}/cli-path" 2>/dev/null || echo intendant)}"
 > ```
 >
-> If that resolves nothing anywhere (no `$INTENDANT`, nothing on PATH, no
-> `cli-path` descriptor under the Intendant state root), Intendant likely
-> isn't on this machine — this skill does not apply; say so and stop. If
-> the CLI resolves but the daemon does not answer, that is a DIFFERENT
-> stop: say the daemon appears down — do not claim the skill doesn't
-> apply. (A running daemon refreshes the descriptor at boot.)
+> If `intendant` is not installed, this skill does not apply. If it resolves but the daemon does not answer, the daemon is likely not running.
 
 # Phone Call via SIP + Live Audio
 
 ## Prerequisites
 
-- **pjsua** at `~/bin/pjsua`
+- **pjsua** installed on `PATH`
 - **Vortex Audio** HAL plugin installed and set as default input AND output
-- **SIP credentials** in `~/lin` (plaintext password)
+- **SIP credentials** (account URI, registrar/realm, username, and `$SIP_PASSWORD`)
 - **Intendant launched from GUI** (required for macOS mic access / TCC)
 
 ## Steps
@@ -35,23 +30,23 @@ compatibility: Requires a reachable Intendant daemon. macOS only. Requires Vorte
 ### 1. Find Vortex Audio device index
 
 ```bash
-echo "q" | ~/bin/pjsua --null-audio 2>/dev/null | grep -i vortex
+echo "q" | pjsua --null-audio 2>/dev/null | grep -i vortex
 ```
 
 Note the 0-indexed device ID from the output line.
 
 ### 2. Start pjsua
 
-Replace `DEV_IDX`, `PASSWORD` (from `~/lin`), and `TARGET` (SIP URI):
+Replace `DEV_IDX`, `<sip-user>`, `<sip-domain>`, `$SIP_PASSWORD`, and `TARGET` (SIP URI):
 
 ```bash
 (sleep 5 && echo m && sleep 1 && echo TARGET && sleep 300) | \
-  ~/bin/pjsua \
-    --id="sip:intendant7@sip.linphone.org" \
-    --registrar="sip:sip.linphone.org" \
-    --realm="sip.linphone.org" \
-    --username="intendant7" \
-    --password="PASSWORD" \
+  pjsua \
+    --id="sip:<sip-user>@<sip-domain>" \
+    --registrar="sip:<sip-domain>" \
+    --realm="<sip-domain>" \
+    --username="<sip-user>" \
+    --password="$SIP_PASSWORD" \
     --capture-dev=DEV_IDX --playback-dev=DEV_IDX \
     --ec-tail=0 --no-vad \
     --use-srtp=2 --srtp-secure=0 \
@@ -111,7 +106,7 @@ if ! kill -0 "$PJSUA_CALL_PID" 2>/dev/null; then
 fi
 PJSUA_CALL_COMMAND=$(ps -p "$PJSUA_CALL_PID" -o command= 2>/dev/null)
 case "$PJSUA_CALL_COMMAND" in
-  *"$HOME/bin/pjsua"*) kill "$PJSUA_CALL_PID" ;;
+  *pjsua*) kill "$PJSUA_CALL_PID" ;;
   *)
     echo "Refusing cleanup: PID $PJSUA_CALL_PID is not this skill's pjsua process" >&2
     exit 1
@@ -121,7 +116,7 @@ esac
 
 Replace the non-numeric placeholder with the exact PID printed by step 2. The
 validation deliberately fails closed if it was not replaced, is not a positive
-process PID, or no longer identifies `~/bin/pjsua`.
+process PID, or no longer identifies `pjsua`.
 
 ## Response Schema — REQUIRED
 

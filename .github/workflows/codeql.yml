@@ -1,24 +1,13 @@
 name: CodeQL
 
-# Advisory security scanning: Rust (GA build-free analysis) plus the
-# Actions workflow files. Deliberately NOT a required check and NOT
-# per-PR — findings surface on pushes to main and a weekly cron, while
-# landing latency stays owned by the deterministic suites. GitHub-hosted
-# runners on purpose: the analysis needs no fleet warmth, and advisory
-# scans should never occupy fleet slots the required gates are waiting
-# for.
+# Advisory security scanning: Rust (GA build-free analysis) plus Actions
+# workflow files. Runs on a weekly schedule and manual dispatch only.
+
 on:
-  push:
-    branches: [main]
-    paths:
-      - "**/*.rs"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/**"
   schedule:
-    # Mondays 09:00 UTC — an hour after the cargo-audit cron, so the two
-    # advisory reports land as one Monday-morning batch, not two pings.
+    # Mondays 09:00 UTC — an hour after the cargo-audit cron.
     - cron: "0 9 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read

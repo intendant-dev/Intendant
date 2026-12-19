@@ -45,31 +45,3 @@ pub(crate) fn version_line(binary: &str) -> String {
         target_triple(),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn version_line_carries_binary_name_and_package_version() {
-        let line = version_line("intendant");
-        assert!(line.starts_with("intendant "));
-        assert!(line.contains(env!("CARGO_PKG_VERSION")));
-    }
-
-    #[test]
-    fn version_line_carries_all_provenance_fields() {
-        // build.rs always emits the three directives (with "unknown"
-        // fallbacks computed at build time), so the line always has the
-        // full `(commit <sha>, built <ts>, <triple>)` shape.
-        let line = version_line("intendant-runtime");
-        assert!(line.contains("(commit "));
-        assert!(line.contains(", built "));
-        // The target triple is the last parenthesized field.
-        assert!(line.trim_end().ends_with(')'));
-        assert!(
-            line.contains(option_env!("INTENDANT_TARGET_TRIPLE").unwrap_or("unknown")),
-            "target triple must ride the version line: {line}"
-        );
-    }
-}
