@@ -103,13 +103,13 @@ jobs:
         run: cargo check -p intendant -p intendant-runtime -p intendant-connect --locked --target ${{ matrix.target }}
 
       - name: cargo check (library crates)
-        run: cargo check -p intendant-assets -p intendant-build-info -p intendant-core -p intendant-custody -p intendant-display -p intendant-platform --locked --target ${{ matrix.target }}
+        run: cargo check -p intendant-access -p intendant-assets -p intendant-build-info -p intendant-core -p intendant-custody -p intendant-desktop -p intendant-display -p intendant-peer -p intendant-platform -p intendant-protocol -p intendant-providers -p intendant-storage -p intendant-support -p intendant-workspace --locked --target ${{ matrix.target }}
 
       - name: cargo test (binaries)
         run: cargo test -p intendant-runtime -p intendant-connect -p intendant --bins --locked --target ${{ matrix.target }}
 
       - name: cargo test (library crates)
-        run: cargo test -p intendant-core -p intendant-custody -p intendant-display -p intendant-platform --locked --target ${{ matrix.target }}
+        run: cargo test -p intendant-access -p intendant-core -p intendant-custody -p intendant-desktop -p intendant-display -p intendant-peer -p intendant-platform -p intendant-protocol -p intendant-providers -p intendant-storage -p intendant-support -p intendant-workspace --locked --target ${{ matrix.target }}
 
       - name: cargo test e2e (mock provider, headless)
         if: runner.os == 'Linux'

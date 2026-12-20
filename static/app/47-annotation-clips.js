@@ -863,8 +863,8 @@ function togglePendingChipAudio(att) {
           if (!durEl) {
             durEl = document.createElement('span');
             durEl.className = 'chip-audio-dur';
-            const removeBtn = chip.querySelector('.chip-remove');
-            if (removeBtn) chip.insertBefore(durEl, removeBtn);
+            const insertBeforeEl = chip.querySelector('.chip-delivery-hint') || chip.querySelector('.chip-remove');
+            if (insertBeforeEl) chip.insertBefore(durEl, insertBeforeEl);
             else chip.appendChild(durEl);
           }
           durEl.textContent = formatted;
@@ -1057,9 +1057,16 @@ function dashboardTerminalFramesAvailable() {
   );
 }
 
-async function uploadOneFile(file, destination) {
+async function uploadOneFile(file, destination, options = {}) {
+  const reportError = (detail, fullMessage) => {
+    logErrorToActivity(fullMessage);
+    if (typeof options.onError === 'function') {
+      try { options.onError(detail || fullMessage); } catch (_) {}
+    }
+  };
   if (file.size > UPLOAD_MAX_BYTES) {
-    logErrorToActivity(`File too large (${humanBytes(file.size)}): ${file.name}. Cap is ${humanBytes(UPLOAD_MAX_BYTES)}.`);
+    const detail = `File too large (${humanBytes(file.size)}; cap is ${humanBytes(UPLOAD_MAX_BYTES)}).`;
+    reportError(detail, `File too large (${humanBytes(file.size)}): ${file.name}. Cap is ${humanBytes(UPLOAD_MAX_BYTES)}.`);
     return null;
   }
   const mime = file.type || 'application/octet-stream';
@@ -1078,12 +1085,14 @@ async function uploadOneFile(file, destination) {
         signal: controller.signal,
       });
       if (json?._httpOk === false) {
-        logErrorToActivity(`Upload failed (${file.name}): ${json.error || json._httpStatus || 'error'}`);
+        const detail = String(json.error || json._httpStatus || 'error');
+        reportError(detail, `Upload failed (${file.name}): ${detail}`);
         return null;
       }
     } else {
       if (dashboardConnectModeEnabled()) {
-        logErrorToActivity(`Upload failed (${file.name}): Hosted Connect upload access is unavailable.`);
+        const detail = 'Hosted Connect upload access is unavailable.';
+        reportError(detail, `Upload failed (${file.name}): ${detail}`);
         return null;
       }
       const resp = await fetch(`/api/session/current/uploads?${q}`, {
@@ -1094,17 +1103,21 @@ async function uploadOneFile(file, destination) {
       });
       json = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        logErrorToActivity(`Upload failed (${file.name}): ${json.error || resp.statusText}`);
+        const detail = String(json.error || resp.statusText || `HTTP ${resp.status}`);
+        reportError(detail, `Upload failed (${file.name}): ${detail}`);
         return null;
       }
     }
-    await onUploadReady(json);
+    if (!options.deferChip) {
+      await onUploadReady(json);
+    }
     return json;
   } catch (e) {
     if (e && e.name === 'AbortError') {
-      logErrorToActivity(`Upload timed out (${file.name}).`);
+      reportError('Upload timed out.', `Upload timed out (${file.name}).`);
     } else {
-      logErrorToActivity(`Upload failed (${file.name}): ${e}`);
+      const detail = String(e?.message || e || 'network error');
+      reportError(detail, `Upload failed (${file.name}): ${e}`);
     }
     return null;
   } finally {
@@ -1307,11 +1320,102 @@ function clippedAttachmentLabel(name, suffix) {
   return '📎 ' + clipped + suffix;
 }
 
+const PATH_ONLY_AUDIO_BACKENDS = new Set(['claude-code', 'codex', 'pi']);
+
+function classifyAudioDeliveryMode(rawBackend, rawProvider) {
+  const normBackend = typeof normalizeAgentId === 'function'
+    ? normalizeAgentId(rawBackend)
+    : String(rawBackend || '').trim().toLowerCase();
+  if (normBackend) {
+    return PATH_ONLY_AUDIO_BACKENDS.has(normBackend) ? 'path_only' : 'inline';
+  }
+  const prov = String(rawProvider || '').trim().toLowerCase();
+  if (!prov || prov === '--') return 'inline';
+  const provAsAgent = typeof normalizeAgentId === 'function' ? normalizeAgentId(prov) : '';
+  if (provAsAgent) {
+    return PATH_ONLY_AUDIO_BACKENDS.has(provAsAgent) ? 'path_only' : 'inline';
+  }
+  if (prov === 'anthropic' || prov.startsWith('anthropic/') || prov.startsWith('claude')) {
+    return 'path_only';
+  }
+  return 'inline';
+}
+
+function currentTargetAudioDeliveryMode() {
+  try {
+    const sid = typeof resolvePromptTargetSessionId === 'function'
+      ? String(resolvePromptTargetSessionId() || '').trim()
+      : '';
+    if (sid) {
+      const win = (typeof sessionWindows !== 'undefined' && sessionWindows)
+        ? sessionWindows.get(sid)
+        : null;
+      const meta = (typeof sessionMetadataById !== 'undefined' && sessionMetadataById)
+        ? (sessionMetadataById.get(sid) || {})
+        : {};
+      let cached = null;
+      if (typeof _cachedSessions !== 'undefined' && Array.isArray(_cachedSessions)) {
+        cached = _cachedSessions.find((s) => s && (
+          s.session_id === sid ||
+          s.backend_session_id === sid ||
+          s.intendant_session_id === sid ||
+          s.resume_id === sid
+        )) || null;
+      }
+      const sessionBackend = (typeof externalSourceForSessionWindow === 'function'
+        ? externalSourceForSessionWindow(sid, win)
+        : '')
+        || (typeof normalizeAgentId === 'function'
+          ? normalizeAgentId(
+              meta.backendSource || meta.backend_source || meta.source ||
+              win?.remoteSource || win?.source ||
+              cached?.backend_source || cached?.backendSource || cached?.source || ''
+            )
+          : '');
+      if (sessionBackend) {
+        return classifyAudioDeliveryMode(sessionBackend, '');
+      }
+      let sessionProvider = String(meta.provider || win?.provider || cached?.provider || '').trim();
+      if (!sessionProvider) {
+        const fg = typeof explicitForegroundSessionId === 'function'
+          ? explicitForegroundSessionId()
+          : '';
+        if (!fg || fg === sid) {
+          const sbProv = String(document.getElementById('sb-provider')?.textContent || '').trim();
+          if (sbProv && sbProv !== '--') sessionProvider = sbProv;
+        }
+      }
+      return classifyAudioDeliveryMode('', sessionProvider);
+    }
+
+    const defaultBackend =
+      (typeof currentExternalAgent !== 'undefined' && currentExternalAgent !== null)
+        ? currentExternalAgent
+        : (
+          (typeof controlCurrentBackend !== 'undefined' && controlCurrentBackend) ||
+          (typeof newSessionConfiguredAgent !== 'undefined' && newSessionConfiguredAgent) ||
+          (typeof gatewayConfig !== 'undefined' && gatewayConfig && gatewayConfig.external_agent) ||
+          ''
+        );
+    const normDefault = typeof normalizeAgentId === 'function'
+      ? normalizeAgentId(defaultBackend)
+      : String(defaultBackend || '').trim().toLowerCase();
+    if (normDefault) {
+      return classifyAudioDeliveryMode(normDefault, '');
+    }
+    const sbProv = String(document.getElementById('sb-provider')?.textContent || '').trim();
+    return classifyAudioDeliveryMode('', sbProv);
+  } catch (_) {
+    return 'inline';
+  }
+}
+
 function buildPendingAttachmentChip(att) {
   const chip = document.createElement('span');
   chip.className = 'pending-attachment-chip';
   const displayName = pendingAttachmentDisplayName(att);
-  const isPlayableAudio = Boolean(att.audioUrl && isAudioMimeOrName(att.uploadMime, displayName));
+  const isAudioChip = isAudioMimeOrName(att.uploadMime, displayName);
+  const isPlayableAudio = Boolean(att.audioUrl && isAudioChip);
   chip.title = att.note
     ? `${displayName || att.frameId} — ${att.note}`
     : (displayName || att.frameId);
@@ -1372,6 +1476,13 @@ function buildPendingAttachmentChip(att) {
       dur.textContent = durText;
       chip.appendChild(dur);
     }
+  }
+  if (isAudioChip && currentTargetAudioDeliveryMode() === 'path_only') {
+    const hint = document.createElement('span');
+    hint.className = 'chip-delivery-hint';
+    hint.title = 'This backend receives the stored file path rather than inline audio bytes';
+    hint.textContent = 'path only';
+    chip.appendChild(hint);
   }
   const x = document.createElement('button');
   x.className = 'chip-remove';

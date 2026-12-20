@@ -64,7 +64,7 @@ cargo build --release     # → target/release/{intendant-runtime, intendant, in
 cargo build               # debug
 cargo check               # type-check only
 cargo test -p intendant-runtime -p intendant-connect -p intendant --bins
-cargo test -p intendant-core -p intendant-custody -p intendant-display -p intendant-platform
+cargo test -p intendant-access -p intendant-core -p intendant-custody -p intendant-desktop -p intendant-display -p intendant-peer -p intendant-platform -p intendant-protocol -p intendant-providers -p intendant-storage -p intendant-support -p intendant-workspace
 cargo nextest run -p intendant --bins  # faster bin tests; needs cargo-nextest
                                       # (config in .config/nextest.toml)
 cargo build -p intendant-runtime && cargo test -p intendant --test e2e
@@ -124,48 +124,43 @@ Read the source to change Intendant, not to operate it.
 
 ```
 src/
-└── bin/caller/                 # the intendant controller:
-    ├── main.rs                 # entry: CLI flags/help, panic hook, startup prologue + mode dispatch
-    ├── agent_loop.rs, run_modes.rs, external_mode.rs, external_supervision.rs, display_glue.rs   # carved from main.rs: the native loop + orchestration handlers; native/external mode runners; external supervision helpers; frame/CU/user-display glue
-    ├── startup/                # web bind/TLS + peer boot; the three mode branches (daemon, mcp_mode, headless)
-    ├── control_plane.rs, event.rs, frontend.rs   # single-writer state; EventBus + ControlMsg; state snapshots
-    ├── session_supervisor/, task_dispatch.rs, file_watcher.rs   # daemon: sessions (dispatch/launch/sub_agents/routing/agent_config/registry slices), dispatch, rewind snapshots
-    ├── agenda/, memory/       # durable parked intent/reminders/schedules; local append-only JSONL memory store
-    ├── provider/, tools.rs, prompts.rs, approval.rs   # provider/: ChatProvider + selection (mod.rs), per-provider openai/anthropic/gemini
-    ├── sub_agent.rs, worktree.rs, worktree_inventory.rs, agent_runner.rs   # native multi-agent
-    ├── managed_context_ops/, context_rewind.rs, fission_ledger.rs, fission_lifecycle.rs, lineage_ledger.rs   # managed context: pressure/rewinds/fission/lineage
+└── bin/caller/                 # the intendant controller (re-exports workspace library crates):
+    ├── main.rs                 # entry: CLI flags/help, panic hook, startup prologue, runtime hook wiring + mode dispatch
+    ├── agent_loop.rs, run_modes.rs, external_mode.rs, external_supervision.rs, display_glue.rs   # native loop + orchestration; external mode runners & supervision; frame/CU/audio attachment glue
+    ├── startup/                # web bind/TLS + peer boot; daemon / mcp_mode / headless entrypoints
+    ├── control_plane.rs, task_dispatch.rs, session_supervisor/   # single-writer state; daemon session dispatch/launch/sub-agents
+    ├── agenda/                 # durable parked intent, reminders, schedules, automations
+    ├── external_agent/         # supervise Codex / Claude Code / Kimi Code / Pi / Antigravity CLI
     ├── session_fork/, message_search/   # backend-aware fork surgery; cross-backend transcript index
-    ├── external_agent/         # supervise Codex / Claude Code / Kimi Code / Pi / Antigravity CLI (+ external_wrapper_index.rs)
-    ├── pi_history.rs           # bounded Pi v3 catalog/replay/search source of truth
-    ├── access/                 # trust architecture: client keys, IAM, org roots/issuers/ORL, enrollment, peer identity policy + cert pinning, platform keystores
-    ├── credential_leases.rs, credential_egress.rs, daemon_identity.rs, connect_rendezvous.rs   # credential custody; Connect client
-    ├── peer/, web_tls.rs       # peer federation (transport, pairing; identity policy lives in access/); native HTTPS/WSS
-    ├── display_glue.rs, display_requests.rs, shared_view_lifecycle.rs   # controller ↔ intendant-display glue and grants
-    ├── computer_use.rs, ax.rs, recording.rs
-    ├── presence.rs, live_audio.rs, audio_routing.rs, transcription.rs, quarantine.rs, schema_validator.rs
-    ├── web_gateway/                # HTTP/WS gateway: listener (accept/TLS), ws_session (WS tasks), http_dispatch (route dispatch), http, routes_{sessions,files,peers,access}, session_catalog/, settings, access_gates, input_authority, dashboard_presence, connect_bootstrap, peer_requests, agent_card, mcp_gate, static_assets
-    ├── dashboard_control/, terminal.rs, browser_workspace.rs   # dashboard tunnel (method table + wire/dispatch/api slices); PTY registry; agent browser
-    ├── mcp/, mcp_client.rs, control.rs
-    ├── transfer_store.rs, upload_store.rs, peer_file_transfer.rs   # transfer jobs; upload/attachment stores
-    ├── session_log/, session_names.rs, session_vitals.rs, background_tasks.rs, project.rs, app_state_pricing.rs
-    ├── auth_ceremony.rs, {codex,claude,kimi}_auth_ceremony.rs, global_store.rs
-    ├── sandbox.rs, daemon_log_tee.rs, diagnostics.rs, …
+    ├── web_gateway/            # HTTP/WS gateway (listener, ws_session, http_dispatch, routes_*, session_catalog/, access_gates, static_assets)
+    ├── dashboard_control/, gateway_routes.rs   # dashboard tunnel (method table + wire/dispatch/api slices)
+    ├── mcp/, mcp_client.rs, control.rs, ctl.rs   # MCP server/client + `intendant ctl` CLI
+    ├── connect_rendezvous.rs, relay_tunnel.rs, access_control_msg.rs   # Connect client + ControlMsg policy glue
+    ├── live_audio.rs, prompts.rs, sub_agent.rs, agent_runner.rs, auth_ceremony*, skill_* / user_* / plugin_registry.rs, …
 crates/intendant-runtime    # intendant-runtime binary (write-sandboxed command executor; zero display/Connect deps)
 crates/intendant-connect    # intendant-connect binary (hosted rendezvous, DNS, fleet sync, push, transparency log)
 crates/intendant-build-info # isolated git SHA / build-timestamp leaf crate (commits never invalidate the monolith)
 crates/intendant-assets     # isolated static asset embedder (app.html assembly, WASM freshness, build-time pre-gzip)
-crates/{presence-core, presence-web, station-web, xr-web}   # WASM: shared presence types/tools/dispatch, browser presence, Station, XR
+crates/{presence-core, presence-web, station-web}   # WASM: shared presence types/tools/dispatch, browser presence, Station
+crates/intendant-core       # shared-vocabulary leaf: error, autonomy, env scrubbing, frames, net, peer_id, usage, vitals, conversation (+ AudioData), fs_util, skills
 crates/intendant-platform   # OS integration leaf: platform probes/spawn (platform.rs), DisplayTarget, virtual-display mgmt (vision.rs)
-crates/intendant-core       # shared-vocabulary leaf: error, autonomy, env scrubbing, frames, net, peer_id, usage, vitals, conversation, state paths, skills
-crates/intendant-display    # the WebRTC display pipeline (encoder pool, tiles, capture backends, per-OS input)
-crates/intendant-custody     # custody backends: fail-closed trait, sealed blobs, keychain wrapping key (Track K)
+crates/intendant-display    # the WebRTC display pipeline (encoder pool, tiles, capture backends, VP8 C shim, per-OS input)
+crates/intendant-custody    # custody backends: fail-closed trait, sealed blobs, keychain wrapping key (Track K)
+crates/intendant-storage    # storage & catalog helpers: worktrees, command_log, capacity, pricing, builtin_skills, tool_batch, quarantine, schema_validator, global_store
+crates/intendant-desktop    # desktop automation: macos_monitor/, ax, windows_uia, atspi_read, computer_use, cu_observation/readiness, audio_routing
+crates/intendant-access     # trust architecture: access/ (IAM, org roots, enrollment, hosted_control), web_tls, fleet_cert, hosted_verify, daemon/pgp identity, key_custody, sandbox, loopback_token
+crates/intendant-support    # operational support: credential_egress, openai_chatgpt_auth, vault_{store,deposits}, service_mode, background_tasks, diagnostics
+crates/intendant-protocol   # shared wire DTOs (dto/), project config, EventBus/ControlMsg/AppEvent, frontend, session_log/, file_watcher, upload_store, transfer_store, approval
+crates/intendant-peer       # peer federation: peer/ (registry, actor, transport, pairing, upcast, http_api), peer_file_transfer
+crates/intendant-providers  # native LLM providers (openai, anthropic, gemini + audio modality), tools, credential_leases, presence, transcription, recording
+crates/intendant-workspace  # runtime environment: browser_workspace/, terminal/, handover/, memory/, coordination/, session_vitals, session_activity
 crates/rustc-governor       # machine-wide rustc/link concurrency governor used by dev and CI wrappers
 crates/app-html-assembler   # assembles static/app.html from static/app/ (crates/intendant-assets/build.rs + CI regen gate)
 static/         # dashboard SPA: app/ fragments (source) → generated app.html; compiled wasm-web/ + wasm-station/
 macos-app/      # native macOS WKWebView wrapper (built by scripts/bundle-macos.sh)
 vendor/         # vortex-guest-tools (macOS Vortex Audio HAL plugin)
 scripts/        # setup-{linux,macos,windows}, setup-lan*, bundle-macos, validate-dashboard.cjs (dashboard/Station QA), …
-skills/         # agenda, memory, operating/log search, visual collaboration, calls, E2E guides
+skills/         # agenda, memory, operating/log search, visual collaboration, calls, vibe-compose, E2E guides
 plugins/        # bundled first-party plugin packages (payload skills materialize only while enabled — plugin_registry.rs); plugins, skills (incl. per-skill disable + user-added), and automation definitions are owner-managed from the dashboard's Plugins & Skills tab
 automations/    # house automation definitions (sealed SKILL.md files the Automate sheet stamps — agenda/definitions.rs; personal/dashboard-added copies live under <state root>/automations/)
 skills-internal/ # dev-fleet-only skills (symlinked by scripts/install-dev-skills.sh; NEVER embedded or installed by product code)

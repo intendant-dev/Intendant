@@ -208,6 +208,17 @@ func cmdRender(_ args: [String]) {
         fail("CoreAudio offline setup failed: \(error.localizedDescription)")
     }
 
+    let fm = FileManager.default
+    var isDir: ObjCBool = false
+    if fm.fileExists(atPath: outURL.path, isDirectory: &isDir), isDir.boolValue {
+        fail("output path is a directory, refusing to overwrite: \(outURL.path)")
+    }
+    if midiURL.resolvingSymlinksInPath().standardizedFileURL == outURL.resolvingSymlinksInPath().standardizedFileURL {
+        fail("output path resolves to the same file as input MIDI: \(outURL.path)")
+    }
+    let outDir = outURL.deletingLastPathComponent()
+    let tmpURL = outDir.appendingPathComponent(".\(outURL.lastPathComponent).tmp-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString).wav")
+
     let wavSettings: [String: Any] = [
         AVFormatIDKey: kAudioFormatLinearPCM,
         AVSampleRateKey: sampleRate,
@@ -216,80 +227,90 @@ func cmdRender(_ args: [String]) {
         AVLinearPCMIsFloatKey: false,
         AVLinearPCMIsBigEndianKey: false,
     ]
-    let outFile: AVAudioFile
-    do {
-        if FileManager.default.fileExists(atPath: outURL.path) {
-            try FileManager.default.removeItem(at: outURL)
-        }
-        outFile = try AVAudioFile(forWriting: outURL, settings: wavSettings, commonFormat: .pcmFormatFloat32, interleaved: false)
-    } catch {
-        fail("failed to open output WAV: \(error.localizedDescription)")
-    }
-
-    guard let buffer = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: maxFrames) else {
-        fail("failed to allocate render buffer")
-    }
-
     let totalDuration = parsed.durationSec + tailSec
     let totalFrames = AVAudioFramePosition(ceil(totalDuration * sampleRate))
-    var renderedFrames: AVAudioFramePosition = 0
-    var evIdx = 0
     let events = parsed.events
 
-    // Render in small blocks (256 frames ~= 5.8ms) for crisp note/pedal timing.
-    let blockSize: AVAudioFrameCount = 256
-    while renderedFrames < totalFrames {
-        let nowSec = Double(renderedFrames) / sampleRate
-        while evIdx < events.count && events[evIdx].timeSec <= nowSec {
-            let b = events[evIdx].bytes
-            if !b.isEmpty {
-                let status = b[0]
-                let d1: UInt8 = b.count > 1 ? b[1] : 0
-                let d2: UInt8 = b.count > 2 ? b[2] : 0
-                let hi = status & 0xF0
-                let ch = status & 0x0F
-                switch hi {
-                case 0x90:
-                    if d2 > 0 { sampler.startNote(d1, withVelocity: d2, onChannel: ch) }
-                    else { sampler.stopNote(d1, onChannel: ch) }
-                case 0x80:
-                    sampler.stopNote(d1, onChannel: ch)
-                case 0xB0:
-                    sampler.sendController(d1, withValue: d2, onChannel: ch)
-                case 0xC0:
-                    sampler.sendProgramChange(d1, onChannel: ch)
-                case 0xE0:
-                    let bend = UInt16(d1) | (UInt16(d2) << 7)
-                    sampler.sendPitchBend(bend, onChannel: ch)
-                default:
-                    break
-                }
-            }
-            evIdx += 1
+    do {
+        var outFile: AVAudioFile? = try AVAudioFile(
+            forWriting: tmpURL,
+            settings: wavSettings,
+            commonFormat: .pcmFormatFloat32,
+            interleaved: false
+        )
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: maxFrames) else {
+            try? fm.removeItem(at: tmpURL)
+            fail("failed to allocate render buffer")
         }
 
-        let framesToRender = AVAudioFrameCount(min(AVAudioFramePosition(blockSize), totalFrames - renderedFrames))
-        do {
+        var renderedFrames: AVAudioFramePosition = 0
+        var evIdx = 0
+        // Render in small blocks (256 frames ~= 5.8ms) for crisp note/pedal timing.
+        let blockSize: AVAudioFrameCount = 256
+        while renderedFrames < totalFrames {
+            let nowSec = Double(renderedFrames) / sampleRate
+            while evIdx < events.count && events[evIdx].timeSec <= nowSec {
+                let b = events[evIdx].bytes
+                if !b.isEmpty {
+                    let status = b[0]
+                    let d1: UInt8 = b.count > 1 ? b[1] : 0
+                    let d2: UInt8 = b.count > 2 ? b[2] : 0
+                    let hi = status & 0xF0
+                    let ch = status & 0x0F
+                    switch hi {
+                    case 0x90:
+                        if d2 > 0 { sampler.startNote(d1, withVelocity: d2, onChannel: ch) }
+                        else { sampler.stopNote(d1, onChannel: ch) }
+                    case 0x80:
+                        sampler.stopNote(d1, onChannel: ch)
+                    case 0xB0:
+                        sampler.sendController(d1, withValue: d2, onChannel: ch)
+                    case 0xC0:
+                        sampler.sendProgramChange(d1, onChannel: ch)
+                    case 0xE0:
+                        let bend = UInt16(d1) | (UInt16(d2) << 7)
+                        sampler.sendPitchBend(bend, onChannel: ch)
+                    default:
+                        break
+                    }
+                }
+                evIdx += 1
+            }
+
+            let framesToRender = AVAudioFrameCount(min(AVAudioFramePosition(blockSize), totalFrames - renderedFrames))
             let status = try engine.renderOffline(framesToRender, to: buffer)
             switch status {
             case .success:
-                try outFile.write(from: buffer)
+                try outFile!.write(from: buffer)
                 renderedFrames += AVAudioFramePosition(buffer.frameLength)
             case .insufficientDataFromInputNode:
                 break
             case .cannotDoInCurrentContext:
                 continue
             case .error:
-                fail("offline render error")
+                throw NSError(domain: "midi_tool", code: 3, userInfo: [NSLocalizedDescriptionKey: "offline render error"])
             @unknown default:
-                fail("unknown render status")
+                throw NSError(domain: "midi_tool", code: 4, userInfo: [NSLocalizedDescriptionKey: "unknown render status"])
             }
-        } catch {
-            fail("render loop failed: \(error.localizedDescription)")
         }
-    }
 
-    engine.stop()
+        // Flush and close AVAudioFile header before atomic publish.
+        outFile = nil
+        engine.stop()
+
+        if fm.fileExists(atPath: outURL.path, isDirectory: &isDir) {
+            if isDir.boolValue {
+                throw NSError(domain: "midi_tool", code: 5, userInfo: [NSLocalizedDescriptionKey: "output path became a directory"])
+            }
+            _ = try fm.replaceItemAt(outURL, withItemAt: tmpURL)
+        } else {
+            try fm.moveItem(at: tmpURL, to: outURL)
+        }
+    } catch {
+        engine.stop()
+        try? fm.removeItem(at: tmpURL)
+        fail("render failed: \(error.localizedDescription)")
+    }
     let info: [String: Any] = [
         "output": outURL.path,
         "duration_sec": (totalDuration * 100).rounded() / 100,

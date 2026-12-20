@@ -174,6 +174,64 @@ pub(crate) async fn resolve_frame_attachments(
 /// the gateway's `/raw` route — so the canonical `UserMessageLog` row can
 /// persist and replay what the user attached. Frame entries mint no ref
 /// (no upload blob to serve).
+/// Pack an audio file exceeding `max_bytes` into a high-bitrate MP3 for
+/// inline multimodal delivery (called once at attachment resolution, never
+/// re-run per turn; leaves the untouched original on disk for playback).
+/// Tries 256 kbps first, then 160 kbps if still over budget. Enforces both a
+/// wall-clock timeout and a strict stdout byte cap so a malformed file can
+/// neither hang nor exhaust memory.
+fn pack_large_audio_for_inline(src_path: &std::path::Path, max_bytes: usize) -> Option<(String, String)> {
+    use base64::Engine as _;
+    use std::io::Read as _;
+
+    for bitrate in ["256k", "160k"] {
+        let mut child = std::process::Command::new("ffmpeg")
+            .arg("-y")
+            .arg("-v")
+            .arg("error")
+            .arg("-i")
+            .arg(src_path)
+            .args(["-vn", "-codec:a", "libmp3lame", "-b:a", bitrate, "-f", "mp3", "pipe:1"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+
+        let stdout = child.stdout.take()?;
+        let cap = max_bytes.saturating_add(1);
+        let reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout.take(cap as u64).read_to_end(&mut buf);
+            buf
+        });
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+            }
+        };
+        let bytes = reader.join().unwrap_or_default();
+        if status.is_some_and(|s| s.success()) && !bytes.is_empty() && bytes.len() <= max_bytes {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            return Some((b64, "audio/mpeg".to_string()));
+        }
+    }
+    None
+}
+
 pub(crate) async fn resolve_attachments(
     ids: &[String],
     registry: &Arc<tokio::sync::RwLock<frames::FrameRegistry>>,
@@ -210,7 +268,14 @@ pub(crate) async fn resolve_attachments_with_scopes(
             else {
                 continue;
             };
-            const AUDIO_INLINE_CAP_BYTES: u64 = 25 * 1024 * 1024;
+            // Inline audio budget: 14 MiB raw (~18.7 MiB base64) stays safely
+            // under Gemini's 20 MB total inline HTTP cap and OpenAI's 50 MiB
+            // Responses API `audio_url` cap. Longer recordings (up to the
+            // 100 MiB upload cap, e.g. 10 min of 44.1 kHz stereo LX708 WAV)
+            // are packed ONCE here via `ffmpeg` to high-bitrate MP3 while
+            // keeping the original lossless file untouched on disk.
+            const AUDIO_INLINE_RAW_CAP_BYTES: u64 = 14 * 1024 * 1024;
+            const AUDIO_PACK_MAX_INPUT_BYTES: u64 = 100 * 1024 * 1024;
             let display_name = d.original_name.clone().unwrap_or_else(|| d.name.clone());
             if d.is_image() {
                 // Load the bytes eagerly so Gemini ACP can base64-encode
@@ -233,20 +298,31 @@ pub(crate) async fn resolve_attachments_with_scopes(
                     ),
                 ));
             } else if d.is_audio() {
-                let inlined = if d.size <= AUDIO_INLINE_CAP_BYTES {
+                let inlined: Option<(String, String)> = if d.size <= AUDIO_INLINE_RAW_CAP_BYTES {
                     std::fs::read(&d.path).ok().map(|bytes| {
                         use base64::Engine;
-                        base64::engine::general_purpose::STANDARD.encode(&bytes)
+                        (
+                            base64::engine::general_purpose::STANDARD.encode(&bytes),
+                            d.mime.clone(),
+                        )
                     })
+                } else if d.size <= AUDIO_PACK_MAX_INPUT_BYTES {
+                    let src_path = d.path.clone();
+                    tokio::task::spawn_blocking(move || {
+                        pack_large_audio_for_inline(&src_path, AUDIO_INLINE_RAW_CAP_BYTES as usize)
+                    })
+                    .await
+                    .ok()
+                    .flatten()
                 } else {
                     None
                 };
-                if let Some(base64) = inlined {
+                if let Some((base64, mime_type)) = inlined {
                     out.push(external_agent::AgentAttachment::Audio(
                         external_agent::AgentAudioAttachment {
                             local_path: d.path.clone(),
                             base64,
-                            mime_type: d.mime.clone(),
+                            mime_type,
                             name: display_name.clone(),
                             size: d.size,
                         },

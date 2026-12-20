@@ -977,80 +977,40 @@ impl streaming::SseFold for OpenAIStreamFold {
     }
 }
 
-/// Build a Responses API `input_audio` part from an [`crate::conversation::AudioData`]
-/// attachment. OpenAI natively accepts `"wav"` and `"mp3"`; other audio
-/// containers are opportunistically transcoded to 24 kHz mono WAV via
-/// `ffmpeg`. If `ffmpeg` is missing or fails, returns `None` so the request
-/// still succeeds with the stored-path prelude already present in `m.content`.
-fn openai_input_audio_part(aud: &crate::conversation::AudioData) -> Option<serde_json::Value> {
-    let base_mime = aud
-        .media_type
-        .split(';')
-        .next()
-        .unwrap_or(&aud.media_type)
-        .trim()
-        .to_ascii_lowercase();
-    let (format_str, b64_data): (&str, std::borrow::Cow<'_, str>) = match base_mime.as_str() {
-        "audio/wav" | "audio/x-wav" | "audio/wave" => {
-            ("wav", std::borrow::Cow::Borrowed(&aud.data))
-        }
-        "audio/mpeg" | "audio/mp3" => ("mp3", std::borrow::Cow::Borrowed(&aud.data)),
-        other => {
-            let wav_b64 = transcode_audio_base64_to_wav(&aud.data, other)?;
-            ("wav", std::borrow::Cow::Owned(wav_b64))
-        }
-    };
-    Some(serde_json::json!({
-        "type": "input_audio",
-        "input_audio": {
-            "data": b64_data.as_ref(),
-            "format": format_str,
-        }
-    }))
+/// Canonicalize audio MIME types for OpenAI Responses API `input_audio`
+/// `audio_url` data URLs (strips `;codecs=...` parameters and normalizes
+/// browser/OS aliases).
+fn canonical_openai_audio_mime(mime: &str) -> &str {
+    let base = mime.split(';').next().unwrap_or(mime).trim();
+    if base.eq_ignore_ascii_case("audio/x-wav") || base.eq_ignore_ascii_case("audio/wave") {
+        "audio/wav"
+    } else if base.eq_ignore_ascii_case("audio/mp3") {
+        "audio/mpeg"
+    } else if base.eq_ignore_ascii_case("audio/m4a") || base.eq_ignore_ascii_case("audio/x-m4a") {
+        "audio/mp4"
+    } else if base.is_empty() {
+        "audio/wav"
+    } else {
+        base
+    }
 }
 
-/// Opportunistically transcode base64-encoded non-WAV/MP3 audio into 24 kHz
-/// mono WAV via `ffmpeg`. Writes to a seekable temp file so container formats
-/// whose metadata sits at the tail (such as MP4/M4A) decode reliably without
-/// pipe deadlocks.
-fn transcode_audio_base64_to_wav(b64: &str, base_mime: &str) -> Option<String> {
-    use base64::Engine as _;
-    use std::io::Write as _;
-
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(b64.trim())
-        .ok()?;
-    if raw.is_empty() {
+/// Build an OpenAI Responses API `input_audio` content part from an
+/// [`crate::conversation::AudioData`] attachment.
+///
+/// The Responses API accepts container formats (`audio/wav`, `audio/mpeg`,
+/// `audio/ogg`, `audio/mp4`, `audio/webm`, `audio/flac`, …) directly via a
+/// base64 `audio_url` data URL (up to 50 MiB inline).
+fn openai_input_audio_part(aud: &crate::conversation::AudioData) -> Option<serde_json::Value> {
+    let data = aud.data.trim();
+    if data.is_empty() {
         return None;
     }
-    let suffix = match base_mime {
-        "audio/ogg" => ".ogg",
-        "audio/flac" => ".flac",
-        "audio/webm" => ".webm",
-        "audio/mp4" | "audio/m4a" | "audio/x-m4a" => ".m4a",
-        "audio/aac" => ".aac",
-        _ => ".audio",
-    };
-    let mut input = tempfile::Builder::new().suffix(suffix).tempfile().ok()?;
-    input.write_all(&raw).ok()?;
-    input.flush().ok()?;
-
-    let output = std::process::Command::new("ffmpeg")
-        .arg("-y")
-        .arg("-v")
-        .arg("error")
-        .arg("-i")
-        .arg(input.path())
-        .args(["-ar", "24000", "-ac", "1", "-f", "wav", "pipe:1"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() || output.stdout.is_empty() {
-        return None;
-    }
-    Some(base64::engine::general_purpose::STANDARD.encode(&output.stdout))
+    let mime = canonical_openai_audio_mime(&aud.media_type);
+    Some(serde_json::json!({
+        "type": "input_audio",
+        "audio_url": format!("data:{mime};base64,{data}"),
+    }))
 }
 
 /// Build OpenAI request parts (shared between streaming and non-streaming).
@@ -1223,10 +1183,8 @@ mod tests {
         assert_eq!(content[0]["type"], "input_text");
         assert_eq!(content[0]["text"], "check these takes");
         assert_eq!(content[1]["type"], "input_audio");
-        assert_eq!(content[1]["input_audio"]["format"], "wav");
-        assert_eq!(content[1]["input_audio"]["data"], "V0FW");
+        assert_eq!(content[1]["audio_url"], "data:audio/wav;base64,V0FW");
         assert_eq!(content[2]["type"], "input_audio");
-        assert_eq!(content[2]["input_audio"]["format"], "mp3");
-        assert_eq!(content[2]["input_audio"]["data"], "TVAz");
+        assert_eq!(content[2]["audio_url"], "data:audio/mpeg;base64,TVAz");
     }
 }

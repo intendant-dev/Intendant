@@ -25,13 +25,14 @@ intendant ctl session note \
 ```
 
 - `--audio` and `--image` can be repeated to share multiple variations (e.g. Take A vs Take B) in one note.
-- Keep rendered clips compact (e.g. 24–44.1 kHz stereo/mono WAV or MP3, well under the ~10 MB per-note base64 budget). `ffmpeg` can trim or convert to MP3/WAV quickly if a render is long.
+- Decoded attachment caps for `post_session_note` / `ctl session note`: up to **4 audio clips** (≤ **8 MiB** per clip) and **6 images** (≤ **4 MiB** each), **10 MiB total** combined decoded media per note (~48 s of 44.1 kHz stereo WAV, ~2 min 55 s of 24 kHz mono WAV, or ~5+ min of 256 kbps MP3). Use `ffmpeg -i out.wav -b:a 192k out.mp3` when returning longer stereo takes.
 
-## 3. Rendering Ideas to Audio (Zero-Setup Scripts Bundled Here)
+## 3. Rendering Ideas to Audio (Bundled Helpers)
 
 This skill ships two self-contained helpers in `scripts/` (relative to this `SKILL.md`):
 
-### Write MIDI + Render Piano Roll (`scripts/piano_roll.py`)
+### Write MIDI + Optional Piano Roll (`scripts/piano_roll.py`)
+`write_midi` uses only the Python standard library; `render_piano_roll` additionally uses `matplotlib` if installed.
 ```python
 import sys
 sys.path.insert(0, "<skill-dir>/scripts")

@@ -1395,6 +1395,18 @@ html.ui-v2 .pending-attachment-chip .chip-audio-dur {
   border-radius: 4px;
   background: var(--surface-2);
 }
+html.ui-v2 .pending-attachment-chip .chip-delivery-hint {
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: var(--amber);
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  border: 1px solid rgba(var(--amber-rgb), .32);
+  background: rgba(var(--amber-rgb), .1);
+  white-space: nowrap;
+}
 html.ui-v2 .pending-attachment-chip .chip-remove {
   border: 0;
   background: transparent;
@@ -2363,6 +2375,11 @@ html.ui-v2 .global-record-btn.paused {
   border-color: rgba(var(--amber-rgb), .55);
   background: rgba(var(--amber-rgb), .12);
 }
+html.ui-v2 .global-record-btn.has-failed {
+  color: var(--rose);
+  border-color: rgba(var(--rose-rgb), .55);
+  background: rgba(var(--rose-rgb), .1);
+}
 html.ui-v2 .global-record-btn.recording {
   color: var(--rose);
   border-color: var(--rose);
@@ -2413,6 +2430,9 @@ html.ui-v2 .audio-compose-tray[data-state="recording"] {
 }
 html.ui-v2 .audio-compose-tray[data-state="paused"] {
   border-color: rgba(var(--amber-rgb), .38);
+}
+html.ui-v2 .audio-compose-tray[data-state="failed"] {
+  border-color: rgba(var(--rose-rgb), .45);
 }
 @media (prefers-reduced-motion: no-preference) {
   html.ui-v2 .audio-compose-tray:not([hidden]) {
@@ -2480,7 +2500,8 @@ html.ui-v2 .audio-compose-timer {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--text);
-  min-width: 54px;
+  min-width: 108px;
+  white-space: nowrap;
 }
 
 html.ui-v2 .audio-compose-viz {
@@ -2602,6 +2623,54 @@ html.ui-v2 .audio-compose-btn.ghost:hover:not(:disabled) {
   background: var(--hover-wash);
   color: var(--text);
 }
+html.ui-v2 .audio-compose-btn.danger:hover:not(:disabled) {
+  color: var(--rose);
+  border-color: rgba(var(--rose-rgb), .38);
+  background: rgba(var(--rose-rgb), .1);
+}
+html.ui-v2 .audio-compose-failed-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+html.ui-v2 .audio-compose-failed-bar[hidden] { display: none !important; }
+html.ui-v2 .audio-compose-failed-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+html.ui-v2 .audio-compose-failed-msg {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--rose);
+}
+html.ui-v2 .audio-compose-failed-detail {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+html.ui-v2 .audio-compose-failed-detail[hidden] { display: none !important; }
+html.ui-v2 .audio-compose-failed-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+html.ui-v2 .audio-compose-failed-audio {
+  height: 30px;
+  flex: 1 1 200px;
+  min-width: 170px;
+  max-width: 300px;
+}
+html.ui-v2 .audio-compose-failed-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+html.ui-v2 .audio-compose-failed-actions [hidden] { display: none !important; }
 html.ui-v2 .audio-compose-gear-btn {
   width: 29px;
   padding: 0;
@@ -2724,7 +2793,7 @@ html.ui-v2 .audio-compose-midi-pill.muted {
     display: none;
   }
   html.ui-v2 .global-task-bar:focus-within .global-record-btn,
-  html.ui-v2 .global-task-bar .global-record-btn:is(.recording, .paused, .config-open) {
+  html.ui-v2 .global-task-bar .global-record-btn:is(.recording, .paused, .config-open, .has-failed) {
     display: inline-flex;
     align-items: center;
     justify-content: center;

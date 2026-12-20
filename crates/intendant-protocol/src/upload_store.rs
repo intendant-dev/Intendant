@@ -100,9 +100,19 @@ impl UploadDescriptor {
         self.mime.starts_with("image/")
     }
 
-    /// True if the upload is an audio MIME type (audio/wav, audio/mpeg, ...).
+    /// True if the upload is a playable audio MIME type (`audio/wav`,
+    /// `audio/mpeg`, `audio/flac`, …). Excludes `audio/midi` / `audio/x-midi`,
+    /// which are score files and must stay `AgentAttachment::File` rather than
+    /// being sent as inline audio bytes to multimodal providers.
     pub fn is_audio(&self) -> bool {
-        self.mime.to_ascii_lowercase().starts_with("audio/")
+        let base = self
+            .mime
+            .split(';')
+            .next()
+            .unwrap_or(&self.mime)
+            .trim()
+            .to_ascii_lowercase();
+        base.starts_with("audio/") && !matches!(base.as_str(), "audio/midi" | "audio/x-midi")
     }
 }
 

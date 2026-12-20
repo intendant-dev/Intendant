@@ -153,7 +153,9 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
   let wired = false;
   let recordBtn = null;
   let trayEl = null;
-  let state = 'idle'; // 'idle' | 'config' | 'starting' | 'recording' | 'paused' | 'saving'
+  let state = 'idle'; // 'idle' | 'config' | 'starting' | 'recording' | 'paused' | 'saving' | 'failed'
+  let startAttemptSeq = 0;
+  let failedTake = null; // { wavName, wavBlob, wavPreviewUrl, wavDescriptor, midName, midiBlob, midDescriptor, durationSec, errorMsg }
   let settingsOpen = false;
   let audioDevices = [];
 
@@ -192,6 +194,7 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
   let midiEvents = []; // { t, status, d1, d2 }
   let midiNoteOnCount = 0;
   const activeMidiNotes = new Map(); // `${ch}:${note}` -> { ch, note }
+  const activeMidiSustain = new Map(); // channel (0..15) -> last CC64 value
   const attachedMidiInputs = new Set();
 
   // Tray DOM refs (built once)
@@ -206,11 +209,30 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
   }
 
   function formatComposeTimer(seconds) {
-    const s = Math.max(0, Number(seconds) || 0);
+    const s = Math.max(0, Math.floor(Number(seconds) || 0));
     const mins = Math.floor(s / 60);
-    const secs = Math.floor(s % 60);
-    const tenths = Math.floor((s * 10) % 10);
-    return `${mins}:${String(secs).padStart(2, '0')}.${tenths}`;
+    const secs = s % 60;
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }
+
+  function estimatedWavBytes() {
+    const dur = recordedDurationSec();
+    const preset = AUDIO_COMPOSE_PRESETS[capturePresetKey] || currentPresetSpec();
+    const outFrames = Math.round(dur * preset.sampleRate);
+    return Math.max(44, outFrames * preset.channels * 2 + 44);
+  }
+
+  function formatComposeBytes(bytes) {
+    const n = Math.max(0, Number(bytes) || 0);
+    if (typeof humanBytes === 'function') return humanBytes(n);
+    if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${Math.round(n)} B`;
+  }
+
+  function formatLiveTimerReadout() {
+    return `${formatComposeTimer(recordedDurationSec())} · ${formatComposeBytes(estimatedWavBytes())}`;
   }
 
   function formatTakeTimestamp() {
@@ -321,6 +343,8 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
       if (midiNoteOnCount === 1) renderMidiPill();
     } else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) {
       activeMidiNotes.delete(`${ch}:${d1}`);
+    } else if (cmd === 0xB0 && d1 === 64) {
+      activeMidiSustain.set(ch, d2);
     }
   }
 
@@ -377,6 +401,17 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
         d1: held.note & 0x7F,
         d2: 0,
       });
+    }
+    for (const [ch, val] of activeMidiSustain.entries()) {
+      if (val >= 64) {
+        timed.push({
+          tick: endTick,
+          order: closeOrder++,
+          status: 0xB0 | (ch & 0x0F),
+          d1: 64,
+          d2: 0,
+        });
+      }
     }
     timed.sort((a, b) => (a.tick - b.tick) || (a.order - b.order));
 
@@ -521,35 +556,72 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
     const ratio = srcRate / dstRate;
     const outLen = Math.max(1, Math.round(src.length / ratio));
     const out = new Float32Array(outLen);
-    if (ratio >= 1.5) {
-      // Anti-aliased fractional box average for downsampling (e.g. 48k -> 24k)
+    if (ratio > 1.0001) {
+      // Band-limited Blackman-windowed sinc FIR low-pass downsampler
+      // Precompute a 128-phase linearly-interpolated polyphase filter bank
+      // so long takes resample quickly with >70 dB stopband rejection.
+      const cutoff = 0.45 / ratio;
+      const halfWidth = Math.min(32, Math.max(8, Math.ceil(8 * ratio)));
+      const twoPiCutoff = 2 * Math.PI * cutoff;
+      const invHalf = 1 / halfWidth;
+      const phases = 128;
+      const taps = 2 * halfWidth + 1;
+      const table = new Float32Array((phases + 1) * taps);
+      for (let p = 0; p <= phases; p++) {
+        const frac = p / phases;
+        let wsum = 0;
+        const base = p * taps;
+        for (let k = 0; k < taps; k++) {
+          const dx = (k - halfWidth) - frac;
+          const u = dx * invHalf;
+          let w = 0;
+          if (Math.abs(u) < 1) {
+            const win = 0.42 + 0.5 * Math.cos(Math.PI * u) + 0.08 * Math.cos(2 * Math.PI * u);
+            const ax = twoPiCutoff * dx;
+            const s = Math.abs(ax) < 1e-8 ? 1 : Math.sin(ax) / ax;
+            w = s * win;
+          }
+          table[base + k] = w;
+          wsum += w;
+        }
+        if (wsum !== 0) {
+          for (let k = 0; k < taps; k++) table[base + k] /= wsum;
+        }
+      }
+      const maxIdx = src.length - 1;
       for (let i = 0; i < outLen; i++) {
-        const start = i * ratio;
-        const end = Math.min(src.length, (i + 1) * ratio);
-        const iStart = Math.floor(start);
-        const iEnd = Math.min(src.length - 1, Math.floor(end));
-        if (iStart >= iEnd) {
-          out[i] = src[Math.min(src.length - 1, iStart)] || 0;
-          continue;
+        const center = i * ratio;
+        const iCenter = Math.floor(center);
+        const frac = center - iCenter;
+        const pPos = frac * phases;
+        const p0 = Math.min(phases - 1, Math.floor(pPos));
+        const pf = pPos - p0;
+        const b0 = p0 * taps;
+        const b1 = b0 + taps;
+        if (iCenter >= halfWidth && iCenter + halfWidth <= maxIdx) {
+          let sum = 0;
+          const srcBase = iCenter - halfWidth;
+          for (let k = 0; k < taps; k++) {
+            const w = table[b0 + k] + (table[b1 + k] - table[b0 + k]) * pf;
+            sum += src[srcBase + k] * w;
+          }
+          out[i] = sum;
+        } else {
+          let sum = 0;
+          let wsum = 0;
+          for (let k = 0; k < taps; k++) {
+            const j = iCenter - halfWidth + k;
+            if (j >= 0 && j <= maxIdx) {
+              const w = table[b0 + k] + (table[b1 + k] - table[b0 + k]) * pf;
+              sum += src[j] * w;
+              wsum += w;
+            }
+          }
+          out[i] = wsum !== 0 ? sum / wsum : (src[Math.min(maxIdx, Math.max(0, iCenter))] || 0);
         }
-        let sum = 0;
-        let weight = 0;
-        const firstW = (iStart + 1) - start;
-        sum += src[iStart] * firstW;
-        weight += firstW;
-        for (let j = iStart + 1; j < iEnd; j++) {
-          sum += src[j];
-          weight += 1;
-        }
-        const lastW = end - iEnd;
-        if (lastW > 0) {
-          sum += src[iEnd] * lastW;
-          weight += lastW;
-        }
-        out[i] = weight > 0 ? sum / weight : 0;
       }
     } else {
-      // Linear interpolation for near-1:1 ratios (e.g. 48k -> 44.1k) or upsampling
+      // Linear interpolation for upsampling (srcRate < dstRate) or near-unity ratios
       const maxIdx = src.length - 1;
       for (let i = 0; i < outLen; i++) {
         const pos = i * ratio;
@@ -614,6 +686,7 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
     midiEvents = [];
     midiNoteOnCount = 0;
     activeMidiNotes.clear();
+    activeMidiSustain.clear();
     currentPeak = 0;
     smoothPeak = 0;
     clipHoldUntil = 0;
@@ -662,9 +735,10 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
   }
 
   async function attachCaptureGraph(ctx, src, targetChannels) {
-    zeroGainNode = ctx.createGain();
-    zeroGainNode.gain.value = 0;
-    zeroGainNode.connect(ctx.destination);
+    const localZeroGain = ctx.createGain();
+    localZeroGain.gain.value = 0;
+    localZeroGain.connect(ctx.destination);
+    if (audioCtx === ctx) zeroGainNode = localZeroGain;
 
     if (ctx.audioWorklet && typeof AudioWorkletNode === 'function') {
       let blobUrl = '';
@@ -687,7 +761,7 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
           ingestAudioFrame(msg.channels || null, msg.peak || 0, !!msg.paused);
         };
         src.connect(worklet);
-        worklet.connect(zeroGainNode);
+        worklet.connect(localZeroGain);
         return {
           setPaused(p) {
             try { worklet.port.postMessage({ paused: !!p }); } catch (_) {}
@@ -696,6 +770,8 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
             try { worklet.port.onmessage = null; } catch (_) {}
             try { src.disconnect(worklet); } catch (_) {}
             try { worklet.disconnect(); } catch (_) {}
+            try { localZeroGain.disconnect(); } catch (_) {}
+            if (zeroGainNode === localZeroGain) zeroGainNode = null;
           },
         };
       } catch (err) {
@@ -730,13 +806,15 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
       ingestAudioFrame(pausedLocal ? null : copies, peak, pausedLocal);
     };
     src.connect(proc);
-    proc.connect(zeroGainNode);
+    proc.connect(localZeroGain);
     return {
       setPaused(p) { pausedLocal = !!p; },
       disconnect() {
         try { proc.onaudioprocess = null; } catch (_) {}
         try { src.disconnect(proc); } catch (_) {}
         try { proc.disconnect(); } catch (_) {}
+        try { localZeroGain.disconnect(); } catch (_) {}
+        if (zeroGainNode === localZeroGain) zeroGainNode = null;
       },
     };
   }
@@ -806,7 +884,7 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
   function paintLiveIndicators(now) {
     if (!ui) return;
     if (ui.timerEl) {
-      ui.timerEl.textContent = formatComposeTimer(recordedDurationSec());
+      ui.timerEl.textContent = formatLiveTimerReadout();
     }
     const clipping = now < clipHoldUntil;
     const db = smoothPeak > 0.0001 ? 20 * Math.log10(smoothPeak) : -Infinity;
@@ -873,9 +951,51 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
     }
   }
 
+  function stopStreamTracks(stream) {
+    if (!stream) return;
+    try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+  }
+
+  function resetFailedAudioPlayer() {
+    if (!ui || !ui.failedAudio) return;
+    try { ui.failedAudio.pause(); } catch (_) {}
+    if (ui.failedAudio.dataset.boundUrl) {
+      ui.failedAudio.removeAttribute('src');
+      ui.failedAudio.dataset.boundUrl = '';
+      try { ui.failedAudio.load(); } catch (_) {}
+    }
+  }
+
+  function revokeFailedTakePreview(take) {
+    if (!take || !take.wavPreviewUrl) return;
+    try { URL.revokeObjectURL(take.wavPreviewUrl); } catch (_) {}
+    take.wavPreviewUrl = null;
+  }
+
+  function triggerBlobDownload(blob, filename) {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename || 'take.wav';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => {
+      try { URL.revokeObjectURL(url); } catch (_) {}
+    }, 1500);
+  }
+
   // ── Recording lifecycle ──
   async function startRecording() {
-    if (state === 'starting' || state === 'saving' || state === 'recording' || state === 'paused') {
+    if (
+      state === 'starting' ||
+      state === 'saving' ||
+      state === 'recording' ||
+      state === 'paused' ||
+      state === 'failed'
+    ) {
       return;
     }
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
@@ -887,6 +1007,7 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
       window.ui2ComposerExpand();
     }
 
+    const attemptId = ++startAttemptSeq;
     state = 'starting';
     ensureTrayBuilt();
     renderTrayState();
@@ -908,6 +1029,9 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
             audio: { ...baseAudio, deviceId: { exact: settings.deviceId } },
           });
         } catch (err) {
+          if (attemptId !== startAttemptSeq || state !== 'starting') {
+            return;
+          }
           if (err && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError')) {
             fellBackDevice = true;
             stream = await navigator.mediaDevices.getUserMedia({ audio: baseAudio });
@@ -919,6 +1043,9 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
         stream = await navigator.mediaDevices.getUserMedia({ audio: baseAudio });
       }
     } catch (err) {
+      if (attemptId !== startAttemptSeq || state !== 'starting') {
+        return;
+      }
       state = 'idle';
       renderTrayState();
       const msg = err && err.name === 'NotAllowedError'
@@ -928,11 +1055,15 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
       return;
     }
 
-    // User may have cancelled while getUserMedia prompt was open
-    if (state !== 'starting') {
-      try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+    // Attempt may have been cancelled or superseded while getUserMedia prompt was open
+    if (attemptId !== startAttemptSeq || state !== 'starting') {
+      stopStreamTracks(stream);
       return;
     }
+
+    // Claim stream ownership BEFORE AudioContext / graph setup so any error
+    // inside initialization cleanly stops the tracks in teardownCaptureResources().
+    mediaStream = stream;
 
     if (fellBackDevice) {
       toast('info', 'Saved audio device not connected — recording from System Default.');
@@ -942,36 +1073,74 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
     refreshAudioDevices();
     // Lazily query Web MIDI without blocking audio startup
     ensureMidiAccess().then(() => {
-      if (state === 'recording' || state === 'paused') syncMidiListeners(true);
+      if (attemptId === startAttemptSeq && (state === 'recording' || state === 'paused')) {
+        syncMidiListeners(true);
+      }
     });
 
+    let localCtx = null;
+    let localSource = null;
     try {
       const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
-      audioCtx = new AudioContextCtor();
-      if (audioCtx.state === 'suspended') {
-        await audioCtx.resume();
+      localCtx = new AudioContextCtor();
+      audioCtx = localCtx;
+      if (localCtx.state === 'suspended') {
+        await localCtx.resume();
       }
-      mediaStream = stream;
-      captureSampleRate = audioCtx.sampleRate || 48000;
+
+      if (attemptId !== startAttemptSeq || state !== 'starting') {
+        if (mediaStream === stream || audioCtx === localCtx) {
+          teardownCaptureResources();
+        } else {
+          stopStreamTracks(stream);
+          try { localCtx.close().catch(() => {}); } catch (_) {}
+        }
+        return;
+      }
+
+      captureSampleRate = localCtx.sampleRate || 48000;
       captureChannels = preset.channels;
       captureDeviceId = settings.deviceId;
       capturePresetKey = settings.preset;
       resetTakeBuffers();
 
-      sourceNode = audioCtx.createMediaStreamSource(stream);
-      captureHandle = await attachCaptureGraph(audioCtx, sourceNode, captureChannels);
+      localSource = localCtx.createMediaStreamSource(stream);
+      sourceNode = localSource;
+      const localHandle = await attachCaptureGraph(localCtx, localSource, captureChannels);
 
-      if (state !== 'starting') {
-        teardownCaptureResources();
+      if (attemptId !== startAttemptSeq || state !== 'starting') {
+        try { localHandle.disconnect(); } catch (_) {}
+        if (mediaStream === stream || audioCtx === localCtx) {
+          teardownCaptureResources();
+        } else {
+          try { localSource.disconnect(); } catch (_) {}
+          stopStreamTracks(stream);
+          try { localCtx.close().catch(() => {}); } catch (_) {}
+        }
         return;
       }
 
+      captureHandle = localHandle;
       state = 'recording';
       syncMidiListeners(true);
       startMetronome(true);
       startVisualizerLoop();
       renderTrayState();
     } catch (err) {
+      if (attemptId !== startAttemptSeq || state !== 'starting') {
+        if (mediaStream === stream || (localCtx && audioCtx === localCtx)) {
+          teardownCaptureResources();
+        } else {
+          if (localSource) {
+            try { localSource.disconnect(); } catch (_) {}
+          }
+          stopStreamTracks(stream);
+          if (localCtx) {
+            try { localCtx.close().catch(() => {}); } catch (_) {}
+          }
+        }
+        return;
+      }
       teardownCaptureResources();
       state = 'idle';
       renderTrayState();
@@ -981,6 +1150,18 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
 
   function togglePause() {
     if (state === 'recording') {
+      const pauseT = recordedDurationSec();
+      for (const { ch, note } of activeMidiNotes.values()) {
+        midiEvents.push({ t: pauseT, status: 0x80 | (ch & 0x0F), d1: note & 0x7F, d2: 0 });
+      }
+      activeMidiNotes.clear();
+      for (const [ch, val] of activeMidiSustain.entries()) {
+        if (val >= 64) {
+          midiEvents.push({ t: pauseT, status: 0xB0 | (ch & 0x0F), d1: 64, d2: 0 });
+        }
+      }
+      activeMidiSustain.clear();
+
       state = 'paused';
       if (captureHandle) captureHandle.setPaused(true);
       stopMetronome();
@@ -1010,13 +1191,137 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
   }
 
   function cancelRecording() {
-    if (state === 'saving') return;
+    if (state === 'saving' || state === 'failed') return;
+    startAttemptSeq += 1;
     teardownCaptureResources();
     recordedChannelChunks = [];
     recordedSamples = 0;
     midiEvents = [];
     midiNoteOnCount = 0;
     activeMidiNotes.clear();
+    activeMidiSustain.clear();
+    state = 'idle';
+    settingsOpen = false;
+    renderTrayState();
+  }
+
+  async function uploadTakeAndPublish(take) {
+    let lastError = '';
+    const onError = (msg) => {
+      if (msg) lastError = String(msg);
+    };
+
+    try {
+      if (!take.wavDescriptor) {
+        if (typeof uploadOneFile !== 'function') {
+          lastError = 'Upload handler unavailable.';
+        } else {
+          const wavFile = new File([take.wavBlob], take.wavName, { type: 'audio/wav' });
+          take.wavDescriptor = await uploadOneFile(wavFile, 'task', { deferChip: true, onError });
+        }
+      }
+
+      if (take.wavDescriptor && take.wavDescriptor.id && take.midiBlob && !take.midDescriptor) {
+        if (typeof uploadOneFile !== 'function') {
+          lastError = 'Upload handler unavailable.';
+        } else {
+          const midiFile = new File([take.midiBlob], take.midName, { type: 'audio/midi' });
+          take.midDescriptor = await uploadOneFile(midiFile, 'task', { deferChip: true, onError });
+        }
+      }
+    } catch (err) {
+      lastError = String(err?.message || err || 'Upload error');
+    }
+
+    const wavOk = Boolean(take.wavDescriptor && take.wavDescriptor.id);
+    const midOk = !take.midiBlob || Boolean(take.midDescriptor && take.midDescriptor.id);
+
+    if (wavOk && midOk) {
+      try {
+        stashLocalAudioPreview(take.wavName, take.wavBlob, take.durationSec);
+        if (typeof onUploadReady === 'function') {
+          await onUploadReady(take.wavDescriptor);
+          if (take.midDescriptor) {
+            await onUploadReady(take.midDescriptor);
+          }
+        }
+      } finally {
+        discardUnconsumedLocalAudioPreview(take.wavName);
+      }
+      resetFailedAudioPlayer();
+      revokeFailedTakePreview(take);
+      if (failedTake === take) failedTake = null;
+      state = 'idle';
+      settingsOpen = false;
+      renderTrayState();
+      return true;
+    }
+
+    // Keep local blobs intact so the take is never lost on upload failure
+    if (!take.wavPreviewUrl && take.wavBlob) {
+      take.wavPreviewUrl = URL.createObjectURL(take.wavBlob);
+    }
+    take.errorMsg = lastError || (!wavOk ? 'WAV upload failed.' : 'MIDI upload failed.');
+    failedTake = take;
+    state = 'failed';
+    settingsOpen = false;
+    renderTrayState();
+    return false;
+  }
+
+  async function retryFailedTakeUpload() {
+    if (!failedTake || state === 'saving') return;
+    if (ui && ui.failedAudio) {
+      try { ui.failedAudio.pause(); } catch (_) {}
+    }
+    const take = failedTake;
+    state = 'saving';
+    renderTrayState();
+    await uploadTakeAndPublish(take);
+  }
+
+  async function attachFailedTakeWavOnly() {
+    if (!failedTake || !failedTake.wavDescriptor || failedTake.midDescriptor || state === 'saving') {
+      return;
+    }
+    const take = failedTake;
+    if (ui && ui.failedAudio) {
+      try { ui.failedAudio.pause(); } catch (_) {}
+    }
+    state = 'saving';
+    renderTrayState();
+    try {
+      stashLocalAudioPreview(take.wavName, take.wavBlob, take.durationSec);
+      if (typeof onUploadReady === 'function') {
+        await onUploadReady(take.wavDescriptor);
+      }
+    } finally {
+      discardUnconsumedLocalAudioPreview(take.wavName);
+    }
+    resetFailedAudioPlayer();
+    revokeFailedTakePreview(take);
+    failedTake = null;
+    state = 'idle';
+    settingsOpen = false;
+    renderTrayState();
+  }
+
+  function discardFailedTake() {
+    if (state === 'saving') return;
+    const take = failedTake;
+    failedTake = null;
+    resetFailedAudioPlayer();
+    if (take) {
+      revokeFailedTakePreview(take);
+      if (typeof deletePendingUploadRecord === 'function') {
+        if (take.wavDescriptor && take.wavDescriptor.id) {
+          deletePendingUploadRecord(take.wavDescriptor.id);
+        }
+        if (take.midDescriptor && take.midDescriptor.id) {
+          deletePendingUploadRecord(take.midDescriptor.id);
+        }
+      }
+    }
     state = 'idle';
     settingsOpen = false;
     renderTrayState();
@@ -1042,6 +1347,7 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
 
     if (totalSamples < Math.floor(srcRate * 0.05)) {
       activeMidiNotes.clear();
+      activeMidiSustain.clear();
       state = 'idle';
       settingsOpen = false;
       renderTrayState();
@@ -1056,45 +1362,47 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
     const wavName = `${baseName}.wav`;
     const midName = `${baseName}.mid`;
 
+    let wavBlob = null;
+    let midiBlob = null;
+    let durationSec = 0;
     try {
       const channelsData = rawChunks.map((chunks) => {
         const merged = concatFloatChunks(chunks, totalSamples);
         return resampleChannel(merged, srcRate, preset.sampleRate);
       });
-      const wavBlob = encodeWavBlob(channelsData, preset.sampleRate);
-      const durationSec = channelsData[0] ? (channelsData[0].length / preset.sampleRate) : 0;
-      const wavFile = new File([wavBlob], wavName, { type: 'audio/wav' });
+      wavBlob = encodeWavBlob(channelsData, preset.sampleRate);
+      durationSec = channelsData[0] ? (channelsData[0].length / preset.sampleRate) : 0;
 
-      // Stash immediate local blob URL for onUploadReady so no round-trip download is needed
-      stashLocalAudioPreview(wavName, wavBlob, durationSec);
-
-      let uploadedWav = null;
-      if (typeof uploadOneFile === 'function') {
-        uploadedWav = await uploadOneFile(wavFile, 'task');
-      } else {
-        toast('error', 'Upload handler unavailable.');
-      }
-      // Clean up preview if upload failed and onUploadReady never consumed it
-      discardUnconsumedLocalAudioPreview(wavName);
-
-      // Optional companion .mid file (only if Web MIDI actually sent notes during the take)
-      if (uploadedWav && capturedMidiEnabled && capturedMidiNoteCount > 0) {
+      if (capturedMidiEnabled && capturedMidiNoteCount > 0) {
         const midiBpm = capturedMetroEnabled ? capturedBpm : 120;
-        const midiBlob = encodeMidiBlob(capturedMidi, midiBpm, durationSec);
-        const midiFile = new File([midiBlob], midName, { type: 'audio/midi' });
-        if (typeof uploadOneFile === 'function') {
-          await uploadOneFile(midiFile, 'task');
-        }
+        midiBlob = encodeMidiBlob(capturedMidi, midiBpm, durationSec);
       }
     } catch (err) {
-      discardUnconsumedLocalAudioPreview(wavName);
-      toast('error', `Failed to encode/attach audio: ${err?.message || err}`);
-    } finally {
       activeMidiNotes.clear();
+      activeMidiSustain.clear();
       state = 'idle';
       settingsOpen = false;
       renderTrayState();
+      toast('error', `Failed to encode audio: ${err?.message || err}`);
+      return;
     }
+
+    activeMidiNotes.clear();
+    activeMidiSustain.clear();
+
+    const take = {
+      wavName,
+      wavBlob,
+      wavPreviewUrl: null,
+      wavDescriptor: null,
+      midName: midiBlob ? midName : '',
+      midiBlob,
+      midDescriptor: null,
+      durationSec,
+      errorMsg: '',
+    };
+
+    await uploadTakeAndPublish(take);
   }
 
   function openConfigMode() {
@@ -1103,7 +1411,7 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
       renderTrayState();
       return;
     }
-    if (state === 'starting' || state === 'saving') return;
+    if (state === 'starting' || state === 'saving' || state === 'failed') return;
     if (state === 'config') {
       state = 'idle';
       settingsOpen = false;
@@ -1168,7 +1476,7 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
     recDot.setAttribute('aria-hidden', 'true');
     const timerEl = document.createElement('span');
     timerEl.className = 'audio-compose-timer';
-    timerEl.textContent = '0:00.0';
+    timerEl.textContent = '0:00 · 44 B';
     statusWrap.append(recDot, timerEl);
 
     const vizWrap = document.createElement('div');
@@ -1240,7 +1548,82 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
 
     actionsWrap.append(pauseBtn, stopBtn, retakeBtn, cancelBtn, gearBtn);
     liveBar.append(statusWrap, vizWrap, actionsWrap);
-    mainRow.append(configHead, liveBar);
+
+    // Failed-take recovery bar (shown when state === 'failed')
+    const failedBar = document.createElement('div');
+    failedBar.className = 'audio-compose-failed-bar';
+    failedBar.hidden = true;
+
+    const failedHead = document.createElement('div');
+    failedHead.className = 'audio-compose-failed-head';
+    const failedMsg = document.createElement('span');
+    failedMsg.className = 'audio-compose-failed-msg';
+    failedMsg.textContent = 'Upload failed — take kept locally';
+    const failedDetail = document.createElement('span');
+    failedDetail.className = 'audio-compose-failed-detail';
+    failedHead.append(failedMsg, failedDetail);
+
+    const failedBody = document.createElement('div');
+    failedBody.className = 'audio-compose-failed-body';
+    const failedAudio = document.createElement('audio');
+    failedAudio.className = 'audio-compose-failed-audio';
+    failedAudio.controls = true;
+    failedAudio.preload = 'metadata';
+
+    const failedActions = document.createElement('div');
+    failedActions.className = 'audio-compose-failed-actions';
+
+    const failedRetryBtn = document.createElement('button');
+    failedRetryBtn.type = 'button';
+    failedRetryBtn.className = 'audio-compose-btn primary';
+    failedRetryBtn.textContent = 'Retry upload';
+    failedRetryBtn.addEventListener('click', () => retryFailedTakeUpload());
+
+    const failedAttachWavOnlyBtn = document.createElement('button');
+    failedAttachWavOnlyBtn.type = 'button';
+    failedAttachWavOnlyBtn.className = 'audio-compose-btn';
+    failedAttachWavOnlyBtn.textContent = 'Attach WAV only';
+    failedAttachWavOnlyBtn.hidden = true;
+    failedAttachWavOnlyBtn.addEventListener('click', () => attachFailedTakeWavOnly());
+
+    const failedSaveWavBtn = document.createElement('button');
+    failedSaveWavBtn.type = 'button';
+    failedSaveWavBtn.className = 'audio-compose-btn';
+    failedSaveWavBtn.textContent = 'Save WAV';
+    failedSaveWavBtn.addEventListener('click', () => {
+      if (failedTake && failedTake.wavBlob) {
+        triggerBlobDownload(failedTake.wavBlob, failedTake.wavName);
+      }
+    });
+
+    const failedSaveMidiBtn = document.createElement('button');
+    failedSaveMidiBtn.type = 'button';
+    failedSaveMidiBtn.className = 'audio-compose-btn';
+    failedSaveMidiBtn.textContent = 'Save MIDI';
+    failedSaveMidiBtn.hidden = true;
+    failedSaveMidiBtn.addEventListener('click', () => {
+      if (failedTake && failedTake.midiBlob) {
+        triggerBlobDownload(failedTake.midiBlob, failedTake.midName || 'take.mid');
+      }
+    });
+
+    const failedDiscardBtn = document.createElement('button');
+    failedDiscardBtn.type = 'button';
+    failedDiscardBtn.className = 'audio-compose-btn ghost danger';
+    failedDiscardBtn.textContent = 'Discard';
+    failedDiscardBtn.addEventListener('click', () => discardFailedTake());
+
+    failedActions.append(
+      failedRetryBtn,
+      failedAttachWavOnlyBtn,
+      failedSaveWavBtn,
+      failedSaveMidiBtn,
+      failedDiscardBtn
+    );
+    failedBody.append(failedAudio, failedActions);
+    failedBar.append(failedHead, failedBody);
+
+    mainRow.append(configHead, liveBar, failedBar);
 
     // Collapsible settings strip
     const settingsRow = document.createElement('div');
@@ -1338,6 +1721,15 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
     ui = {
       configHead,
       liveBar,
+      failedBar,
+      failedMsg,
+      failedDetail,
+      failedAudio,
+      failedRetryBtn,
+      failedAttachWavOnlyBtn,
+      failedSaveWavBtn,
+      failedSaveMidiBtn,
+      failedDiscardBtn,
       recDot,
       timerEl,
       waveCanvas,
@@ -1363,12 +1755,14 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
 
   function renderTrayState() {
     const isLive = state === 'recording' || state === 'paused';
+    const isFailed = state === 'failed' && Boolean(failedTake);
     const isVisible = state !== 'idle';
 
     if (recordBtn) {
       recordBtn.classList.toggle('recording', state === 'recording' || state === 'starting');
       recordBtn.classList.toggle('paused', state === 'paused');
       recordBtn.classList.toggle('config-open', state === 'config');
+      recordBtn.classList.toggle('has-failed', isFailed);
       recordBtn.setAttribute('aria-pressed', isLive ? 'true' : 'false');
     }
 
@@ -1380,11 +1774,40 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
     trayEl.dataset.state = state;
 
     const showConfigHead = state === 'config';
+    const showFailedBar = isFailed;
+    const showLiveBar = !showConfigHead && !showFailedBar;
     ui.configHead.hidden = !showConfigHead;
-    ui.liveBar.hidden = showConfigHead;
-    ui.settingsRow.hidden = !(showConfigHead || settingsOpen);
+    ui.failedBar.hidden = !showFailedBar;
+    ui.liveBar.hidden = !showLiveBar;
+    ui.settingsRow.hidden = !(showConfigHead || (!showFailedBar && settingsOpen));
     ui.gearBtn.setAttribute('aria-expanded', settingsOpen ? 'true' : 'false');
     ui.gearBtn.classList.toggle('active', settingsOpen);
+
+    if (showFailedBar) {
+      const hasWavUploadedOnly = Boolean(failedTake.wavDescriptor && !failedTake.midDescriptor);
+      ui.failedMsg.textContent = hasWavUploadedOnly
+        ? 'MIDI upload failed — take kept locally'
+        : 'Upload failed — take kept locally';
+      const detailParts = [];
+      if (failedTake.errorMsg) detailParts.push(failedTake.errorMsg);
+      if (failedTake.wavBlob) {
+        const durText = formatComposeTimer(failedTake.durationSec);
+        detailParts.push(`${durText} · ${formatComposeBytes(failedTake.wavBlob.size)}`);
+      }
+      ui.failedDetail.textContent = detailParts.join(' · ');
+      ui.failedDetail.hidden = detailParts.length === 0;
+
+      const previewUrl = failedTake.wavPreviewUrl || '';
+      if (ui.failedAudio.dataset.boundUrl !== previewUrl) {
+        ui.failedAudio.src = previewUrl;
+        ui.failedAudio.dataset.boundUrl = previewUrl;
+      }
+      ui.failedAttachWavOnlyBtn.hidden = !hasWavUploadedOnly;
+      ui.failedSaveWavBtn.hidden = !failedTake.wavBlob;
+      ui.failedSaveMidiBtn.hidden = !failedTake.midiBlob;
+    } else if (state !== 'saving') {
+      resetFailedAudioPlayer();
+    }
 
     if (state === 'starting') {
       ui.timerEl.textContent = 'Starting…';
@@ -1405,7 +1828,7 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
       ui.cancelBtn.disabled = false;
       ui.pauseBtn.textContent = state === 'paused' ? 'Resume' : 'Pause';
       ui.recDot.classList.toggle('paused', state === 'paused');
-      ui.timerEl.textContent = formatComposeTimer(recordedDurationSec());
+      ui.timerEl.textContent = formatLiveTimerReadout();
     }
 
     // Keep synced with persisted values
@@ -1420,6 +1843,10 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
     e.preventDefault();
     if (e.shiftKey) {
       openConfigMode();
+      return;
+    }
+    if (state === 'failed') {
+      toast('info', 'Retry, save, or discard the kept take before recording a new one.');
       return;
     }
     if (state === 'idle' || state === 'config') {
@@ -1464,7 +1891,9 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
       }
       e.preventDefault();
       e.stopPropagation();
-      if (state === 'idle' || state === 'config') {
+      if (state === 'failed') {
+        toast('info', 'Retry, save, or discard the kept take before recording a new one.');
+      } else if (state === 'idle' || state === 'config') {
         startRecording();
       } else if (state === 'recording' || state === 'paused') {
         stopAndAttach();
@@ -1489,6 +1918,9 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
 
     window.addEventListener('beforeunload', () => {
       teardownCaptureResources();
+      if (failedTake) {
+        revokeFailedTakePreview(failedTake);
+      }
       for (const entry of localAudioPreviews.values()) {
         if (entry && entry.objectUrl) {
           try { URL.revokeObjectURL(entry.objectUrl); } catch (_) {}
