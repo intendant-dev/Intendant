@@ -6,7 +6,15 @@ Each phone gets a separate owner identity. Only pair devices you control. Revoke
 
 ## What runs where
 
-The phone connects independently to each saved computer. The app renders the computer list, session list, transcript, task composer, steering and action approvals. On a computer’s session list, tap the settings icon to open **Settings → Agent accounts**. The computer runs agents and owns the access policy. **Full dashboard** opens that specific computer’s dashboard for displays, files, terminals, questions, advanced settings and administration. No dashboard is loaded at startup or when reading sessions.
+With one paired computer, the app opens its Home screen automatically. Tap the computer icon to switch or manage machines. The computer runs agents and checks permissions. The phone manages its own navigation, session state and connection to each computer.
+
+- **Home** shows live tasks, approvals, questions and recent projects. Start a new task with an agent, a model and a project folder.
+- **Sessions** filters live and past work. Open a conversation to read output, respond to requests, steer a task or resume it.
+- **Agenda** shows open and blocked tasks. Add work or mark a task complete.
+- **Tools** includes file browsing and text editing, memory search, usage, plugins and worktrees. A save checks the file version first and refuses to overwrite newer edits.
+- **Settings → Agent accounts** manages Codex, Claude Code, Kimi Code and Antigravity. For Pi, open Terminal and run `pi`, then `/login`. Antigravity uses the computer’s `agy login --status` and `agy login --no-browser`. Complete Google sign-in in your system browser.
+
+Terminal, live displays, Station, advanced settings and administration use the paired computer’s dashboard on demand. Use the toolbar to restore all dashboard controls from a focused tool. The dashboard stays unloaded during native navigation and session reading.
 
 With Connect registered, the QR code carries the routing address and a pin for the computer’s access certificate. Pairing runs through the relay without opening a temporary inbound port on the host. Only the computer can complete the six-digit approval. Switch off **Use Connect** for local pairing. A local-only code requires direct connectivity and opens a temporary port for up to two minutes. Older direct-only phones can pair again to opt in.
 

@@ -360,7 +360,11 @@ Future<dynamic> readJson(HttpClient client, Uri url) async {
   request.followRedirects = false;
   request.headers.set('accept-encoding', 'identity');
   final response = await request.close().timeout(networkTimeout);
-  if (response.statusCode != 200) {
+  return decodeJsonResponse(response);
+}
+
+Future<dynamic> decodeJsonResponse(HttpClientResponse response) async {
+  if (response.statusCode < 200 || response.statusCode >= 300) {
     await response.drain<void>().timeout(networkTimeout);
     throw const PhoneError(
       'Request refused. Check access in People & Devices.',

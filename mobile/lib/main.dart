@@ -27,7 +27,8 @@ void main() {
 }
 
 class Intendant extends StatelessWidget {
-  const Intendant({super.key});
+  const Intendant({super.key, this.home = const Computers()});
+  final Widget home;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +44,24 @@ class Intendant extends StatelessWidget {
           onPrimary: bg,
         ),
         scaffoldBackgroundColor: bg,
+        inputDecorationTheme: const InputDecorationTheme(
+          filled: true,
+          fillColor: panel,
+          border: OutlineInputBorder(
+            borderSide: BorderSide.none,
+            borderRadius: BorderRadius.all(Radius.circular(15)),
+          ),
+          contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        ),
+        navigationBarTheme: NavigationBarThemeData(
+          labelTextStyle: WidgetStateProperty.resolveWith(
+            (states) => TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: states.contains(WidgetState.selected) ? iris : muted,
+            ),
+          ),
+        ),
         appBarTheme: const AppBarTheme(
           backgroundColor: bg,
           scrolledUnderElevation: 0,
@@ -53,14 +72,12 @@ class Intendant extends StatelessWidget {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(15),
             ),
-            textStyle: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-            ),
+            textStyle: Theme.of(context).textTheme.labelLarge
+                ?.copyWith(fontSize: 16, fontWeight: FontWeight.w700),
           ),
         ),
       ),
-      home: const Computers(),
+      home: home,
     );
   }
 }
@@ -85,6 +102,7 @@ class _ComputersState extends State<Computers> {
   }
 
   String? error;
+  bool firstLoad = true;
   @override
   void initState() {
     super.initState();
@@ -125,6 +143,14 @@ class _ComputersState extends State<Computers> {
         hosts = items;
         error = null;
       });
+      if (firstLoad && items.length == 1) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+            unawaited(open(items.single));
+          }
+        });
+      }
+      firstLoad = false;
     } catch (_) {
       if (mounted) {
         setState(() => error = 'Unlock your device to read saved computers.');

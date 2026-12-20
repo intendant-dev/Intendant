@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
@@ -29,9 +30,42 @@ class Session {
       : id;
   final lines = <({String from, String text})>[];
   String delta = '';
+  String model = '', summary = '';
+  DateTime? updated;
+  int tokens = 0;
+  double? cost;
+  String get folder =>
+      project.split(RegExp(r'[/\\]')).where((p) => p.isNotEmpty).lastOrNull ??
+      '';
+
   bool hydrated = false;
 
   void update(Json event) {
+    if (field(event, 'model').isNotEmpty) model = field(event, 'model');
+    if (field(event, 'cwd').isNotEmpty) project = field(event, 'cwd');
+    final stamp = field(event, 'updated_at').isNotEmpty
+        ? field(event, 'updated_at')
+        : field(event, 'created_at');
+    if (stamp.isNotEmpty) {
+      updated = DateTime.tryParse(stamp)?.toLocal() ?? updated;
+    }
+    if (event['preview'] is List) {
+      for (final line in (event['preview'] as List).whereType<Json>()) {
+        final text = field(line, 'text').isNotEmpty
+            ? field(line, 'text')
+            : field(line, 'content');
+        if (text.isNotEmpty) summary = text;
+      }
+    }
+    if (event['prompt_tokens'] is num || event['completion_tokens'] is num) {
+      tokens =
+          ((event['prompt_tokens'] as num? ?? 0) +
+                  (event['completion_tokens'] as num? ?? 0))
+              .toInt();
+    }
+    if (event['pricing_known'] == true && event['estimated_cost'] is num) {
+      cost = (event['estimated_cost'] as num).toDouble();
+    }
     for (final key in ['name', 'display_name', 'thread_name']) {
       if (field(event, key).isNotEmpty) {
         name = field(event, key);
@@ -52,6 +86,7 @@ class Session {
     if (field(event, 'source').isNotEmpty) source = field(event, 'source');
     for (final key in [
       'external_agent',
+      'agent',
       'backend_source',
       'source_label',
       'source',
@@ -251,7 +286,12 @@ class RemoteState {
     }
   }
 
-  Json respond(Pending item, bool allow, {Map<String, String>? answers}) {
+  Json respond(
+    Pending item,
+    bool allow, {
+    Map<String, String>? answers,
+    Map<String, List<String>>? selections,
+  }) {
     if (!identical(pending[item.id], item) || item.sending) {
       throw const PhoneError('This request is no longer available.');
     }
@@ -260,13 +300,14 @@ class RemoteState {
     }
     return {
       'action': !allow
-          ? 'deny'
+          ? (item.questions.isEmpty ? 'deny' : 'skip')
           : answers == null
           ? 'approve'
           : 'answer_question',
       'id': item.id,
       if (item.session.isNotEmpty) 'session_id': item.session,
       if (answers != null && allow) 'answers': answers,
+      if (selections != null && allow) 'selections': selections,
     };
   }
 }
@@ -371,6 +412,105 @@ class Remote extends ChangeNotifier {
     _retry = Timer(Duration(seconds: 1 << (_tries++).clamp(1, 5)), connect);
   }
 
+  HttpClient get _client {
+    final client = _http;
+    if (!connected || client == null) {
+      throw const PhoneError('Reconnect to this computer first.');
+    }
+    return client;
+  }
+
+  Future<Json> get(String path, [Map<String, String> query = const {}]) async {
+    final generation = _generation;
+    final result = await readJson(
+      _client,
+      computer.origin.replace(
+        path: path,
+        queryParameters: query.isEmpty ? null : query,
+      ),
+    );
+    if (_generation != generation) {
+      throw const PhoneError('Connection changed. Refresh to try again.');
+    }
+    if (result is! Json) throw const FormatException();
+    return result;
+  }
+
+  Future<Json> post(String path, Json body) async {
+    final generation = _generation;
+    final request = await _client.postUrl(computer.origin.replace(path: path));
+    if (generation != _generation) {
+      request.abort();
+      throw const PhoneError('Connection changed. Nothing was sent.');
+    }
+    request.followRedirects = false;
+    request.headers.contentType = ContentType.json;
+    request.headers.set('origin', computer.origin.origin);
+    final data = utf8.encode(jsonEncode(body));
+    request.contentLength = data.length;
+    request.add(data);
+    final response = await request.close().timeout(networkTimeout);
+    if (path == '/api/fs/write' && response.statusCode == 409) {
+      await response.drain<void>().timeout(networkTimeout);
+      throw const PhoneError(
+        'The file changed on the computer. Your draft is still here. Copy your changes before reopening it.',
+      );
+    }
+    final result = await decodeJsonResponse(response);
+    if (generation != _generation) {
+      throw const PhoneError('Refresh to confirm the change.');
+    }
+    if (result is! Json) throw const FormatException();
+    if (result['ok'] == false) {
+      throw const PhoneError(
+        'The computer declined the change. Refresh to check its state.',
+      );
+    }
+    return result;
+  }
+
+  Future<({String content, String? revision, bool bom})> previewFile(
+    String path,
+  ) async {
+    final gen = _generation;
+    final req = await _client.getUrl(
+      computer.origin.replace(
+        path: '/api/fs/read',
+        queryParameters: {'path': path},
+      ),
+    );
+    req.followRedirects = false;
+    req.headers.set('accept-encoding', 'identity');
+    final response = await req.close().timeout(networkTimeout);
+    final data = BytesBuilder(copy: false);
+    await for (final chunk in response.timeout(networkTimeout)) {
+      if (response.statusCode != 200 || gen != _generation) {
+        throw const PhoneError(
+          'File unavailable. Reopen the folder and try again.',
+        );
+      }
+      if (data.length + chunk.length > 512 * 1024 || chunk.contains(0)) {
+        throw const PhoneError(
+          'Use the full editor to open large or binary files.',
+        );
+      }
+      data.add(chunk);
+    }
+    if (response.statusCode != 200) throw const PhoneError('File unavailable.');
+    try {
+      final bytes = data.takeBytes();
+      final bom =
+          bytes.length >= 3 &&
+          bytes[0] == 239 &&
+          bytes[1] == 187 &&
+          bytes[2] == 191;
+      final revision = response.headers.value('x-content-sha256');
+      return (content: utf8.decode(bytes), revision: revision, bom: bom);
+    } on FormatException {
+      throw const PhoneError('Use the full editor to open this file.');
+    }
+  }
+
   Future<void> refresh() async {
     final generation = _generation;
     if (!connected) return connect();
@@ -433,8 +573,15 @@ class Remote extends ChangeNotifier {
     _events!.add(jsonEncode(message));
   }
 
-  void decide(Pending item, bool approve, {Map<String, String>? answers}) {
-    send(state.respond(item, approve, answers: answers));
+  void decide(
+    Pending item,
+    bool approve, {
+    Map<String, String>? answers,
+    Map<String, List<String>>? selections,
+  }) {
+    send(
+      state.respond(item, approve, answers: answers, selections: selections),
+    );
     item.sending = true;
     _notify();
     // Never silently retry writes. Reconcile an unconfirmed decision
