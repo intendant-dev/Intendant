@@ -1,0 +1,1179 @@
+//! The Anthropic provider: Messages-API types, cache-TTL and usage
+//! accounting, the streaming and non-streaming ChatProvider impl,
+//! computer-use action parsing, and message assembly.
+
+use super::*;
+
+// --- Anthropic ---
+
+#[derive(Serialize)]
+pub struct AnthropicChatRequest {
+    model: String,
+    system: serde_json::Value,
+    messages: Vec<AnthropicMessage>,
+    max_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    stream: bool,
+}
+
+/// Anthropic message with content as either a plain string or structured blocks.
+#[derive(Serialize)]
+pub struct AnthropicMessage {
+    role: String,
+    content: serde_json::Value, // String or array of content blocks
+}
+
+#[derive(Deserialize)]
+pub struct AnthropicChatResponse {
+    content: Vec<AnthropicContent>,
+    usage: Option<AnthropicUsage>,
+}
+
+#[derive(Deserialize)]
+pub struct AnthropicContent {
+    #[serde(rename = "type")]
+    content_type: Option<String>,
+    text: Option<String>,
+    // tool_use fields
+    id: Option<String>,
+    name: Option<String>,
+    input: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+pub struct AnthropicUsage {
+    /// Uncached prompt tokens only — Anthropic reports cache reads and
+    /// writes as separate counters, unlike OpenAI where `cached` is a
+    /// subset of the prompt total.
+    input_tokens: u64,
+    output_tokens: u64,
+    /// Tokens read from Anthropic prompt cache.
+    #[serde(default)]
+    cache_read_input_tokens: u64,
+    /// Tokens written to the prompt cache this request.
+    #[serde(default)]
+    cache_creation_input_tokens: u64,
+    /// Per-TTL breakdown of cache writes (present when the extended-TTL
+    /// beta is active).
+    #[serde(default)]
+    cache_creation: Option<AnthropicCacheCreation>,
+}
+
+#[derive(Default, Deserialize)]
+pub struct AnthropicCacheCreation {
+    #[serde(default)]
+    ephemeral_5m_input_tokens: u64,
+    #[serde(default)]
+    ephemeral_1h_input_tokens: u64,
+}
+
+/// The TTL flavor a response's cache writes imply. Only creation makes a
+/// flavor statement — read-only responses return `None` and consumers keep
+/// the last known flavor.
+pub fn anthropic_cache_ttl_seconds(
+    cache_creation_input_tokens: u64,
+    cache_creation: Option<&AnthropicCacheCreation>,
+) -> Option<u32> {
+    if let Some(split) = cache_creation {
+        if split.ephemeral_1h_input_tokens > 0 {
+            return Some(3600);
+        }
+        if split.ephemeral_5m_input_tokens > 0 {
+            return Some(300);
+        }
+    }
+    (cache_creation_input_tokens > 0).then_some(300)
+}
+
+impl AnthropicUsage {
+    /// Normalize to the [`TokenUsage`] convention: `prompt_tokens` is the
+    /// full context footprint (uncached + cache reads + cache writes), with
+    /// the cache counters as subsets. Anthropic's raw `input_tokens`
+    /// excludes cache traffic, which used to make cached sessions underread
+    /// context pressure and misprice input tokens.
+    pub fn to_token_usage(&self) -> TokenUsage {
+        let prompt_tokens =
+            self.input_tokens + self.cache_read_input_tokens + self.cache_creation_input_tokens;
+        TokenUsage {
+            prompt_tokens,
+            completion_tokens: self.output_tokens,
+            total_tokens: prompt_tokens + self.output_tokens,
+            cached_tokens: self.cache_read_input_tokens,
+            cache_creation_tokens: self.cache_creation_input_tokens,
+            cache_ttl_seconds: anthropic_cache_ttl_seconds(
+                self.cache_creation_input_tokens,
+                self.cache_creation.as_ref(),
+            ),
+            // Header-derived; attached by the transport paths.
+            rate_limit_windows: Vec::new(),
+        }
+    }
+}
+
+pub struct AnthropicProvider {
+    client: Client,
+    auth: ProviderAuth,
+    endpoint: String,
+    model: String,
+    context_window: u64,
+    max_output_tokens: u64,
+    use_tools: bool,
+    custom_tools: Option<Vec<ToolDefinition>>,
+    /// When true, include native computer-use tool in API requests.
+    pub cu_enabled: bool,
+    /// Display dimensions for CU (width, height).
+    pub cu_display: Option<(u32, u32)>,
+}
+
+pub fn anthropic_endpoint() -> String {
+    env::var("ANTHROPIC_ENDPOINT").unwrap_or_else(|_| "https://api.anthropic.com".to_string())
+}
+
+impl AnthropicProvider {
+    pub fn new(
+        api_key: impl Into<ProviderAuth>,
+        model: String,
+        context_window: u64,
+        max_output_tokens: u64,
+    ) -> Self {
+        Self {
+            client: api_client(),
+            auth: api_key.into(),
+            endpoint: anthropic_endpoint(),
+            model,
+            context_window,
+            max_output_tokens,
+            use_tools: true,
+            custom_tools: None,
+            cu_enabled: false,
+            cu_display: None,
+        }
+    }
+
+    pub fn new_plain(
+        api_key: impl Into<ProviderAuth>,
+        model: String,
+        context_window: u64,
+        max_output_tokens: u64,
+    ) -> Self {
+        Self {
+            client: api_client(),
+            auth: api_key.into(),
+            endpoint: anthropic_endpoint(),
+            model,
+            context_window,
+            max_output_tokens,
+            use_tools: false,
+            custom_tools: None,
+            cu_enabled: false,
+            cu_display: None,
+        }
+    }
+
+    pub fn new_with_tools(
+        api_key: impl Into<ProviderAuth>,
+        model: String,
+        context_window: u64,
+        max_output_tokens: u64,
+        tools: Vec<ToolDefinition>,
+    ) -> Self {
+        Self {
+            client: api_client(),
+            auth: api_key.into(),
+            endpoint: anthropic_endpoint(),
+            model,
+            context_window,
+            max_output_tokens,
+            use_tools: true,
+            custom_tools: Some(tools),
+            cu_enabled: false,
+            cu_display: None,
+        }
+    }
+
+    /// The `max_tokens` actually sent for this request. Claude models from
+    /// before the 4.5 generation hard-400 when `input + max_tokens` exceeds
+    /// the context window instead of clamping server-side — and with the
+    /// 32K/64K family defaults that fires *below* the loop's 90%
+    /// auto-compact threshold, killing the session on a non-retryable 400
+    /// before compaction can ever run. For those models the ceiling is
+    /// clamped against a conservative input estimate; 4.5+ models pass the
+    /// configured value through untouched.
+    ///
+    /// Shape: `min(configured, max(headroom, floor))` — the configured
+    /// value is a hard ceiling and is never raised (an explicit
+    /// `MAX_OUTPUT_TOKENS=1024` override must stay 1024), while a
+    /// sub-floor headroom is still honored up to the floor: the input
+    /// estimate overestimates, so real headroom is at least the computed
+    /// one, and a truncated completion beats a dead session.
+    fn effective_max_tokens(
+        &self,
+        messages: &[Message],
+        tools: Option<&[serde_json::Value]>,
+    ) -> u64 {
+        if !anthropic_needs_output_clamp(&self.model) {
+            return self.max_output_tokens;
+        }
+        let estimated_input = estimated_input_tokens(messages) + estimated_tools_tokens(tools);
+        let headroom = self
+            .context_window
+            .saturating_sub(estimated_input)
+            .saturating_sub(CLAMP_MARGIN_TOKENS);
+        self.max_output_tokens.min(headroom.max(CLAMP_FLOOR_TOKENS))
+    }
+
+    /// A tool-less instance forced through the client-egress relay —
+    /// the probe path; normal selection converts availability into
+    /// `ProviderAuth::ClientEgress` instead.
+    pub fn new_client_egress(model: String, context_window: u64, max_output_tokens: u64) -> Self {
+        let mut provider = Self::new_plain(String::new(), model, context_window, max_output_tokens);
+        provider.auth = ProviderAuth::ClientEgress {
+            kind: crate::credential_egress::KIND_ANTHROPIC,
+        };
+        provider
+    }
+
+    /// Build the messages POST through whichever auth path this instance
+    /// carries. `headers` excludes credentials; the relay adds those.
+    /// Takes the request pre-serialized as shared `Bytes` so the body is
+    /// produced exactly once per turn and every attempt (first send and
+    /// retries) reuses the same allocation via a refcount bump.
+    pub async fn post_messages(
+        &self,
+        request_body: &bytes::Bytes,
+        beta_header: &str,
+        streaming: bool,
+    ) -> Result<ProviderHttpResponse, CallerError> {
+        let url = format!("{}/v1/messages", self.endpoint);
+        match &self.auth {
+            auth @ (ProviderAuth::Key(_) | ProviderAuth::PerRequest { .. }) => {
+                let api_key = auth.request_key()?;
+                let builder = || {
+                    let request = self
+                        .client
+                        .post(&url)
+                        .header("x-api-key", api_key.as_ref())
+                        .header("anthropic-version", "2023-06-01")
+                        .header("anthropic-beta", beta_header)
+                        .header("content-type", "application/json")
+                        .body(request_body.clone());
+                    if streaming {
+                        request.timeout(STREAM_TIMEOUT)
+                    } else {
+                        request
+                    }
+                };
+                // Streaming goes through the same retry policy: the status
+                // is known before any body bytes stream, so a 429/529/5xx at
+                // request-open — routine provider throttling — retries with
+                // backoff instead of killing the session turn.
+                let response = send_with_retry(&self.client, builder, MAX_RETRIES).await?;
+                Ok(ProviderHttpResponse::Direct(response))
+            }
+            ProviderAuth::ClientEgress { kind } => {
+                let headers = vec![
+                    ("anthropic-version".to_string(), "2023-06-01".to_string()),
+                    ("anthropic-beta".to_string(), beta_header.to_string()),
+                    ("content-type".to_string(), "application/json".to_string()),
+                ];
+                // The relay ships the request as owned frames — one copy
+                // at this boundary, accepted (egress `fetch` takes Vec).
+                crate::credential_egress::fetch(kind, "POST", &url, headers, request_body.to_vec())
+                    .await
+                    .map(ProviderHttpResponse::Egress)
+                    .map_err(CallerError::Provider)
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl ChatProvider for AnthropicProvider {
+    /// The one request build: message conversion, tools, the pre-4.5
+    /// max_tokens clamp, and a single serialization straight to shared
+    /// bytes. The snapshot, the first send, and every retry all derive
+    /// from this build.
+    fn prepare_request(
+        &self,
+        messages: &[Message],
+        stream: bool,
+    ) -> Result<PreparedRequest, CallerError> {
+        let (system, api_messages) = build_anthropic_messages(messages);
+
+        let mut tools_vec: Vec<serde_json::Value> = Vec::new();
+        if self.use_tools {
+            let defs = self.tools();
+            tools_vec.extend(defs.iter().map(|t| t.to_anthropic()));
+        }
+        if self.cu_enabled {
+            if let Some((w, h)) = self.cu_display {
+                tools_vec.push(serde_json::json!({
+                    "type": "computer_20251124",
+                    "name": "computer",
+                    "display_width_px": w,
+                    "display_height_px": h
+                }));
+            }
+        }
+        let tools = if tools_vec.is_empty() {
+            None
+        } else {
+            Some(tools_vec)
+        };
+
+        let request = AnthropicChatRequest {
+            model: self.model.clone(),
+            system,
+            messages: api_messages,
+            max_tokens: self.effective_max_tokens(messages, tools.as_deref()),
+            tools,
+            stream,
+        };
+        Ok(PreparedRequest::new(
+            "anthropic.messages.request.v1",
+            serde_json::to_vec(&request).map_err(CallerError::Json)?,
+        ))
+    }
+
+    async fn chat(&self, messages: &[Message]) -> Result<ChatResponse, CallerError> {
+        let prepared = self.prepare_request(messages, false)?;
+
+        let beta_header = if self.cu_enabled {
+            "prompt-caching-2024-07-31,computer-use-2025-11-24"
+        } else {
+            "prompt-caching-2024-07-31"
+        };
+
+        let response = self
+            .post_messages(&prepared.body, beta_header, false)
+            .await?;
+
+        if !response.status_success() {
+            let status = response.status_line();
+            let body = response.body_text().await;
+            return Err(CallerError::Provider(format!(
+                "{}: {}",
+                status,
+                mask_api_keys(&body)
+            )));
+        }
+
+        let rate_limit_windows = response.anthropic_rate_limit_windows();
+        let chat_response: AnthropicChatResponse = response.json().await?;
+
+        // Extract text content, tool_use blocks, and CU blocks
+        let mut text_parts = Vec::new();
+        let mut tool_calls = Vec::new();
+        let mut cu_calls = Vec::new();
+
+        for block in &chat_response.content {
+            match block.content_type.as_deref() {
+                Some("text") => {
+                    if let Some(ref text) = block.text {
+                        text_parts.push(text.clone());
+                    }
+                }
+                Some("tool_use") => {
+                    if let (Some(id), Some(name), Some(input)) =
+                        (&block.id, &block.name, &block.input)
+                    {
+                        if name == "computer" && self.cu_enabled {
+                            // Native CU tool call
+                            if let Some(action) = parse_anthropic_cu_action(input) {
+                                cu_calls.push(crate::computer_use::CuToolCall {
+                                    call_id: id.clone(),
+                                    actions: vec![action],
+                                    metadata: crate::computer_use::CuCallMetadata::default(),
+                                });
+                            }
+                        } else {
+                            tool_calls.push(ToolCall {
+                                id: id.clone(),
+                                call_id: id.clone(),
+                                name: name.clone(),
+                                arguments: serde_json::to_string(input).unwrap_or_default(),
+                            });
+                        }
+                    }
+                }
+                _ => {
+                    // Legacy: text field without explicit type
+                    if let Some(ref text) = block.text {
+                        text_parts.push(text.clone());
+                    }
+                }
+            }
+        }
+
+        let content = text_parts.join("");
+
+        let mut usage = chat_response
+            .usage
+            .map(|u| u.to_token_usage())
+            .unwrap_or_default();
+        usage.rate_limit_windows = rate_limit_windows;
+
+        Ok(ChatResponse {
+            content,
+            usage,
+            reasoning_summary: None,
+            reasoning_content: None,
+            tool_calls,
+            cu_calls,
+            raw_output: None,
+        })
+    }
+
+    fn name(&self) -> &str {
+        "anthropic"
+    }
+
+    fn model(&self) -> &str {
+        &self.model
+    }
+
+    fn context_window(&self) -> u64 {
+        self.context_window
+    }
+
+    fn max_output_tokens(&self) -> u64 {
+        self.max_output_tokens
+    }
+
+    fn cu_enabled(&self) -> bool {
+        self.cu_enabled
+    }
+
+    fn set_cu_enabled(&mut self, enabled: bool) {
+        self.cu_enabled = enabled;
+    }
+
+    fn cu_display(&self) -> Option<(u32, u32)> {
+        self.cu_display
+    }
+
+    fn set_cu_display(&mut self, dims: (u32, u32)) {
+        self.cu_display = Some(dims);
+    }
+
+    /// Anthropic accepts multi-image histories, so superseded screenshots
+    /// stay in place: `strip_old_images` mutates earlier messages, which
+    /// would invalidate the prompt-cache prefix from the mutation point.
+    fn requires_image_stripping(&self) -> bool {
+        false
+    }
+
+    fn tools(&self) -> Vec<ToolDefinition> {
+        if self.use_tools {
+            self.custom_tools
+                .clone()
+                .unwrap_or_else(crate::tools::all_tools)
+        } else {
+            vec![]
+        }
+    }
+
+    async fn chat_stream(
+        &self,
+        messages: &[Message],
+        on_event: &(dyn Fn(StreamEvent) + Send + Sync),
+    ) -> Result<ChatResponse, CallerError> {
+        let prepared = self.prepare_request(messages, true)?;
+        self.chat_stream_prepared(&prepared, on_event).await
+    }
+
+    async fn chat_stream_prepared(
+        &self,
+        prepared: &PreparedRequest,
+        on_event: &(dyn Fn(StreamEvent) + Send + Sync),
+    ) -> Result<ChatResponse, CallerError> {
+        let beta_header = if self.cu_enabled {
+            "prompt-caching-2024-07-31,computer-use-2025-11-24"
+        } else {
+            "prompt-caching-2024-07-31"
+        };
+
+        let response = self
+            .post_messages(&prepared.body, beta_header, true)
+            .await?;
+
+        if !response.status_success() {
+            let status = response.status_line();
+            let body = response.body_text().await;
+            return Err(CallerError::Provider(format!(
+                "{}: {}",
+                status,
+                mask_api_keys(&body)
+            )));
+        }
+
+        let mut fold =
+            AnthropicStreamFold::new(self.cu_enabled, response.anthropic_rate_limit_windows());
+        streaming::run_sse_stream(response, &mut fold, on_event)
+            .await
+            .map_err(streaming::StreamFailure::into_caller_error)?;
+        let response = fold.finish();
+        on_event(StreamEvent::Complete(response.clone()));
+        Ok(response)
+    }
+}
+
+/// The Anthropic arm of the shared SSE driver: exactly the per-event
+/// mutable state the old hand-rolled loop carried (current tool
+/// assembly, prompt-side usage from `message_start`, output tokens from
+/// `message_delta`), with the mechanics living in `provider::streaming`.
+pub struct AnthropicStreamFold {
+    cu_enabled: bool,
+    json: streaming::EventJson,
+    text_parts: Vec<String>,
+    tool_calls: Vec<ToolCall>,
+    cu_calls: Vec<crate::computer_use::CuToolCall>,
+    current_tool_json: String,
+    current_tool_id: String,
+    current_tool_name: String,
+    usage: TokenUsage,
+}
+
+impl AnthropicStreamFold {
+    pub fn new(
+        cu_enabled: bool,
+        rate_limit_windows: Vec<crate::types::SessionLimitWindow>,
+    ) -> Self {
+        Self {
+            cu_enabled,
+            json: streaming::EventJson::new(),
+            text_parts: Vec::new(),
+            tool_calls: Vec::new(),
+            cu_calls: Vec::new(),
+            current_tool_json: String::new(),
+            current_tool_id: String::new(),
+            current_tool_name: String::new(),
+            usage: TokenUsage {
+                rate_limit_windows,
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Assemble the final response after the stream ends.
+    pub fn finish(mut self) -> ChatResponse {
+        self.usage.total_tokens = self.usage.prompt_tokens + self.usage.completion_tokens;
+        ChatResponse {
+            content: self.text_parts.join(""),
+            usage: self.usage,
+            reasoning_summary: None,
+            reasoning_content: None,
+            tool_calls: self.tool_calls,
+            cu_calls: self.cu_calls,
+            raw_output: None,
+        }
+    }
+}
+
+impl streaming::SseFold for AnthropicStreamFold {
+    fn on_data(
+        &mut self,
+        data: &str,
+        on_event: &(dyn Fn(StreamEvent) + Send + Sync),
+    ) -> Result<(), CallerError> {
+        let Some(event) = self.json.parse(data) else {
+            return Ok(());
+        };
+        let event_type = event.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        match event_type {
+            "content_block_start" => {
+                if let Some(cb) = event.get("content_block") {
+                    let cb_type = cb.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                    if cb_type == "tool_use" {
+                        self.current_tool_id = cb
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        self.current_tool_name = cb
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        self.current_tool_json.clear();
+                    }
+                }
+            }
+            "content_block_delta" => {
+                if let Some(delta) = event.get("delta") {
+                    let delta_type = delta.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                    match delta_type {
+                        "text_delta" => {
+                            if let Some(text) = delta.get("text").and_then(|t| t.as_str()) {
+                                self.text_parts.push(text.to_string());
+                                on_event(StreamEvent::Delta(text.to_string()));
+                            }
+                        }
+                        "input_json_delta" => {
+                            if let Some(json) = delta.get("partial_json").and_then(|t| t.as_str()) {
+                                self.current_tool_json.push_str(json);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "content_block_stop" => {
+                if !self.current_tool_id.is_empty() {
+                    if self.current_tool_name == "computer" && self.cu_enabled {
+                        if let Ok(input) =
+                            serde_json::from_str::<serde_json::Value>(&self.current_tool_json)
+                        {
+                            if let Some(action) = parse_anthropic_cu_action(&input) {
+                                self.cu_calls.push(crate::computer_use::CuToolCall {
+                                    call_id: self.current_tool_id.clone(),
+                                    actions: vec![action],
+                                    metadata: crate::computer_use::CuCallMetadata::default(),
+                                });
+                            }
+                        }
+                    } else {
+                        self.tool_calls.push(ToolCall {
+                            id: self.current_tool_id.clone(),
+                            call_id: self.current_tool_id.clone(),
+                            name: self.current_tool_name.clone(),
+                            arguments: self.current_tool_json.clone(),
+                        });
+                    }
+                    self.current_tool_id.clear();
+                    self.current_tool_name.clear();
+                    self.current_tool_json.clear();
+                }
+            }
+            "message_delta" => {
+                if let Some(u) = event.get("usage") {
+                    let output = u.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+                    self.usage.completion_tokens = output;
+                }
+            }
+            "message_start" => {
+                if let Some(msg) = event.get("message") {
+                    if let Some(parsed) = msg
+                        .get("usage")
+                        .cloned()
+                        .and_then(|u| serde_json::from_value::<AnthropicUsage>(u).ok())
+                    {
+                        // Prompt-side counters only; output
+                        // arrives later via message_delta.
+                        let prompt_side = parsed.to_token_usage();
+                        self.usage.prompt_tokens = prompt_side.prompt_tokens;
+                        self.usage.cached_tokens = prompt_side.cached_tokens;
+                        self.usage.cache_creation_tokens = prompt_side.cache_creation_tokens;
+                        self.usage.cache_ttl_seconds = prompt_side.cache_ttl_seconds;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// Build Anthropic API messages from our message format (shared between streaming and non-streaming).
+/// Parse an Anthropic computer tool_use input into a CuAction.
+pub fn parse_anthropic_cu_action(
+    input: &serde_json::Value,
+) -> Option<crate::computer_use::CuAction> {
+    use crate::computer_use::*;
+
+    let action = input.get("action")?.as_str()?;
+    let coord = || -> Option<(i32, i32)> {
+        let arr = input.get("coordinate")?.as_array()?;
+        Some((arr.first()?.as_i64()? as i32, arr.get(1)?.as_i64()? as i32))
+    };
+
+    match action {
+        "screenshot" => Some(CuAction::Screenshot),
+        "left_click" => {
+            let (x, y) = coord()?;
+            Some(CuAction::Click {
+                x,
+                y,
+                button: MouseButton::Left,
+            })
+        }
+        "right_click" => {
+            let (x, y) = coord()?;
+            Some(CuAction::Click {
+                x,
+                y,
+                button: MouseButton::Right,
+            })
+        }
+        "middle_click" => {
+            let (x, y) = coord()?;
+            Some(CuAction::Click {
+                x,
+                y,
+                button: MouseButton::Middle,
+            })
+        }
+        "double_click" => {
+            let (x, y) = coord()?;
+            Some(CuAction::DoubleClick {
+                x,
+                y,
+                button: MouseButton::Left,
+            })
+        }
+        "triple_click" => {
+            let (x, y) = coord()?;
+            Some(CuAction::TripleClick {
+                x,
+                y,
+                button: MouseButton::Left,
+            })
+        }
+        "left_mouse_down" => {
+            let (x, y) = coord()?;
+            Some(CuAction::MouseDown {
+                x,
+                y,
+                button: MouseButton::Left,
+            })
+        }
+        "left_mouse_up" => {
+            let (x, y) = coord()?;
+            Some(CuAction::MouseUp {
+                x,
+                y,
+                button: MouseButton::Left,
+            })
+        }
+        "type" => {
+            let text = input.get("text")?.as_str()?.to_string();
+            Some(CuAction::Type { text })
+        }
+        "key" => {
+            let key = input.get("text")?.as_str()?.to_string();
+            Some(CuAction::Key { key })
+        }
+        "hold_key" => {
+            let key = input.get("text")?.as_str()?.to_string();
+            // Anthropic sends duration in seconds (fractional allowed).
+            let ms = anthropic_duration_ms(input, 1000);
+            Some(CuAction::HoldKey { key, ms })
+        }
+        "zoom" => {
+            // region is [x0, y0, x1, y1] in screenshot coordinates.
+            let region = input.get("region")?.as_array()?;
+            let x0 = region.first()?.as_i64()? as i32;
+            let y0 = region.get(1)?.as_i64()? as i32;
+            let x1 = region.get(2)?.as_i64()? as i32;
+            let y1 = region.get(3)?.as_i64()? as i32;
+            Some(CuAction::Zoom {
+                x: x0.min(x1),
+                y: y0.min(y1),
+                width: (x1 - x0).unsigned_abs(),
+                height: (y1 - y0).unsigned_abs(),
+            })
+        }
+        "mouse_move" => {
+            let (x, y) = coord()?;
+            Some(CuAction::MoveMouse { x, y })
+        }
+        "scroll" => {
+            let (x, y) = coord()?;
+            let dir_str = input.get("scroll_direction")?.as_str()?;
+            let direction = match dir_str {
+                "up" => ScrollDirection::Up,
+                "down" => ScrollDirection::Down,
+                "left" => ScrollDirection::Left,
+                "right" => ScrollDirection::Right,
+                _ => return None,
+            };
+            let amount = input
+                .get("scroll_amount")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(3) as i32;
+            Some(CuAction::Scroll {
+                x,
+                y,
+                direction,
+                amount,
+            })
+        }
+        "left_click_drag" => {
+            let (sx, sy) = coord()?;
+            let end = input.get("end_coordinate")?.as_array()?;
+            let ex = end.first()?.as_i64()? as i32;
+            let ey = end.get(1)?.as_i64()? as i32;
+            Some(CuAction::Drag {
+                start_x: sx,
+                start_y: sy,
+                end_x: ex,
+                end_y: ey,
+            })
+        }
+        "wait" => {
+            // Anthropic sends duration in seconds (the previous read treated
+            // it as milliseconds, turning a 2-second wait into 2 ms).
+            let ms = anthropic_duration_ms(input, 1000);
+            Some(CuAction::Wait { ms })
+        }
+        _ => None,
+    }
+}
+
+/// Convert an Anthropic CU `duration` field (seconds, fractional allowed)
+/// into clamped milliseconds.
+pub fn anthropic_duration_ms(input: &serde_json::Value, default_ms: u64) -> u64 {
+    match input.get("duration").and_then(|v| v.as_f64()) {
+        Some(seconds) if seconds.is_finite() && seconds > 0.0 => {
+            ((seconds * 1000.0).round() as u64).min(30_000)
+        }
+        _ => default_ms,
+    }
+}
+
+/// Claude models released before the 4.5 generation reject requests where
+/// `input_tokens + max_tokens` exceeds the context window (no server-side
+/// clamp; 4.5+ models cap gracefully and report
+/// `model_context_window_exceeded`). Matches the Claude 3 family plus the
+/// Opus 4/4.1 and Sonnet 4 pins, dated or aliased.
+fn anthropic_needs_output_clamp(model: &str) -> bool {
+    model.starts_with("claude-3")
+        || model.starts_with("claude-opus-4-0")
+        || model.starts_with("claude-opus-4-1")
+        || model.starts_with("claude-opus-4-2")
+        || model.starts_with("claude-sonnet-4-0")
+        || model.starts_with("claude-sonnet-4-2")
+}
+
+/// Headroom subtracted on top of the input estimate when clamping: covers
+/// request JSON structure and estimator error on dense scripts where
+/// chars/4 underestimates. Tool schemas are measured directly (see
+/// [`estimated_tools_tokens`]), not covered here.
+const CLAMP_MARGIN_TOKENS: u64 = 8_192;
+
+/// Clamp floor: estimator-noise protection only. Headroom below the floor
+/// is still requested at the floor because the input estimate deliberately
+/// overestimates — real headroom is at least the computed one, so the
+/// floor can truncate but not 400. It is applied to the *headroom*, never
+/// to the configured ceiling: an explicit low `MAX_OUTPUT_TOKENS` override
+/// passes through unraised.
+const CLAMP_FLOOR_TOKENS: u64 = 1_024;
+
+/// Conservative request-size estimate in tokens, ~chars/4. The compaction
+/// path's budget arithmetic rides API-reported usage held by the
+/// `Conversation`, which the provider seam never sees — so this local
+/// heuristic deliberately overestimates (base64 image bytes count at full
+/// character weight): overestimating only shrinks the output ceiling
+/// toward the floor, while underestimating would re-introduce the 400 the
+/// clamp exists to prevent.
+fn estimated_input_tokens(messages: &[Message]) -> u64 {
+    let chars: usize = messages
+        .iter()
+        .map(|m| {
+            m.content.len()
+                + m.images.as_ref().map_or(0, |imgs| {
+                    imgs.iter()
+                        .map(|i| i.data.len() + i.media_type.len())
+                        .sum::<usize>()
+                })
+                + m.tool_calls.as_ref().map_or(0, |tcs| {
+                    tcs.iter()
+                        .map(|tc| tc.name.len() + tc.arguments.len())
+                        .sum::<usize>()
+                })
+        })
+        .sum();
+    (chars / 4) as u64
+}
+
+/// The tools payload counted with the same ~chars/4 overestimate
+/// discipline. Runtime-registered MCP tool schemas are unbounded, so a
+/// fixed margin can't stand in for them — a large registered tool set
+/// would silently eat the margin and re-create the overflow 400 the clamp
+/// exists to prevent. Only evaluated on the pre-4.5 clamp path.
+fn estimated_tools_tokens(tools: Option<&[serde_json::Value]>) -> u64 {
+    let chars: usize = tools
+        .map(|defs| {
+            defs.iter()
+                .map(|def| serde_json::to_string(def).map_or(0, |s| s.len()))
+                .sum()
+        })
+        .unwrap_or(0);
+    (chars / 4) as u64
+}
+
+/// Attach rolling `cache_control: {type: "ephemeral"}` breakpoints to the
+/// conversation tail. Anthropic caches the prefix up to each breakpoint, so
+/// markers that advance with the conversation make every request re-read
+/// the previous request's prefix at ~0.1× input price instead of re-billing
+/// the whole transcript at full rate each turn.
+///
+/// Placement is turn-boundary based, two markers:
+/// - the final block of the last user-side message (the current request's
+///   tail), and
+/// - the final block of the last user-side message *before the most recent
+///   assistant message* — i.e. exactly the message the previous request
+///   ended with, which is where its tail marker sat.
+///
+/// The second marker is what guarantees continuity for any batch size: a
+/// turn that appends many tool_result messages ("last two user messages"
+/// would land both markers inside the new batch, past Anthropic's
+/// ~20-content-block cache lookback, re-billing the entire history) still
+/// re-reads everything up to the previous turn at cache price; at worst the
+/// new turn's own blocks bill uncached once.
+///
+/// Budget: 1 breakpoint on system (which also covers tools, rendered
+/// before it) + 2 rolling here = 3 of the allowed 4.
+fn apply_rolling_cache_breakpoints(api_messages: &mut [AnthropicMessage]) {
+    // Current turn tail: the last user-side message (plain user turn or
+    // tool_result carrier). Walk back over unmarkable bodies (e.g. empty
+    // text) so the marker still lands as close to the tail as possible.
+    let mut tail_marked_at: Option<usize> = None;
+    for idx in (0..api_messages.len()).rev() {
+        if api_messages[idx].role == "user" && attach_cache_control(&mut api_messages[idx].content)
+        {
+            tail_marked_at = Some(idx);
+            break;
+        }
+    }
+    let Some(tail_idx) = tail_marked_at else {
+        return;
+    };
+
+    // Previous turn tail: the last user-side message before the most
+    // recent assistant message that precedes the tail marker.
+    let Some(divider) = api_messages[..tail_idx]
+        .iter()
+        .rposition(|m| m.role == "assistant")
+    else {
+        return;
+    };
+    for idx in (0..divider).rev() {
+        if api_messages[idx].role == "user" && attach_cache_control(&mut api_messages[idx].content)
+        {
+            break;
+        }
+    }
+}
+
+/// Set `cache_control` on the final content block of a message body.
+/// Plain-string content is promoted to an equivalent single text block
+/// (the API-documented shorthand equivalence, so the promotion itself
+/// never changes the cached prefix). Returns false when the message has
+/// no block to carry the marker (e.g. empty text).
+fn attach_cache_control(content: &mut serde_json::Value) -> bool {
+    let marker = serde_json::json!({"type": "ephemeral"});
+    match content {
+        serde_json::Value::Array(blocks) => match blocks.last_mut() {
+            Some(serde_json::Value::Object(block)) => {
+                block.insert("cache_control".to_string(), marker);
+                true
+            }
+            _ => false,
+        },
+        serde_json::Value::String(text) => {
+            if text.is_empty() {
+                return false;
+            }
+            *content = serde_json::json!([{
+                "type": "text",
+                "text": std::mem::take(text),
+                "cache_control": marker,
+            }]);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Newest image blocks kept in an outgoing Anthropic request. The API
+/// rejects requests around ~100 image blocks — a ceiling a
+/// screenshot-heavy session can reach below the token-based auto-compact
+/// threshold now that Anthropic history is no longer image-stripped every
+/// turn. 40 keeps a comfortable margin while retaining far more visual
+/// context than the single-image OpenAI policy. Overflow elides the
+/// *oldest* images, replacing each with a fixed placeholder block instead
+/// of running into a hard 400. Below the cap this path renders identically
+/// to an uncapped build.
+const MAX_REQUEST_IMAGES: usize = 40;
+
+/// Byte budget for the kept images' base64 payload — the count cap alone
+/// doesn't bound the body (a handful of ~5 MiB screenshots base64-expand
+/// past Anthropic's ~32 MB request ceiling while staying far under 40
+/// images). 16 MiB leaves generous room for text, tool schemas, and JSON
+/// structure in the remaining half of the ceiling.
+const MAX_REQUEST_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Elision-boundary quantum — the hysteresis that keeps the cap from
+/// permanently defeating the rolling prompt cache. A boundary recomputed
+/// exactly per request would advance by one image every request at steady
+/// state (one new screenshot per turn), changing an early-prefix block
+/// *every* request, so the previous-tail cache marker would never hit
+/// again. Quantizing the boundary to multiples of 8 images means it only
+/// moves once a new step is actually required — the prefix then stays
+/// byte-stable for the next ~8 images (kept count oscillates in
+/// (cap−8, cap]), amortizing invalidation to roughly 1-in-8 requests. The
+/// same stepped boundary serves the byte budget, so byte-driven elision
+/// jumps in the same 8-image steps rather than sliding per request.
+const IMAGE_ELISION_STEP: usize = 8;
+
+/// How many oldest images to elide so the kept tail satisfies both the
+/// count cap and the byte budget, with the boundary quantized to
+/// [`IMAGE_ELISION_STEP`] (see there for why). Always keeps the newest
+/// image, even when it alone exceeds the byte budget — the current screen
+/// is what the model acts on, and a single image cannot realistically
+/// breach the request ceiling the budget protects.
+fn image_elision_count(image_sizes: &[usize]) -> usize {
+    let total = image_sizes.len();
+    let mut boundary = 0usize;
+    while boundary < total {
+        let kept = total - boundary;
+        let kept_bytes: usize = image_sizes[boundary..].iter().sum();
+        if kept <= MAX_REQUEST_IMAGES && kept_bytes <= MAX_REQUEST_IMAGE_BYTES {
+            return boundary;
+        }
+        boundary += IMAGE_ELISION_STEP;
+    }
+    total.saturating_sub(1)
+}
+
+/// Render one image as a content block, or as the fixed elision
+/// placeholder while `elide_remaining` is being consumed (oldest first).
+fn push_image_or_placeholder(
+    parts: &mut Vec<serde_json::Value>,
+    img: &crate::conversation::ImageData,
+    elide_remaining: &mut usize,
+) {
+    if *elide_remaining > 0 {
+        *elide_remaining -= 1;
+        parts.push(serde_json::json!({
+            "type": "text",
+            "text": "[image elided: superseded by newer screenshots]",
+        }));
+    } else {
+        parts.push(serde_json::json!({
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": img.media_type,
+                "data": img.data,
+            }
+        }));
+    }
+}
+
+pub fn build_anthropic_messages(
+    messages: &[Message],
+) -> (serde_json::Value, Vec<AnthropicMessage>) {
+    let system_text = messages
+        .iter()
+        .find(|m| m.role == "system")
+        .map(|m| m.content.clone())
+        .unwrap_or_default();
+    let system = serde_json::json!([{
+        "type": "text",
+        "text": system_text,
+        "cache_control": {"type": "ephemeral"}
+    }]);
+
+    // Oldest-first elision budget for the image cap + byte budget: only
+    // user-side messages render images (tool_result carriers and plain
+    // user turns), in conversation order.
+    let image_sizes: Vec<usize> = messages
+        .iter()
+        .filter(|m| (m.role == "tool" && m.tool_call_id.is_some()) || m.role == "user")
+        .flat_map(|m| {
+            m.images
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .map(|img| img.data.len())
+        })
+        .collect();
+    let mut elide_remaining = image_elision_count(&image_sizes);
+
+    let mut api_messages: Vec<AnthropicMessage> = Vec::new();
+    for m in messages {
+        if m.role == "system" {
+            continue;
+        }
+        if m.role == "tool" {
+            if let Some(ref call_id) = m.tool_call_id {
+                let tool_content = if let Some(ref images) = m.images {
+                    let mut parts = vec![serde_json::json!({
+                        "type": "text",
+                        "text": m.content,
+                    })];
+                    for img in images {
+                        push_image_or_placeholder(&mut parts, img, &mut elide_remaining);
+                    }
+                    serde_json::Value::Array(parts)
+                } else {
+                    serde_json::Value::String(m.content.clone())
+                };
+                let block = serde_json::json!([{
+                    "type": "tool_result",
+                    "tool_use_id": call_id,
+                    "content": tool_content,
+                }]);
+                api_messages.push(AnthropicMessage {
+                    role: "user".to_string(),
+                    content: block,
+                });
+                continue;
+            }
+        }
+        if m.role == "assistant" {
+            if let Some(ref tcs) = m.tool_calls {
+                let mut blocks = Vec::new();
+                if !m.content.is_empty() {
+                    blocks.push(serde_json::json!({
+                        "type": "text",
+                        "text": m.content,
+                    }));
+                }
+                for tc in tcs {
+                    let input: serde_json::Value =
+                        serde_json::from_str(&tc.arguments).unwrap_or(serde_json::json!({}));
+                    blocks.push(serde_json::json!({
+                        "type": "tool_use",
+                        "id": tc.id,
+                        "name": tc.name,
+                        "input": input,
+                    }));
+                }
+                api_messages.push(AnthropicMessage {
+                    role: "assistant".to_string(),
+                    content: serde_json::Value::Array(blocks),
+                });
+                continue;
+            }
+        }
+        if m.role == "user" || m.role == "assistant" {
+            let content = if m.role == "user" {
+                if let Some(ref images) = m.images {
+                    let mut parts = vec![serde_json::json!({
+                        "type": "text",
+                        "text": m.content,
+                    })];
+                    for img in images {
+                        push_image_or_placeholder(&mut parts, img, &mut elide_remaining);
+                    }
+                    serde_json::Value::Array(parts)
+                } else {
+                    serde_json::Value::String(m.content.clone())
+                }
+            } else {
+                serde_json::Value::String(m.content.clone())
+            };
+            api_messages.push(AnthropicMessage {
+                role: m.role.clone(),
+                content,
+            });
+        }
+    }
+    apply_rolling_cache_breakpoints(&mut api_messages);
+    (system, api_messages)
+}

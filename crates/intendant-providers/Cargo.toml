@@ -1,0 +1,36 @@
+[package]
+name = "intendant-providers"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+intendant-access = { path = "../intendant-access" }
+intendant-core = { path = "../intendant-core" }
+intendant-desktop = { path = "../intendant-desktop" }
+intendant-display = { path = "../intendant-display" }
+intendant-platform = { path = "../intendant-platform" }
+intendant-protocol = { path = "../intendant-protocol" }
+intendant-storage = { path = "../intendant-storage" }
+intendant-support = { path = "../intendant-support" }
+presence-core = { path = "../presence-core" }
+async-trait = "0.1"
+base64 = "0.22"
+bytes = "1"
+chrono = "0.4"
+dotenvy = "0.15"
+futures-util = "0.3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+regex = "1.5"
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream", "multipart"], default-features = false }
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = "1.0"
+tempfile = "3"
+tokio = { version = "1.0", features = ["full"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1.0", features = ["full", "test-util"] }
+toml = "0.8"

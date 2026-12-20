@@ -10,11 +10,14 @@ members = [
     "crates/intendant-custody",
     "crates/intendant-desktop",
     "crates/intendant-display",
+    "crates/intendant-peer",
     "crates/intendant-platform",
     "crates/intendant-protocol",
+    "crates/intendant-providers",
     "crates/intendant-runtime",
     "crates/intendant-storage",
     "crates/intendant-support",
+    "crates/intendant-workspace",
     "crates/presence-core",
     "crates/presence-web",
     "crates/rustc-governor",
@@ -76,10 +79,13 @@ intendant-core = { path = "crates/intendant-core" }
 intendant-custody = { path = "crates/intendant-custody" }
 intendant-desktop = { path = "crates/intendant-desktop" }
 intendant-display = { path = "crates/intendant-display" }
+intendant-peer = { path = "crates/intendant-peer" }
 intendant-platform = { path = "crates/intendant-platform" }
 intendant-protocol = { path = "crates/intendant-protocol" }
+intendant-providers = { path = "crates/intendant-providers" }
 intendant-storage = { path = "crates/intendant-storage" }
 intendant-support = { path = "crates/intendant-support" }
+intendant-workspace = { path = "crates/intendant-workspace" }
 rmcp = { version = "3.3.0", features = ["server", "transport-io", "client", "transport-child-process"] }
 schemars = "1"
 base64 = "0.22"

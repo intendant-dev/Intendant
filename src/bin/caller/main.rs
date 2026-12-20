@@ -1,4 +1,15 @@
 #[allow(unused_imports)]
+pub(crate) use intendant_peer::{peer, peer_file_transfer};
+#[allow(unused_imports)]
+pub(crate) use intendant_providers::{
+    credential_leases, presence, provider, provider_mock, recording, tools, transcription,
+};
+#[allow(unused_imports)]
+pub(crate) use intendant_workspace::{
+    browser_workspace, coordination, handover, memory, session_activity, session_vitals, setup,
+    terminal,
+};
+#[allow(unused_imports)]
 pub(crate) use intendant_protocol::{
     approval, display_requests, event, event_ring, external_output, external_wrapper_index,
     file_watcher, frontend, project, session_config, session_identity, session_log, session_names,
@@ -36,7 +47,6 @@ mod backend_install;
 mod backend_model_catalog;
 mod boot_readopt;
 mod bounded_cu_task;
-mod browser_workspace;
 pub(crate) use intendant_build_info as build_info;
 mod claude_auth_ceremony;
 mod codex_auth_ceremony;
@@ -44,10 +54,8 @@ mod commission_sweep;
 mod connect_rendezvous;
 mod control;
 mod control_plane;
-mod coordination;
 mod kimi_auth_ceremony;
 pub(crate) use intendant_core::conversation;
-mod credential_leases;
 mod credential_watch;
 mod ctl;
 mod dashboard_control;
@@ -58,29 +66,18 @@ pub(crate) use intendant_display as display;
 mod external_agent;
 pub(crate) use intendant_core::frames;
 mod gateway_routes;
-mod handover;
 mod live_audio;
 mod mcp;
 mod mcp_client;
-mod memory;
 mod message_search;
 mod native_wakeup;
-mod peer;
-mod peer_file_transfer;
 mod plugin_registry;
 pub(crate) use intendant_platform::platform;
-mod presence;
 mod prompts;
-mod provider;
-mod provider_mock;
-mod recording;
 mod relay_tunnel;
-mod session_activity;
 mod session_fork;
 mod session_supervisor;
-mod session_vitals;
 mod session_vitals_restore;
-mod setup;
 mod shared_view_lifecycle;
 mod skill_catalog;
 mod skill_install;
@@ -91,11 +88,8 @@ mod user_templates;
 pub(crate) use intendant_core::skills;
 mod sub_agent;
 mod task_dispatch;
-mod terminal;
 #[cfg(test)]
 mod test_support;
-mod tools;
-mod transcription;
 mod virtual_display;
 pub(crate) use intendant_platform::vision;
 mod web_gateway;
@@ -1937,6 +1931,81 @@ impl intendant_support::hooks::DaemonArgsValidatorHook for CallerDaemonArgsValid
     }
 }
 
+struct CallerExternalLeaseHook;
+
+impl intendant_providers::hooks::ExternalLeaseHook for CallerExternalLeaseHook {
+    fn sanitize_carried_codex_config(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+        crate::external_agent::codex::sanitize_carried_codex_config(bytes)
+    }
+
+    fn sync_managed_bridges_to_primary(&self, primary_home: &Path) -> std::io::Result<()> {
+        crate::external_agent::kimi_code::sync_managed_bridges_to_primary(primary_home)
+    }
+}
+
+struct CallerWorkspaceHook;
+
+impl intendant_workspace::hooks::WorkspaceHook for CallerWorkspaceHook {
+    fn invalidate_session_list_response_caches(&self) {
+        crate::web_gateway::invalidate_session_list_response_caches();
+    }
+
+    fn verify_live_mcp_session<'a>(
+        &'a self,
+        cert_dir: &'a Path,
+        session: &'a str,
+        principal: &'a str,
+        epoch: &'a str,
+        require_input: bool,
+    ) -> intendant_workspace::hooks::BoxFuture<'a, Result<u64, String>> {
+        Box::pin(async move {
+            let live = crate::session_supervisor::published_live_session_registry()
+                .ok_or("task browser needs a live supervised session")?;
+            let incarnation = live
+                .live_incarnation(session)
+                .await
+                .ok_or("task browser session ended or is unavailable")?;
+            if crate::web_gateway::supervised_mcp_registration_epoch(session).as_deref()
+                != Some(epoch)
+            {
+                return Err("task browser session credential was replaced".into());
+            }
+            let access = crate::web_gateway::mcp_agent_session_context(
+                cert_dir, session, "http", true,
+            )
+            .map_err(|(_, error)| error)?;
+            if access.principal.id != principal {
+                return Err("task browser IAM principal changed".into());
+            }
+            for op in [
+                crate::access::access_policy::PeerOperation::RuntimeControl,
+                crate::access::access_policy::PeerOperation::DisplayView,
+            ]
+            .into_iter()
+            .chain(
+                require_input
+                    .then_some(crate::access::access_policy::PeerOperation::DisplayInput),
+            ) {
+                if !access.decision(op).allowed {
+                    return Err(format!(
+                        "task browser requires current {} permission",
+                        crate::access::iam::operation_permission_id(op)
+                    ));
+                }
+            }
+            Ok(incarnation)
+        })
+    }
+
+    fn process_owns_browser_bindable_display(&self, display_id: u32) -> bool {
+        crate::virtual_display::process_owns_browser_bindable_display(display_id)
+    }
+
+    fn unregister_browser_bindable_display(&self, display_id: u32) {
+        crate::virtual_display::unregister_browser_bindable_display(display_id);
+    }
+}
+
 #[tokio::main]
 async fn normal_main() -> Result<(), CallerError> {
     access_control_msg::register_access_hooks();
@@ -1944,6 +2013,8 @@ async fn normal_main() -> Result<(), CallerError> {
     intendant_support::hooks::register_daemon_args_validator_hook(Arc::new(
         CallerDaemonArgsValidatorHook,
     ));
+    intendant_providers::hooks::register_external_lease_hook(Arc::new(CallerExternalLeaseHook));
+    intendant_workspace::hooks::register_workspace_hook(Arc::new(CallerWorkspaceHook));
     // Install the process-wide rustls `CryptoProvider`. **Required
     // by rustls 0.23+**: without this, the first DTLS handshake
     // (typically when the WebRTC driver answers a federated peer's

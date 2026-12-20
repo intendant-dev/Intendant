@@ -2496,10 +2496,13 @@ dependencies = [
  "intendant-custody",
  "intendant-desktop",
  "intendant-display",
+ "intendant-peer",
  "intendant-platform",
  "intendant-protocol",
+ "intendant-providers",
  "intendant-storage",
  "intendant-support",
+ "intendant-workspace",
  "landlock",
  "libc",
  "nix 0.28.0",
@@ -2713,6 +2716,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "intendant-peer"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "futures-util",
+ "intendant-access",
+ "intendant-core",
+ "intendant-desktop",
+ "intendant-display",
+ "intendant-platform",
+ "intendant-protocol",
+ "intendant-storage",
+ "intendant-support",
+ "rcgen",
+ "reqwest",
+ "ring",
+ "rtc",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tokio-util",
+ "url",
+ "uuid",
+ "x509-parser 0.18.1",
+]
+
+[[package]]
 name = "intendant-platform"
 version = "0.1.0"
 dependencies = [
@@ -2745,6 +2783,36 @@ dependencies = [
  "serde_json",
  "sha2",
  "similar",
+ "tempfile",
+ "tokio",
+ "toml",
+ "uuid",
+]
+
+[[package]]
+name = "intendant-providers"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "dotenvy",
+ "futures-util",
+ "image",
+ "intendant-access",
+ "intendant-core",
+ "intendant-desktop",
+ "intendant-display",
+ "intendant-platform",
+ "intendant-protocol",
+ "intendant-storage",
+ "intendant-support",
+ "presence-core",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "toml",
@@ -2811,6 +2879,46 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "intendant-workspace"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "dirs",
+ "futures-util",
+ "intendant-access",
+ "intendant-build-info",
+ "intendant-core",
+ "intendant-desktop",
+ "intendant-display",
+ "intendant-platform",
+ "intendant-protocol",
+ "intendant-storage",
+ "intendant-support",
+ "libc",
+ "nix 0.28.0",
+ "portable-pty",
+ "rand 0.8.6",
+ "reqwest",
+ "ring",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-tungstenite",
+ "ulid",
+ "url",
+ "uuid",
+ "which",
+ "windows 0.59.0",
+ "zip",
 ]
 
 [[package]]
