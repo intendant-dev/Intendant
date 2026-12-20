@@ -4,7 +4,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'remote.dart';
 import 'settings.dart';
+import 'kit.dart';
+import 'tools.dart';
+import 'questions.dart';
 import 'workspace.dart';
+
+part 'home.dart';
 
 const accent = Color(0xffa6aeff);
 const secondary = Color(0xffa7aebe);
@@ -74,184 +79,6 @@ void _dashboard(BuildContext context, Remote remote) {
   Navigator.push(
     context,
     MaterialPageRoute(builder: (_) => Workspace(remote.computer)),
-  );
-}
-
-class Sessions extends StatefulWidget {
-  const Sessions(this.remote, {super.key});
-  final Remote remote;
-  @override
-  State<Sessions> createState() => _SessionsState();
-}
-
-class _SessionsState extends State<Sessions> {
-  Remote get remote => widget.remote;
-  String query = '';
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: remote,
-    builder: (context, _) {
-      final items = remote.state.sessions.values.where(
-        (session) => '${session.title} ${session.agent} ${session.project}'
-            .toLowerCase()
-            .contains(query),
-      );
-      final live = items.where((s) => s.live).toList();
-      final recent = items.where((s) => !s.live).toList();
-      final pending = remote.state.pending.values.toList();
-      return Scaffold(
-        appBar: AppBar(
-          title: Text(remote.computer.label, overflow: TextOverflow.ellipsis),
-          actions: [
-            IconButton(
-              tooltip: 'Settings',
-              icon: const Icon(Icons.settings_outlined),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => ComputerSettings(remote.computer),
-                ),
-              ),
-            ),
-            IconButton(
-              tooltip: 'Full dashboard',
-              icon: const Icon(Icons.dashboard_outlined),
-              onPressed: () => _dashboard(context, remote),
-            ),
-          ],
-        ),
-        body: SafeArea(
-          child: RefreshIndicator(
-            onRefresh: remote.refresh,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(20, 6, 20, 100),
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.circle,
-                      size: 9,
-                      color: remote.connected ? const Color(0xff58c08c) : amber,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '${remote.status}  ·  ${remote.computer.ip}',
-                        style: const TextStyle(color: secondary),
-                      ),
-                    ),
-                    if (!remote.connected)
-                      TextButton(
-                        onPressed: remote.connect,
-                        child: const Text('Reconnect'),
-                      ),
-                  ],
-                ),
-                if (remote.error != null || remote.state.banner != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 15),
-                    child: Text(
-                      remote.error ?? remote.state.banner!,
-                      style: const TextStyle(color: amber),
-                    ),
-                  ),
-                if (pending.isNotEmpty) ...[
-                  const _Heading('Needs your attention'),
-                  for (final item in pending)
-                    _Request(remote, item, key: ObjectKey(item)),
-                ],
-                const SizedBox(height: 18),
-                TextField(
-                  onChanged: (v) =>
-                      setState(() => query = v.trim().toLowerCase()),
-                  decoration: const InputDecoration(
-                    filled: true,
-                    fillColor: surface,
-                    prefixIcon: Icon(Icons.search),
-                    hintText: 'Find a session',
-                    border: OutlineInputBorder(
-                      borderSide: BorderSide.none,
-                      borderRadius: BorderRadius.all(Radius.circular(14)),
-                    ),
-                  ),
-                ),
-                for (final section in [live, recent])
-                  if (section.isNotEmpty) ...[
-                    _Heading(
-                      section == live ? 'Live sessions' : 'Recent sessions',
-                    ),
-                    for (final session in section)
-                      ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          vertical: 4,
-                          horizontal: 2,
-                        ),
-                        title: Text(
-                          session.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          [
-                            if (session.agent.isNotEmpty) session.agent,
-                            if (session.phase.isNotEmpty) session.phase,
-                            if (session.project.isNotEmpty) session.project,
-                          ].join('  ·  '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: const Icon(
-                          Icons.chevron_right,
-                          color: secondary,
-                        ),
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => Conversation(remote, session),
-                          ),
-                        ),
-                      ),
-                  ],
-                if (items.isEmpty && remote.connected)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 44),
-                    child: Text(
-                      query.isEmpty
-                          ? 'Start a task to see it here.'
-                          : 'No matching sessions.',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: secondary),
-                    ),
-                  ),
-                const SizedBox(height: 18),
-                OutlinedButton.icon(
-                  onPressed: () => _dashboard(context, remote),
-                  icon: const Icon(Icons.dashboard_outlined),
-                  label: const Text('Full dashboard'),
-                ),
-                const Text(
-                  'Displays, terminal, files and more',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: secondary, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-        ),
-        floatingActionButton: remote.connected
-            ? FloatingActionButton.extended(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => Conversation(remote, null)),
-                ),
-                icon: const Icon(Icons.add),
-                label: const Text('New task'),
-              )
-            : null,
-      );
-    },
   );
 }
 
@@ -341,9 +168,10 @@ class _Request extends StatelessWidget {
           if (item.sending)
             const Text('Waiting for the computer…')
           else if (question)
-            OutlinedButton(
-              onPressed: () => _dashboard(context, remote),
-              child: const Text('Answer in dashboard'),
+            FilledButton.tonalIcon(
+              icon: const Icon(Icons.reply_rounded),
+              onPressed: () => showQuestion(context, remote, item),
+              label: const Text('Answer'),
             )
           else
             Row(
@@ -366,6 +194,15 @@ class _Request extends StatelessWidget {
   }
 }
 
+String? modelField(String agent) => switch (agent) {
+  'claude-code' => 'claude_model',
+  'codex' => 'codex_model',
+  'pi' => 'pi_model',
+  'agy' => 'agy_model',
+  'kimi' => 'kimi_model',
+  _ => null,
+};
+
 class Conversation extends StatefulWidget {
   const Conversation(this.remote, this.session, {super.key});
   final Remote remote;
@@ -379,6 +216,9 @@ class _ConversationState extends State<Conversation> {
   final project = TextEditingController();
   Remote get remote => widget.remote;
   String agent = '';
+  final model = TextEditingController();
+  final title = TextEditingController();
+  bool worktree = false;
   bool steer = false;
   String? historyError;
   @override
@@ -403,6 +243,8 @@ class _ConversationState extends State<Conversation> {
   void dispose() {
     draft.dispose();
     project.dispose();
+    model.dispose();
+    title.dispose();
     super.dispose();
   }
 
@@ -416,6 +258,10 @@ class _ConversationState extends State<Conversation> {
           'action': 'create_session',
           'task': text,
           if (agent.isNotEmpty) 'agent': agent,
+          if (title.text.trim().isNotEmpty) 'name': title.text.trim(),
+          if (worktree) 'worktree': true,
+          if (model.text.trim().isNotEmpty && modelField(agent) != null)
+            modelField(agent)!: model.text.trim(),
           if (project.text.trim().isNotEmpty)
             'project_root': project.text.trim(),
         });
@@ -432,6 +278,76 @@ class _ConversationState extends State<Conversation> {
     } catch (e) {
       _notice(context, e.toString());
     }
+  }
+
+  void details(Session session) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+          children: [
+            Text(session.title, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 16),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: AgentMark(session.agent),
+              title: Text(labelFor(session.agent)),
+              subtitle: Text(
+                [
+                  if (session.model.isNotEmpty) session.model,
+                  if (session.phase.isNotEmpty) session.phase,
+                  remote.computer.label,
+                ].join('  ·  '),
+              ),
+            ),
+            if (session.tokens > 0)
+              Text(
+                '${shortNumber(session.tokens)} tokens${session.cost == null ? '' : '  ·  USD ${session.cost!.toStringAsFixed(2)} estimated'}',
+                style: const TextStyle(color: pale),
+              ),
+            const SizedBox(height: 14),
+            Group([
+              if (session.project.isNotEmpty)
+                LinkRow(
+                  Icons.folder_outlined,
+                  'Project folder',
+                  () => pushPage(
+                    context,
+                    FilesPage(remote, initial: session.project),
+                  ),
+                  sub: session.project,
+                  tint: blue,
+                ),
+              LinkRow(
+                Icons.manage_search_rounded,
+                'Search messages',
+                () => showTool(
+                  context,
+                  remote,
+                  'sessions/deep',
+                  'Message search',
+                ),
+              ),
+              LinkRow(
+                Icons.space_dashboard_outlined,
+                'Full dashboard',
+                () => _dashboard(context, remote),
+                tint: mint,
+              ),
+            ]),
+            const SizedBox(height: 16),
+            SelectableText(
+              session.id,
+              style: const TextStyle(color: pale, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> stop(Session session) async {
@@ -483,9 +399,15 @@ class _ConversationState extends State<Conversation> {
                 onPressed: () => stop(session),
               ),
             IconButton(
-              tooltip: 'Full dashboard',
-              icon: const Icon(Icons.dashboard_outlined),
-              onPressed: () => _dashboard(context, remote),
+              tooltip: session == null ? 'Full dashboard' : 'Session details',
+              icon: Icon(
+                session == null
+                    ? Icons.space_dashboard_outlined
+                    : Icons.more_horiz,
+              ),
+              onPressed: () => session == null
+                  ? _dashboard(context, remote)
+                  : details(session),
             ),
           ],
         ),
@@ -525,31 +447,122 @@ class _ConversationState extends State<Conversation> {
                         const _Heading('Agent'),
                         DropdownButtonFormField<String>(
                           initialValue: agent,
-                          items:
-                              const {
-                                    '': 'Computer default',
-                                    'codex': 'Codex',
-                                    'claude-code': 'Claude Code',
-                                    'kimi': 'Kimi',
-                                    'pi': 'Pi',
-                                    'internal': 'Intendant',
-                                  }.entries
-                                  .map(
-                                    (v) => DropdownMenuItem(
-                                      value: v.key,
-                                      child: Text(v.value),
+                          isExpanded: true,
+                          items: [
+                            const DropdownMenuItem(
+                              value: '',
+                              child: Text('Computer default'),
+                            ),
+                            for (final entry in agents.entries)
+                              DropdownMenuItem(
+                                value: entry.key,
+                                child: Row(
+                                  children: [
+                                    AgentMark(entry.key, size: 30),
+                                    const SizedBox(width: 12),
+                                    Flexible(
+                                      child: Text(
+                                        entry.value.$1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
-                                  )
-                                  .toList(),
-                          onChanged: (value) =>
-                              setState(() => agent = value ?? ''),
+                                  ],
+                                ),
+                              ),
+                          ],
+                          onChanged: (v) => setState(() {
+                            model.clear();
+                            agent = v ?? '';
+                          }),
                         ),
+                        if (modelField(agent) != null) ...[
+                          const _Heading('Model'),
+                          TextField(
+                            controller: model,
+                            autocorrect: false,
+                            decoration: InputDecoration(
+                              hintText: 'Use ${labelFor(agent)} default',
+                            ),
+                          ),
+                        ],
                         const _Heading('Project folder'),
                         TextField(
                           controller: project,
-                          decoration: const InputDecoration(
-                            hintText: 'Use computer default',
+                          autocorrect: false,
+                          decoration: InputDecoration(
+                            hintText: 'Computer default',
+                            suffixIcon: IconButton(
+                              tooltip: 'Choose a folder',
+                              icon: const Icon(Icons.folder_open_outlined),
+                              onPressed: () async {
+                                final value = await Navigator.push<String>(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        FilesPage(remote, selectFolder: true),
+                                  ),
+                                );
+                                if (mounted && value != null) {
+                                  project.text = value;
+                                }
+                              },
+                            ),
                           ),
+                        ),
+                        if (remote.state.sessions.values.any(
+                          (s) => s.project.isNotEmpty,
+                        ))
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (final path
+                                    in remote.state.sessions.values
+                                        .map((s) => s.project)
+                                        .where((s) => s.isNotEmpty)
+                                        .toSet()
+                                        .take(7))
+                                  Padding(
+                                    padding: const EdgeInsets.only(
+                                      top: 5,
+                                      right: 8,
+                                    ),
+                                    child: ActionChip(
+                                      avatar: const Icon(
+                                        Icons.folder_outlined,
+                                        size: 16,
+                                      ),
+                                      label: Text(
+                                        path.split(RegExp(r'[/\\]')).last,
+                                      ),
+                                      onPressed: () => project.text = path,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        const _Heading('Session name'),
+                        TextField(
+                          controller: title,
+                          decoration: const InputDecoration(
+                            hintText: 'Use the task as the title',
+                          ),
+                        ),
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Use a new Git worktree'),
+                          value: worktree,
+                          onChanged: (v) => setState(() => worktree = v),
+                        ),
+                        TextButton.icon(
+                          onPressed: () => showTool(
+                            context,
+                            remote,
+                            'sessions/new',
+                            'Advanced launch',
+                          ),
+                          icon: const Icon(Icons.tune),
+                          label: const Text('All launch options'),
                         ),
                       ],
                     ),
@@ -637,25 +650,73 @@ class _Line extends StatelessWidget {
   const _Line(this.from, this.text);
   final String from, text;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 10),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          from.isEmpty ? 'Session' : from,
-          style: const TextStyle(
-            color: accent,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) {
+    final code = const ['Command', 'Output', 'Error'].contains(from);
+    final mine = const ['Task', 'User', 'user', 'human'].contains(from);
+    final tone = from == 'Error'
+        ? rose
+        : from == 'Result'
+        ? mint
+        : code
+        ? blue
+        : mine
+        ? pale
+        : lilac;
+    return Container(
+      margin: EdgeInsets.fromLTRB(mine ? 32 : 0, 7, 0, 7),
+      padding: EdgeInsets.all(mine || code ? 14 : 4),
+      decoration: BoxDecoration(
+        color: mine
+            ? const Color(0xff292e49)
+            : code
+            ? tile
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                mine
+                    ? Icons.person_outline_rounded
+                    : code
+                    ? Icons.terminal_rounded
+                    : from == 'Result'
+                    ? Icons.check_circle_outline
+                    : Icons.auto_awesome_outlined,
+                color: tone,
+                size: 16,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  mine
+                      ? 'You'
+                      : from.isEmpty
+                      ? 'Session'
+                      : from,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    color: tone,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
-        const SizedBox(height: 5),
-        SelectableText(
-          text,
-          style: const TextStyle(fontSize: 16, height: 1.45),
-        ),
-      ],
-    ),
-  );
+          const SizedBox(height: 6),
+          SelectableText(
+            text,
+            style: TextStyle(
+              fontSize: code ? 13 : 16,
+              fontFamily: code ? 'monospace' : null,
+              height: 1.48,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

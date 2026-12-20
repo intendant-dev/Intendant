@@ -80,7 +80,7 @@ pub(crate) fn kimi_auth_cancel_api_response(hosted_provenance: bool) -> ApiRespo
     if hosted_provenance {
         return hosted_refusal_response();
     }
-    match auth_ceremony::manager().cancel() {
+    match auth_ceremony::manager().cancel(Provider::Kimi) {
         Ok(()) => ApiResponse::json(
             200,
             JsonBody::Value(serde_json::json!({

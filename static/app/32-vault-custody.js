@@ -1653,6 +1653,30 @@ function renderAccessCustodySection() {
    the daemon states. One credential ceremony runs at a time across
    all external-agent providers (the daemon's status reports `busy_with`). */
 const AGENT_SIGNIN_PROVIDERS = {
+  agy: {
+    label: 'Antigravity',
+    sessionKind: 'agy',
+    statusMethod: 'api_agy_auth_status',
+    startMethod: 'api_agy_auth_start',
+    codeMethod: 'api_agy_auth_code',
+    cancelMethod: 'api_agy_auth_cancel',
+    startParams: { mode: 'google' },
+    startLabel: 'Sign in with Google',
+    openLabel: 'Continue with Google',
+    checkNote: 'Continue only if you started this sign-in. Check for accounts.google.com.',
+    blastCopy: 'This changes the Antigravity account for new sessions on this computer.',
+    unsupportedNote: 'Update Intendant or run agy login --no-browser in Terminal.',
+    sessionsTitle: 'Live Antigravity sessions',
+    noSessionsNote: 'New sessions will use this account.',
+    lines: {
+      idle: 'Use your Google account.',
+      starting: 'Starting Antigravity…',
+      awaiting_browser: 'Finish in your browser and paste the code here.',
+      awaiting_code: 'Finish in your browser and paste the code here.',
+      verifying: 'Checking with Antigravity…',
+      success: 'Antigravity is signed in.',
+    },
+  },
   claude: {
     label: 'Claude',
     statusMethod: 'api_claude_auth_status',
@@ -1767,6 +1791,7 @@ function agentSigninProviderState() {
   };
 }
 const agentSigninState = {
+  agy: agentSigninProviderState(),
   claude: agentSigninProviderState(),
   codex: agentSigninProviderState(),
   kimi: agentSigninProviderState(),
@@ -2447,6 +2472,21 @@ function renderAgentSigninSection() {
   const open = new Set(Array.from(mount.querySelectorAll('.agent-signin-path[open]'),
     el => el.closest('.agent-signin').id));
   const cards = Object.keys(AGENT_SIGNIN_PROVIDERS).map(agentSigninProviderCard);
+  const pi = externalAgentAvailability?.find(row => row.id === 'pi');
+  if (pi) {
+    const card = document.createElement('div');
+    card.id = 'agent-signin-card-pi';
+    card.className = 'vault-card agent-signin';
+    const name = document.createElement('strong');
+    name.textContent = 'Pi';
+    const detail = document.createElement('p');
+    detail.className = 'vault-note';
+    detail.textContent = !pi.installed ? 'Install Pi on this computer to use it.'
+      : (pi.local_login ? 'Login found. ' : '') + 'Run pi in Terminal and enter /login to choose a provider.';
+    card.append(name, detail);
+    if (pi.installed) card.appendChild(vaultButton('Open Terminal', () => routeTo('terminal','shell')));
+    cards.push(card);
+  }
   for (const card of cards) {
     if (open.has(card.id)) card.querySelector('.agent-signin-path')?.setAttribute('open', '');
   }
@@ -2484,7 +2524,7 @@ function agentSigninProviderCard(provider) {
   const title = document.createElement('span');
   title.className = 'lbl';
   title.style.fontWeight = '600';
-  title.textContent = provider === 'codex' ? spec.label : spec.label + ' Code';
+  title.textContent = ['claude', 'kimi'].includes(provider) ? spec.label + ' Code' : spec.label;
   head.appendChild(title);
   card.appendChild(head);
 
@@ -2532,7 +2572,7 @@ function agentSigninProviderCard(provider) {
   const status = state.status;
   const phase = agentSigninPhase(provider);
   const chipDefs = {
-    idle: ['ready to sign in', ''],
+    idle: status?.logged_in === true ? ['signed in', 'ok'] : ['ready to sign in', ''],
     starting: ['starting', ''],
     awaiting_browser: ['waiting for you', 'warn'],
     awaiting_code: ['waiting for the code', 'warn'],
@@ -2569,7 +2609,7 @@ function agentSigninProviderCard(provider) {
     // credential truth, and it carries the reload panel with it.
     const outOfBand = agentSigninOutOfBandSection(provider, spec, status);
     if (outOfBand) card.appendChild(outOfBand);
-    agentSigninWatchNotes(status, note);
+    if (provider !== 'agy') agentSigninWatchNotes(status, note);
     // The shared single-flight slot: the daemon reports which provider
     // holds it, and a start here would 409 until that ceremony ends.
     const busyWith = String(status?.busy_with || '');
@@ -2600,7 +2640,7 @@ function agentSigninProviderCard(provider) {
     note(spec.blastCopy, 'vault-warning');
     actionsRow(
       vaultButton(
-        phase === 'idle' ? spec.startLabel : 'Try again',
+        phase === 'idle' ? (status?.logged_in === true ? 'Switch account' : spec.startLabel) : 'Try again',
         () => agentSigninStart(provider),
         { primary: true }
       )
@@ -2721,7 +2761,7 @@ function agentSigninProviderCard(provider) {
       stepTwo.className = 'agent-signin-step';
       const stepTwoLabel = document.createElement('div');
       stepTwoLabel.className = 'vault-note';
-      stepTwoLabel.textContent = '2. Paste the code Anthropic shows you';
+      stepTwoLabel.textContent = provider === 'agy' ? '2. Paste the authorization code from Antigravity' : '2. Paste the code Anthropic shows you';
       stepTwo.appendChild(stepTwoLabel);
       const codeRow = document.createElement('div');
       codeRow.className = 'vault-actions';

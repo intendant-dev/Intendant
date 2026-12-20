@@ -1096,8 +1096,8 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
     // Signed in but unonboarded (kimi's credential-without-providers
     // state): sessions die at their first prompt until setup finishes.
     parts.push(incomplete.length === 1
-      ? `${names(incomplete)} is signed in but its setup never finished — use Finish setup on its Vault card`
-      : `${names(incomplete)} are signed in but their setup never finished — use Finish setup on their Vault cards`);
+      ? `${names(incomplete)} is signed in but its setup never finished — use Finish setup in Agent accounts`
+      : `${names(incomplete)} are signed in but their setup never finished — use Finish setup in Agent accounts`);
   }
   if (signedOut.length) {
     parts.push(signedOut.length === 1
@@ -1121,9 +1121,7 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
     }
     note.textContent = parts.length ? parts.join('. ') + '. ' : '';
     if (needsAgyLogin) {
-      const command = document.createElement('code');
-      command.textContent = 'agy login --no-browser';
-      note.append('Antigravity uses your local account. If prompted to sign in, run ', command, ' on the host.');
+      note.append('Manage Antigravity in Settings → Agent accounts.');
     }
   }
   applyUnfueledInstallActions(empty);

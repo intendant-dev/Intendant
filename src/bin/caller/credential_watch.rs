@@ -83,6 +83,7 @@ const PROBE_FAILURE_LIMIT: u32 = 3;
 pub(crate) fn out_of_scope_reason(provider: Provider) -> Option<&'static str> {
     match provider {
         Provider::Claude | Provider::Codex => None,
+        Provider::Agy => Some("Antigravity keeps its account in the system keyring. Refresh Agent accounts to check it."),
         Provider::Kimi => Some(
             "Kimi has no CLI status probe — the only identity check is parsing the credential \
              file itself, which is ceremony-scoped today. Out-of-band Kimi switches go \
@@ -101,7 +102,7 @@ pub(crate) fn auth_file_for(provider: Provider, home: &Path) -> Option<PathBuf> 
             home,
         )),
         Provider::Codex => Some(codex_auth_file_in(std::env::var_os("CODEX_HOME"), home)),
-        Provider::Kimi => None,
+        Provider::Kimi | Provider::Agy => None,
     }
 }
 
@@ -130,6 +131,7 @@ pub(crate) fn lease_kind(provider: Provider) -> &'static str {
         Provider::Claude => "oauth:claude-code",
         Provider::Codex => "oauth:codex",
         Provider::Kimi => "oauth:kimi",
+        Provider::Agy => "oauth:agy",
     }
 }
 
@@ -560,6 +562,7 @@ pub(crate) fn notification_text(provider: Provider, fire: &ChangeFire) -> String
         Provider::Claude => "Claude Code",
         Provider::Codex => "Codex",
         Provider::Kimi => "Kimi Code",
+        Provider::Agy => "Antigravity",
     };
     let was = fire
         .prior_label
@@ -608,7 +611,9 @@ pub(crate) async fn run_identity_probe(
             crate::external_agent::AgentBackend::Codex,
             ["login", "status"],
         ),
-        Provider::Kimi => return Err("kimi is out of scope for the credential watch".to_string()),
+        Provider::Agy | Provider::Kimi => {
+            return Err("provider has no credential file watch".to_string())
+        }
     };
     let (program, mut args) = crate::auth_ceremony::pty_program_invocation(&backend, command);
     args.extend(probe_args.into_iter().map(String::from));
@@ -637,7 +642,7 @@ pub(crate) async fn run_identity_probe(
                 &text,
             ))
         }
-        Provider::Kimi => unreachable!("refused above"),
+        Provider::Kimi | Provider::Agy => unreachable!("refused above"),
     }
 }
 
@@ -663,7 +668,7 @@ fn probe_command(provider: Provider, project_root: Option<&Path>) -> String {
     match provider {
         Provider::Claude => crate::claude_auth_ceremony::configured_claude_command(project_root),
         Provider::Codex => crate::codex_auth_ceremony::configured_codex_command(project_root),
-        Provider::Kimi => String::new(),
+        Provider::Kimi | Provider::Agy => String::new(),
     }
 }
 

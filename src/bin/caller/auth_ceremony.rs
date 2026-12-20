@@ -45,6 +45,7 @@ pub(crate) enum Provider {
     Claude,
     Codex,
     Kimi,
+    Agy,
 }
 
 impl Provider {
@@ -53,6 +54,7 @@ impl Provider {
             Provider::Claude => "claude",
             Provider::Codex => "codex",
             Provider::Kimi => "kimi",
+            Provider::Agy => "agy",
         }
     }
 
@@ -65,6 +67,7 @@ impl Provider {
             Provider::Claude => crate::external_agent::AgentBackend::ClaudeCode,
             Provider::Codex => crate::external_agent::AgentBackend::Codex,
             Provider::Kimi => crate::external_agent::AgentBackend::Kimi,
+            Provider::Agy => crate::external_agent::AgentBackend::Agy,
         }
     }
 
@@ -73,7 +76,7 @@ impl Provider {
     /// code's own 15-minute expiry.
     pub(crate) fn ceremony_timeout(self) -> Duration {
         match self {
-            Provider::Claude => Duration::from_secs(5 * 60),
+            Provider::Claude | Provider::Agy => Duration::from_secs(5 * 60),
             Provider::Codex => Duration::from_secs(15 * 60),
             Provider::Kimi => Duration::from_secs(15 * 60),
         }
@@ -428,7 +431,11 @@ impl CeremonyManager {
     /// Claude: write the pasted authorization code to the CLI. Codex and
     /// Kimi ceremonies never enter a code-accepting phase, so the phase
     /// guard refuses them naturally.
-    pub(crate) fn submit_code(&self, code: &str) -> Result<CeremonyPhase, CodeRefusal> {
+    pub(crate) fn submit_code(
+        &self,
+        provider: Provider,
+        code: &str,
+    ) -> Result<CeremonyPhase, CodeRefusal> {
         let code = code.trim();
         if code.is_empty() {
             return Err(CodeRefusal::Invalid("empty code".to_string()));
@@ -451,6 +458,11 @@ impl CeremonyManager {
                 "no sign-in ceremony is running".to_string(),
             ));
         };
+        if state.provider != provider {
+            return Err(CodeRefusal::State(
+                "A different agent is signing in.".to_string(),
+            ));
+        }
         match state.phase {
             // The prompt normally follows the URL within milliseconds, so
             // accept from `awaiting_browser` too — prompt detection is a
@@ -480,12 +492,15 @@ impl CeremonyManager {
     /// Explicit cancel: Ctrl-C to the PTY, then kill. Verified
     /// non-destructive against all three real CLIs (credential stores
     /// untouched).
-    pub(crate) fn cancel(&self) -> Result<(), String> {
+    pub(crate) fn cancel(&self, provider: Provider) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let inner = &mut *inner;
         let Some(state) = inner.state.as_mut().filter(|s| !s.phase.is_terminal()) else {
             return Err("no sign-in ceremony is running".to_string());
         };
+        if state.provider != provider {
+            return Err("A different agent is signing in.".to_string());
+        }
         state.phase = CeremonyPhase::Cancelled;
         state.finished_at_unix_ms = Some(now_unix_ms());
         if let Some(runtime) = inner.runtime.as_mut() {

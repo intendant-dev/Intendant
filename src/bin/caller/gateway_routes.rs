@@ -361,6 +361,10 @@ pub(crate) enum RouteHandlerId {
     ClaudeAuthCode,
     /// Cancel the ceremony (Ctrl-C + reap; non-destructive to the store).
     ClaudeAuthCancel,
+    AgyAuthStart,
+    AgyAuthStatus,
+    AgyAuthCode,
+    AgyAuthCancel,
     /// Codex sign-in ceremony: start `codex login --device-auth` on a
     /// private PTY.
     CodexAuthStart,
@@ -2208,6 +2212,42 @@ pub(crate) static ROUTES: &[Route] = &[
         "Cancel the Claude sign-in ceremony (non-destructive; prior login keeps working)",
     )
     .with_tunnel(tunnel_method("api_claude_auth_cancel")),
+    op_route(
+        RouteMethod::Post,
+        PathPattern::Exact("/api/agy-auth/start"),
+        PeerOperation::CredentialsManage,
+        BodyPolicy::Capped(CLAUDE_AUTH_START_BODY_CAP_BYTES),
+        RouteHandlerId::AgyAuthStart,
+        "Start the Agy sign-in ceremony (`agy login --no-browser` on a daemon-private PTY)",
+    )
+    .with_tunnel(tunnel_method("api_agy_auth_start")),
+    op_route(
+        RouteMethod::Get,
+        PathPattern::Exact("/api/agy-auth/status"),
+        PeerOperation::CredentialsManage,
+        BodyPolicy::None,
+        RouteHandlerId::AgyAuthStatus,
+        "Agy sign-in ceremony state (validated sign-in URL; account info on success)",
+    )
+    .with_tunnel(tunnel_method("api_agy_auth_status")),
+    op_route(
+        RouteMethod::Post,
+        PathPattern::Exact("/api/agy-auth/code"),
+        PeerOperation::CredentialsManage,
+        BodyPolicy::Capped(CLAUDE_AUTH_CODE_BODY_CAP_BYTES),
+        RouteHandlerId::AgyAuthCode,
+        "Submit the pasted authorization code to the Agy sign-in ceremony",
+    )
+    .with_tunnel(tunnel_method("api_agy_auth_code")),
+    op_route(
+        RouteMethod::Post,
+        PathPattern::Exact("/api/agy-auth/cancel"),
+        PeerOperation::CredentialsManage,
+        BodyPolicy::None,
+        RouteHandlerId::AgyAuthCancel,
+        "Cancel the Agy sign-in ceremony (non-destructive; prior login keeps working)",
+    )
+    .with_tunnel(tunnel_method("api_agy_auth_cancel")),
     // ── Codex sign-in ceremony (codex_auth_ceremony.rs): the dashboard
     //    walks the owner through `codex login --device-auth` on a
     //    daemon-private PTY — same custody class and gates as the Claude

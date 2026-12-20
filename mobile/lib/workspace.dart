@@ -12,7 +12,8 @@ import 'dashboard.dart';
 import 'pairing.dart';
 
 class Workspace extends StatefulWidget {
-  const Workspace(this.computer, {super.key, this.route});
+  const Workspace(this.computer, {super.key, this.route, this.title});
+  final String? title;
   final String? route;
   final Computer computer;
 
@@ -25,6 +26,36 @@ class _WorkspaceState extends State<Workspace> {
   WebViewController? controller;
   String? error;
   bool loading = true;
+  late bool focused = widget.route?.isNotEmpty == true;
+
+  Future<void> layout(WebViewController controller) async {
+    // Tool pages share the computer's UI. Leave alerts, connection and
+    // safety controls visible, and make the dashboard chrome reversible.
+    try {
+      await controller.runJavaScript('''
+        (() => {
+          const id = 'phone-tool-layout';
+          document.getElementById(id)?.remove();
+          if (!${focused ? 'true' : 'false'}) return;
+          const style = document.createElement('style');
+          style.id = id;
+          style.textContent = `
+            html.ui-v2 { --ui2-nav-w: 0px !important; }
+            html.ui-v2 #ui2-nav:not(#ui2-nav-drawer *) { display: none !important; }
+            html.ui-v2:not(:has(#tab-activity.active)) .global-task-bar:not(:focus-within) { display:none !important; }
+            html.ui-v2:not(:has(#tab-activity.active)) #app { padding-bottom: env(safe-area-inset-bottom,0px) !important; }
+            html.ui-v2 input:not([type=checkbox]):not([type=radio]), html.ui-v2 textarea, html.ui-v2 select { font-size:16px; }
+          `;
+          document.head.appendChild(style);
+          window.dispatchEvent(new Event('resize'));
+        })()
+      ''');
+    } catch (_) {
+      if (mounted && this.controller == controller) {
+        setState(() => focused = false);
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -163,7 +194,10 @@ class _WorkspaceState extends State<Workspace> {
             return NavigationDecision.prevent;
           },
           onPageFinished: (_) {
-            if (mounted && session == bridge) setState(() => loading = false);
+            if (mounted && session == bridge) {
+              if (focused) unawaited(layout(web));
+              setState(() => loading = false);
+            }
           },
           onWebResourceError: (failure) {
             if (failure.isForMainFrame == true &&
@@ -175,7 +209,7 @@ class _WorkspaceState extends State<Workspace> {
             }
           },
           onHttpError: (failure) {
-            if (failure.request?.uri == bridge.origin &&
+            if (failure.request?.uri.removeFragment() == bridge.origin &&
                 mounted &&
                 session == bridge) {
               setState(
@@ -229,14 +263,33 @@ class _WorkspaceState extends State<Workspace> {
         toolbarHeight: 44,
         leading: IconButton(
           icon: const Icon(Icons.chevron_left),
-          tooltip: 'Disconnect',
+          tooltip: 'Back',
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
-          widget.computer.label,
+          focused
+              ? (widget.title ?? widget.computer.label)
+              : widget.computer.label,
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         actions: [
+          if (widget.route?.isNotEmpty == true)
+            IconButton(
+              tooltip: focused
+                  ? 'Show all dashboard controls'
+                  : 'Focus on tool',
+              icon: Icon(
+                focused
+                    ? Icons.space_dashboard_outlined
+                    : Icons.fullscreen_rounded,
+              ),
+              onPressed: loading || controller == null
+                  ? null
+                  : () {
+                      setState(() => focused = !focused);
+                      unawaited(layout(controller!));
+                    },
+            ),
           IconButton(
             tooltip: 'Reconnect',
             icon: const Icon(Icons.refresh_rounded, size: 21),

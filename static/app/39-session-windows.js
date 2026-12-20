@@ -2011,7 +2011,7 @@ const VITALS_SYMBOLS = {
         return lines;
       }
       if (v.state === 'signed-out') {
-        if (v.authBackend === 'agy') return ['Run agy on the daemon host to sign in to Antigravity, then resume the session.'];
+        if (v.authBackend === 'agy') return ['Sign in to Antigravity under Settings → Agent accounts, then resume the session.'];
         return [
           v.authFailure || 'This agent’s backend is signed out — sign in under Settings → Agent accounts.',
           'The raw failure lines are in the session log; nothing will work until the account is signed in again (or its vault lease renewed).',
@@ -2029,7 +2029,7 @@ const VITALS_SYMBOLS = {
           ? `A background task died with ${v.diedCause} — re-run is one tap away`
           : `${v.diedCount} background tasks died with ${v.diedCause} — re-run is one tap away`;
       }
-      if (v.state === 'signed-out' && v.authBackend === 'agy') return 'Run agy on the daemon host to sign in';
+      if (v.state === 'signed-out' && v.authBackend === 'agy') return 'Sign in to Antigravity under Settings → Agent accounts';
       if (v.state === 'signed-out') return v.authFailure || 'Backend signed out — sign in under Settings → Agent accounts';
       return '';
     },
@@ -2039,7 +2039,6 @@ const VITALS_SYMBOLS = {
     // routes to the Settings sign-in card instead (the classified remedy).
     action: (v, sessionId) => {
       if (v.state === 'signed-out') {
-        if (v.authBackend === 'agy') return null;
         return {
           label: 'Sign in to agent',
           run: () => focusSettingsAgentSignin(v.authBackend || undefined),
