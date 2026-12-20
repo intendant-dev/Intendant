@@ -227,15 +227,12 @@ pub(crate) fn rewrite_asset_url_with_version(html: &str, path: &str, version: &s
 }
 
 /// Asset URLs inside app.html that carry `?v=` cache busters.
-const APP_HTML_VERSIONED_ASSETS: [&str; 15] = [
+const APP_HTML_VERSIONED_ASSETS: [&str; 12] = [
     "/xterm.css",
     "/wasm-web/presence_web.js",
     "/wasm-web/presence_web_bg.wasm",
     "/wasm-station/station_web.js",
     "/wasm-station/station_web_bg.wasm",
-    "/wasm-xr/xr_web.js",
-    "/wasm-xr/xr_web_bg.wasm",
-    "/three.module.min.js",
     "/codemirror-bundle.js",
     "/codemirror-bundle.css",
     "/icon-128.png",

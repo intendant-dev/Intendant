@@ -215,11 +215,11 @@ pub(crate) struct PeerActor {
     /// re-advertised by the peer on every connect.
     pub grant_tx: watch::Sender<Option<PeerGrantInfo>>,
     /// Published view of the peer-side enrollment gate, folded from
-    /// [`PeerEvent::PairingStateChanged`] (OpenClaw pairing is the
-    /// canonical producer). Deliberately NOT connection-scoped — the
-    /// state exists to explain failed connect attempts, so it survives
-    /// disconnects and clears on the next successful connect (or an
-    /// explicit `pending: None` from the transport).
+    /// [`PeerEvent::PairingStateChanged`]. Deliberately NOT
+    /// connection-scoped — the state exists to explain failed connect
+    /// attempts, so it survives disconnects and clears on the next
+    /// successful connect (or an explicit `pending: None` from the
+    /// transport).
     pub pairing_tx: watch::Sender<Option<PeerPairingInfo>>,
     /// Published delegation-receipt ledger, folded from
     /// [`PeerEvent::TaskReceipt`]: delegation id → the peer's local
@@ -321,9 +321,9 @@ impl PeerActor {
                         .link_tx
                         .send(PeerLinkInfo::from_spec(self.transport.spec()));
                     // A successful connect proves any enrollment gate
-                    // (OpenClaw pairing) has been passed — clear the
-                    // pending-pairing fold so the dashboard stops
-                    // telling the operator to approve it.
+                    // has been passed — clear the pending-pairing fold
+                    // so the dashboard stops telling the operator to
+                    // approve it.
                     self.pairing_tx.send_if_modified(|pending| {
                         let had = pending.is_some();
                         *pending = None;
@@ -398,9 +398,9 @@ impl PeerActor {
             let sleep = tokio::time::sleep(delay);
             tokio::pin!(sleep);
             // Transports may emit events from *failed* connect attempts
-            // — the OpenClaw transport reports its pairing gate
-            // (`PeerEvent::PairingStateChanged`) before `connect()`
-            // returns the error. Drain and fold those during the
+            // (for example, a pairing gate reported via
+            // `PeerEvent::PairingStateChanged` before `connect()`
+            // returns the error). Drain and fold those during the
             // backoff too; otherwise they'd sit queued (invisible to
             // the dashboard) until the first successful connect, which
             // for a pairing-gated peer is exactly the moment they stop

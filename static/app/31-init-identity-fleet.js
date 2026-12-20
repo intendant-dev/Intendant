@@ -2,7 +2,6 @@
 
 import init, { PresenceWeb } from '/wasm-web/presence_web.js';
 import stationInit, { StationWeb } from '/wasm-station/station_web.js';
-import * as THREE from '/three.module.min.js';
 
 // ── Build stamp / stale-tab reload nudge ──
 //

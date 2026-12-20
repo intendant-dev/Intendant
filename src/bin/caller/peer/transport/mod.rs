@@ -12,12 +12,11 @@
 //! Phase 1 ships one transport, [`intendant::IntendantWsTransport`],
 //! which speaks Intendant's own `/ws` wire protocol and is the
 //! canonical path for Intendant↔Intendant federation. Follow-up
-//! commits add A2A, OpenClaw Gateway, and generic MCP-as-peer
-//! transports as sibling modules alongside it.
+//! commits add A2A and generic MCP-as-peer transports as sibling
+//! modules alongside it.
 
 pub mod intendant;
 pub mod multi;
-pub(crate) mod openclaw;
 pub use crate::access::pinning;
 pub(crate) mod tls_client;
 

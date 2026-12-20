@@ -174,20 +174,35 @@ function stationOpenDisplay(hostId, displayId = 0) {
 }
 
 function stationSnapshotForContext() {
-  if (typeof contextSnapshotForForegroundSession === 'function') {
-    return contextSnapshotForForegroundSession();
-  }
-  return latestContextSnapshot || null;
+  return null;
 }
 
 function stationSessionIdentitySummary(sessionId = '') {
   const sid = String(sessionId || '').trim();
   const session = sid ? stationFindSessionById(sid) : null;
   const meta = sid ? sessionConfigMetadata(session || sid) : {};
-  const backendId = managedContextBackendSessionId(meta);
-  const intendantId = managedContextIntendantSessionId(meta);
-  const source = sessionConfigSource(meta) || stationSessionSource(session) || managedContextCanonicalSource(meta) || '';
-  const sourceLabel = managedContextSourceLabel(meta) || prettyAgentName(source) || source || '';
+  const backendId = String(meta.backend_session_id || meta.backendSessionId || '').trim();
+  const intendantId = String(meta.intendant_session_id || meta.intendantSessionId || '').trim();
+  const rawSource = String(
+    meta.backend_source ||
+    meta.backendSource ||
+    meta.source ||
+    meta.source_label ||
+    meta.sourceLabel ||
+    meta.provider ||
+    ''
+  ).trim();
+  const source = sessionConfigSource(meta) || stationSessionSource(session) || normalizeAgentId(rawSource) || '';
+  const sourceLabel = String(
+    meta.backend_source_label ||
+    meta.backendSourceLabel ||
+    meta.source_label ||
+    meta.sourceLabel ||
+    meta.backend_source ||
+    meta.backendSource ||
+    meta.source ||
+    ''
+  ).trim() || prettyAgentName(source) || source || '';
   return {
     sessionId: sid,
     sessionLabel: stationSessionShortLabel(sid) || stationSessionTask(session) || shortSessionId(sid) || '',
@@ -195,139 +210,45 @@ function stationSessionIdentitySummary(sessionId = '') {
     backendLabel: sourceLabel || '',
     backendSessionId: backendId || '',
     intendantSessionId: intendantId || '',
-    managedMode: sessionConfigManagedMode(meta) || managedContextConfiguredMode(meta) || '',
+    managedMode: '',
     contextArchive: sessionConfigArchiveMode(meta) || '',
   };
 }
 
 function stationBuildContextSummary() {
-  const snapshot = stationSnapshotForContext();
-  const replay = stationContextTimelineState();
-  if (!snapshot) {
-    const identity = stationSessionIdentitySummary(resolvePromptTargetSessionId?.() || stationManagedSessionCandidate?.() || '');
-    return {
-      available: false,
-      label: '',
-      source: '',
-      sessionId: identity.sessionId || '',
-      sessionLabel: identity.sessionLabel || '',
-      backendSource: identity.backendSource || '',
-      backendLabel: identity.backendLabel || '',
-      backendSessionId: identity.backendSessionId || '',
-      intendantSessionId: identity.intendantSessionId || '',
-      managedMode: identity.managedMode || '',
-      contextArchive: identity.contextArchive || '',
-      format: '',
-      turn: '',
-      tokens: 0,
-      effectiveWindow: 0,
-      hardWindow: 0,
-      itemCount: 0,
-      categoryCount: 0,
-      topCategories: [],
-      topItems: [],
-      replayMode: contextReplayMode || 'live',
-      replayCount: replay.timeline.length,
-      replayIndex: replay.timeline.length ? replay.index + 1 : 0,
-      replayTime: '',
-      exactStatus: 'none',
-      pressureState: {},
-    };
-  }
-  const analysis = analyzeContextSnapshotCached(snapshot);
-  const effectiveWindow = Number(snapshot.effective_context_window || snapshot.context_window || analysis.effectiveWindow || 0);
-  const hardWindow = Number(snapshot.hard_context_window || snapshot.hardContextWindow || analysis.hardWindow || effectiveWindow || 0);
-  const sessionId = contextSessionKey(snapshot) === CONTEXT_GLOBAL_SESSION ? '' : contextSessionKey(snapshot);
-  const identity = stationSessionIdentitySummary(sessionId || resolvePromptTargetSessionId?.() || '');
-  // Slim wire rows: the context focus panel renders label/value/count/
-  // detail for categories and label/value/detail/tone for items.
-  const categories = Array.from(analysis.byCategory.entries())
-    .map(([category, stats]) => {
-      const def = CONTEXT_CATEGORY_DEFS[category] || CONTEXT_CATEGORY_DEFS.other;
-      const largest = analysis.parts
-        .filter(part => part.category === category)
-        .sort((a, b) => (b.tokens || 0) - (a.tokens || 0))[0] || null;
-      return {
-        label: def.label,
-        value: stationNum(stats.tokens),
-        count: stationNum(stats.count),
-        detail: largest
-          ? `Largest: ${compactSessionText(largest.title || largest.subtitle || largest.path || largest.id || '')} (${stationCompactNumber(largest.tokens || largest.estimatedTokens || 0)} tok)`
-          : `${stationCompactNumber(stats.count)} items`,
-      };
-    })
-    .sort((a, b) => b.value - a.value)
-    .slice(0, 3);
-  const topItems = [...analysis.parts]
-    .sort((a, b) => (b.tokens || 0) - (a.tokens || 0))
-    .slice(0, 4)
-    .map(part => {
-      const def = CONTEXT_CATEGORY_DEFS[part.category] || CONTEXT_CATEGORY_DEFS.other;
-      return {
-        label: def.label,
-        value: `${stationCompactNumber(part.tokens || part.estimatedTokens || 0)} tok`,
-        detail: compactSessionText(part.title || part.subtitle || part.path || ''),
-        tone: 'context',
-      };
-    });
-  const pressurePct = effectiveWindow ? managedContextPercent(analysis.totalTokens || snapshot.token_count, effectiveWindow) : null;
-  const pressureState = {
-    id: sessionId || 'context',
-    sessionId,
-    action: 'pressure',
-    label: pressurePct === null ? 'context pressure' : `${pressurePct.toFixed(1)}% context`,
-    value: `${stationCompactNumber(analysis.totalTokens || snapshot.token_count)} / ${stationCompactNumber(effectiveWindow)} tokens`,
-    detail: [
-      categories[0]?.label ? `top ${categories[0].label}` : '',
-      stationContextExactStatus(replay.snapshot || snapshot),
-      replay.timeline.length ? `replay ${replay.index + 1}/${replay.timeline.length}` : '',
-    ].filter(Boolean).join(' / '),
-    tone: pressurePct !== null && pressurePct >= 90 ? 'warning' : 'context',
-  };
+  const identity = stationSessionIdentitySummary(resolvePromptTargetSessionId?.() || stationManagedSessionCandidate?.() || '');
   return {
-    available: true,
-    label: snapshot.label || snapshot.source || 'model',
-    source: snapshot.label || snapshot.source || 'model',
-    sessionId,
+    available: false,
+    label: '',
+    source: '',
+    sessionId: identity.sessionId || '',
     sessionLabel: identity.sessionLabel || '',
     backendSource: identity.backendSource || '',
     backendLabel: identity.backendLabel || '',
     backendSessionId: identity.backendSessionId || '',
     intendantSessionId: identity.intendantSessionId || '',
-    managedMode: identity.managedMode || '',
+    managedMode: '',
     contextArchive: identity.contextArchive || '',
-    format: snapshot.format || '',
-    turn: contextSnapshotRequestLabel(snapshot),
-    tokens: stationNum(analysis.totalTokens || snapshot.token_count),
-    effectiveWindow,
-    hardWindow,
-    itemCount: stationNum(snapshot.item_count || analysis.parts.length),
-    categoryCount: stationNum(analysis.byCategory.size),
-    topCategories: categories,
-    topItems,
-    replayMode: contextReplayMode || 'live',
-    replayCount: replay.timeline.length,
-    replayIndex: replay.timeline.length ? replay.index + 1 : 0,
-    replayTime: formatContextTimestamp(replay.snapshot?.ts),
-    exactStatus: stationContextExactStatus(replay.snapshot || snapshot),
-    pressureState,
+    format: '',
+    turn: '',
+    tokens: 0,
+    effectiveWindow: 0,
+    hardWindow: 0,
+    itemCount: 0,
+    categoryCount: 0,
+    topCategories: [],
+    topItems: [],
+    replayMode: 'live',
+    replayCount: 0,
+    replayIndex: 0,
+    replayTime: '',
+    exactStatus: 'none',
+    pressureState: {},
   };
 }
 
 function stationManagedSessionCandidate() {
-  const selected = managedContextCurrentSessionId();
-  if (selected) {
-    const selectedMeta = managedContextSessionMeta(selected);
-    if (managedContextSessionIsLive(selected, selectedMeta)) return selected;
-  }
-  const options = managedContextSessionOptions();
-  const liveCodex = options.find(([sid, meta]) =>
-    managedContextSessionIsLive(sid, meta) && managedContextIsCodexLike(meta)
-  );
-  if (liveCodex) return liveCodex[0];
-  if (selected) return selected;
-  if (options.length) return options[0][0];
-  return resolvePromptTargetSessionId();
+  return resolvePromptTargetSessionId?.() || '';
 }
 
 function stationAnchorSessionMatches(sid, target) {
@@ -338,18 +259,9 @@ function stationAnchorSessionMatches(sid, target) {
 function stationManagedAnchorCount(sessionId) {
   const target = String(sessionId || '').trim();
   if (!target) {
-    let count = stationAnchorIdRefs.size;
-    for (const anchor of managedContextAnchors || []) {
-      const id = String(anchor?.item_id || anchor?.itemId || '').trim();
-      if (id && !stationAnchorIdRefs.has(id)) count += 1;
-    }
-    return count;
+    return stationAnchorIdRefs.size;
   }
   const seen = new Set();
-  for (const anchor of managedContextAnchors || []) {
-    const id = anchor?.item_id || anchor?.itemId;
-    if (id) seen.add(String(id));
-  }
   for (const [sid, entry] of stationAnchorsBySession) {
     if (!stationAnchorSessionMatches(sid, target)) continue;
     for (const id of entry.ids) seen.add(id);
@@ -358,80 +270,23 @@ function stationManagedAnchorCount(sessionId) {
 }
 
 function stationManagedRecordRows() {
-  return [...(managedContextRecords || [])]
-    .sort((a, b) => stationTimestampMs(b.created_at) - stationTimestampMs(a.created_at))
-    .slice(0, 8)
-    .map(record => ({
-      id: record.record_id || '',
-      sessionId: record.session_id || record.sessionId || record.intendant_session_id || record.intendantSessionId || stationManagedSessionCandidate() || '',
-      action: 'record',
-      label: record.record_id || 'record',
-      value: `${record.position || 'after'} ${record.item_id || ''}`.trim(),
-      detail: compactSessionText(record.reason || record.primer || ''),
-      tone: 'managed',
-    }));
+  return [];
 }
 
 function stationManagedLedgerSummary() {
-  const lineage = Array.isArray(managedContextStatus?.lineage_ledger?.groups)
-    ? managedContextStatus.lineage_ledger.groups
-    : [];
-  const fission = Array.isArray(managedContextStatus?.fission_ledger?.groups)
-    ? managedContextStatus.fission_ledger.groups
-    : [];
-  let branches = 0;
-  for (const group of [...lineage, ...fission]) {
-    const groupBranches = Array.isArray(group?.branches) ? group.branches : [];
-    branches += groupBranches.length;
-  }
   return {
-    lineageGroups: lineage.length,
-    fissionGroups: fission.length,
-    branches,
+    lineageGroups: 0,
+    fissionGroups: 0,
+    branches: 0,
   };
 }
 
 function stationBuildManagedSummary(contextSummary) {
   const sessionId = stationManagedSessionCandidate();
-  const meta = managedContextSessionMeta(sessionId);
   const identity = stationSessionIdentitySummary(sessionId);
-  const live = managedContextSessionIsLive(sessionId, meta);
-  const pressure = live ? (managedContextStatus?.context_pressure || {}) : {};
-  const ledgers = stationManagedLedgerSummary();
-  const effectiveWindow = stationNum(
-    pressure.effective_context_window ||
-    pressure.context_window ||
-    contextSummary.effectiveWindow
-  );
-  const hardWindow = stationNum(
-    pressure.hard_limit ||
-    pressure.hard_context_window ||
-    contextSummary.hardWindow ||
-    effectiveWindow
-  );
-  const usedTokens = stationNum(pressure.used_tokens || contextSummary.tokens);
-  const rewindOnlyLimit = live ? managedContextPositiveNumber(pressure.rewind_only_limit) : null;
-  const requiredAction = String(pressure.required_action || '').trim();
-  const remainingToRewindOnly = rewindOnlyLimit === null ? null : Math.max(0, rewindOnlyLimit - usedTokens);
-  const mode = sessionId
-    ? managedContextEffectiveMode(sessionId, meta)
-    : (controlCodexConfig.managed_context || 'vanilla');
-  const recordRows = stationManagedRecordRows();
-  const pressureState = {
-    id: sessionId || 'managed-context',
-    sessionId: sessionId || '',
-    action: 'pressure',
-    label: pressure.rewind_only ? 'rewind-only pressure' : (requiredAction || pressure.status || 'context pressure'),
-    value: `${stationCompactNumber(usedTokens)} / ${stationCompactNumber(effectiveWindow)} effective`,
-    detail: [
-      hardWindow ? `${stationCompactNumber(usedTokens)} / ${stationCompactNumber(hardWindow)} hard` : '',
-      remainingToRewindOnly !== null ? `${stationCompactNumber(remainingToRewindOnly)} to rewind-only` : '',
-      requiredAction && requiredAction !== pressure.status ? requiredAction : '',
-    ].filter(Boolean).join(' / '),
-    tone: pressure.rewind_only ? 'red' : ((pressure.status === 'watch' || pressure.status === 'high' || pressure.status === 'critical') ? 'warning' : 'managed'),
-  };
-  const latestRewind = recordRows[0] || {};
-  const latestBackout = summaryBackoutRow(stationManagedDraftValue('record', 'managed-context-record-id', '') || latestRewind.id || '', latestRewind, sessionId);
+  const effectiveWindow = stationNum(contextSummary?.effectiveWindow);
+  const hardWindow = stationNum(contextSummary?.hardWindow || effectiveWindow);
+  const usedTokens = stationNum(contextSummary?.tokens);
   const summary = {
     sessionId: sessionId || '',
     sessionLabel: identity.sessionLabel || '',
@@ -440,50 +295,51 @@ function stationBuildManagedSummary(contextSummary) {
     backendSessionId: identity.backendSessionId || '',
     intendantSessionId: identity.intendantSessionId || '',
     contextArchive: identity.contextArchive || '',
-    configuredMode: identity.managedMode || '',
-    live,
-    mode,
-    status: live ? (pressure.status || 'unknown') : (sessionId ? 'historical' : 'unknown'),
+    configuredMode: '',
+    live: false,
+    mode: 'vanilla',
+    status: sessionId ? 'vanilla' : 'unknown',
     usedTokens,
     effectiveWindow,
     hardWindow,
-    effectivePct: managedContextPercent(usedTokens, effectiveWindow),
-    hardPct: managedContextPercent(usedTokens, hardWindow),
-    rewindOnlyLimit,
-    remainingToRewindOnly,
-    rewindOnly: !!pressure.rewind_only,
-    records: Array.isArray(managedContextRecords) ? managedContextRecords.length : 0,
+    effectivePct: null,
+    hardPct: null,
+    rewindOnlyLimit: null,
+    remainingToRewindOnly: null,
+    rewindOnly: false,
+    records: 0,
     anchors: stationManagedAnchorCount(sessionId),
-    lineageGroups: ledgers.lineageGroups,
-    fissionGroups: ledgers.fissionGroups,
-    branches: ledgers.branches,
-    error: managedContextLastError || '',
-    pressureState,
-    latestRewind,
-    latestBackout,
-    // Actionable wire rows: the managed focus panel scrolls these and
-    // the inspect/fork/restore pills act on the record ids. (Anchor and
-    // branch row arrays were serialized but never rendered; their counts
-    // above remain.)
-    recentRecords: recordRows.slice(0, 12).map(row => ({
-      ...stationSlimDetailRow(row),
-      id: String(row?.id || ''),
-    })),
+    lineageGroups: 0,
+    fissionGroups: 0,
+    branches: 0,
+    error: '',
+    pressureState: {
+      id: sessionId || 'managed-context',
+      sessionId: sessionId || '',
+      action: 'pressure',
+      label: 'context pressure',
+      value: `${stationCompactNumber(usedTokens)} / ${stationCompactNumber(effectiveWindow)} effective`,
+      detail: '',
+      tone: 'managed',
+    },
+    latestRewind: {},
+    latestBackout: {},
+    recentRecords: [],
     activitySignal: stationManagedActivitySignal || {},
   };
   const ready = stationManagedReadiness(summary);
   summary.actionState = {
     anchor: ready.anchor || '',
     record: ready.record || '',
-    position: stationManagedDraftValue('position', 'managed-context-position', 'after') || 'after',
-    backoutMode: stationManagedDraftValue('backoutMode', 'managed-context-backout-mode', 'inspect') || 'inspect',
+    position: stationManagedDraftValue('position', '', 'after') || 'after',
+    backoutMode: stationManagedDraftValue('backoutMode', '', 'inspect') || 'inspect',
     readiness: ready.base || ready.rewindTitle || ready.backoutTitle || 'ready',
     result: stationManagedResultText(),
     hasReason: !!ready.reason,
     hasPrimer: !!ready.primer,
-    canInspect: !!ready.canInspect,
-    canRewind: !!ready.canRewind,
-    canBackout: !!ready.canBackout,
+    canInspect: false,
+    canRewind: false,
+    canBackout: false,
   };
   return summary;
 }

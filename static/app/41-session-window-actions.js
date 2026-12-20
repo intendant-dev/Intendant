@@ -1516,7 +1516,6 @@ function focusSessionWindow(sessionId) {
   scheduleSessionRelationshipRender();
   updateTaskTargetChip();
   renderForegroundSessionUsage();
-  renderContextPane();
   if (win.phase) {
     // Focus-origin phase injection re-paints the banner from the clicked
     // window; it is NOT wire truth and must not confirm an in-flight
@@ -2442,19 +2441,7 @@ function createLogScaffold(c, extraClass) {
   }
   entry.appendChild(lvl);
   if (c.item_id) {
-    const anchor = document.createElement('button');
-    anchor.type = 'button';
-    anchor.className = 'log-anchor-btn';
-    anchor.textContent = 'anchor';
-    anchor.title = c.item_id;
-    anchor.dataset.itemId = c.item_id;
-    anchor.dataset.sessionId = sid;
-    anchor.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      fillManagedContextAnchor(c.item_id, sid);
-    });
-    entry.appendChild(anchor);
-    // Everything labeled anchor forks: the ⑂ rides the label itself.
+    // Everything labeled anchor forks: keep the clean fork affordance.
     appendAnchorForkAffordance(entry, c, sid);
   }
   return { entry, hostId };

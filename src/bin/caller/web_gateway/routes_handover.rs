@@ -102,65 +102,6 @@ pub(crate) async fn handle_daemon_handover_status(
     write_api_response(stream, response, cors, fleet_origin).await;
 }
 
-/// Transport-neutral core of the two self-update-lane actions (`POST
-/// /api/daemon/update-lane/{check,produce}`). The optional body names
-/// the channel (`{"channel": "releases"|"dev"}`; absent = the install's
-/// native lane). Check runs that channel's bounded compare; produce is
-/// the owner's consent click — it starts the supervised produce job (or
-/// refuses honestly: a channel this install cannot use, a job already
-/// running, an unsupported platform). Both answer the lane's fresh
-/// status block so the panel renders truth immediately.
-pub(crate) async fn daemon_update_lane_api_response(
-    produce: bool,
-    body_text: &str,
-    mcp_server: Option<&Arc<crate::mcp::IntendantServer>>,
-) -> ApiResponse {
-    let runtime = match mcp_server {
-        Some(server) => server.handover_runtime().await,
-        None => None,
-    };
-    let lane = runtime.as_ref().and_then(|runtime| runtime.update_lane());
-    let Some(lane) = lane else {
-        return ApiResponse::json_error(503, "the self-update lane is not wired on this daemon");
-    };
-    let channel = match crate::handover::parse_channel_arg(body_text) {
-        Ok(channel) => channel,
-        Err(refusal) => return ApiResponse::json_error(400, &refusal),
-    };
-    let outcome = if produce {
-        lane.request_produce(channel)
-    } else {
-        lane.request_check(channel)
-    };
-    match outcome {
-        Ok(block) => ApiResponse::json(
-            200,
-            JsonBody::Value(serde_json::json!({ "started": true, "update_lane": block })),
-        ),
-        Err(refusal) => ApiResponse::json(
-            409,
-            JsonBody::Value(serde_json::json!({
-                "error": "update_lane_refused",
-                "detail": refusal,
-                "update_lane": lane.status_block(),
-            })),
-        ),
-    }
-}
-
-/// `POST /api/daemon/update-lane/{check,produce}` — the HTTP wrappers.
-pub(crate) async fn handle_daemon_update_lane(
-    stream: DemuxStream,
-    produce: bool,
-    body_text: String,
-    mcp_server: Option<Arc<crate::mcp::IntendantServer>>,
-    cors: crate::gateway_routes::CorsPosture,
-    fleet_origin: Option<&str>,
-) {
-    let response = daemon_update_lane_api_response(produce, &body_text, mcp_server.as_ref()).await;
-    write_api_response(stream, response, cors, fleet_origin).await;
-}
-
 /// Transport-neutral core of `POST /api/daemon/successor-exec` (ruled
 /// 2026-07-31; NO tunnel twin — ruling binding 4): on a CLI-launched
 /// daemon the owner's explicit click spawns the verified on-disk build

@@ -125,12 +125,11 @@ pub struct AgentCard {
 
 /// One way to reach a peer.
 ///
-/// Serde renames: `A2A` and `OpenClawWs` have explicit `#[serde(rename)]`
-/// attributes because the default kebab-case conversion mangles them
-/// (`a2-a` and `open-claw-ws`) — the canonical spellings are `a2a`
-/// and `openclaw-ws`, matching how their respective ecosystems name
-/// themselves. The `transport_spec_canonical_wire_strings` test is
-/// the invariant guard.
+/// Serde renames: `A2A` has an explicit `#[serde(rename)]` attribute
+/// because the default kebab-case conversion mangles it (`a2-a`) — the
+/// canonical spelling is `a2a`, matching how the ecosystem names
+/// itself. The `transport_spec_canonical_wire_strings` test is the
+/// invariant guard.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum TransportSpec {
@@ -165,13 +164,6 @@ pub enum TransportSpec {
         url: String,
         transport: McpTransportKind,
     },
-
-    /// OpenClaw Gateway WebSocket. Intendant connects as an `operator`
-    /// (drive sessions) and/or a `node` (lend capabilities back to the
-    /// gateway). One peer entry corresponds to one role; a daemon that
-    /// wants both registers two peers with the same underlying URL.
-    #[serde(rename = "openclaw-ws")]
-    OpenClawWs { url: String, role: OpenClawRole },
 
     /// Forward-compat fallback. Unknown transport types on the wire
     /// deserialize to `Unknown` so the card still parses; the registry
@@ -237,60 +229,6 @@ impl<'de> Deserialize<'de> for McpTransportKind {
     }
 }
 
-/// Role Intendant takes when connecting to an OpenClaw Gateway.
-///
-/// Custom Serialize/Deserialize for the same reason as
-/// [`McpTransportKind`] — bare-string external form, no `#[serde(tag)]`,
-/// so we hand-roll the fallback.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OpenClawRole {
-    /// Control-plane client — drive OpenClaw sessions, send chat,
-    /// invoke nodes, resolve approvals.
-    Operator,
-    /// Capability host — OpenClaw routes `node.invoke` calls to us so
-    /// we can offer screen, voice, computer-use back to the gateway.
-    Node,
-    /// Forward-compat fallback for OpenClaw roles we don't recognize.
-    Unknown,
-}
-
-impl OpenClawRole {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Operator => "operator",
-            Self::Node => "node",
-            Self::Unknown => "unknown",
-        }
-    }
-
-    pub fn from_wire(s: &str) -> Self {
-        match s {
-            "operator" => Self::Operator,
-            "node" => Self::Node,
-            _ => Self::Unknown,
-        }
-    }
-}
-
-impl Serialize for OpenClawRole {
-    fn serialize<S>(&self, s: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        s.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for OpenClawRole {
-    fn deserialize<D>(d: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let s = <String>::deserialize(d)?;
-        Ok(Self::from_wire(&s))
-    }
-}
-
 /// Capabilities advertised by a peer. The coordinator routes work by
 /// matching required capabilities against this list.
 ///
@@ -316,7 +254,7 @@ pub enum Capability {
     /// Accepts task delegation from peers (implements `PeerDelegator`).
     TaskDelegation,
     /// Forwards messages to / from external channels (chat, sms, email,
-    /// WhatsApp, Telegram). The OpenClaw category, basically.
+    /// WhatsApp, Telegram).
     MessageRelay,
     /// Named custom capability — string-tagged for explicit extensions.
     Custom(String),
@@ -508,12 +446,6 @@ pub enum ApplicationAuth {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rotation_url: Option<String>,
     },
-    /// Device keypair challenge/response, OpenClaw-style. The
-    /// `nonce_url` is where the challenge is fetched; clients sign
-    /// it with a per-device key registered via a pairing flow.
-    /// Defined for forward-compat with OpenClaw integration; not
-    /// implemented in this slice.
-    DeviceKeypair { nonce_url: String },
     /// Forward-compat fallback. Cards still parse; the registry
     /// rejects connection attempts against `Unknown` auth at
     /// connect time with a clear error. Cannot be serialized.

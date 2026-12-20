@@ -23,10 +23,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::builtin_skills::BuiltinSkill;
-use crate::cu_readiness::{LayerStatus, ReadinessLayer};
-
-/// Stable id of the first bundled plugin.
-pub(crate) const REMOTE_COMPUTE_PLUGIN_ID: &str = "codex-cloud-remote-compute";
+use crate::cu_readiness::ReadinessLayer;
 
 /// One bundled first-party plugin.
 pub(crate) struct BundledPlugin {
@@ -41,22 +38,7 @@ pub(crate) struct BundledPlugin {
 }
 
 /// Every plugin bundled into this binary, in catalog order.
-pub(crate) const BUNDLED_PLUGINS: &[BundledPlugin] = &[BundledPlugin {
-    id: REMOTE_COMPUTE_PLUGIN_ID,
-    display_name: "Codex Cloud Remote Compute",
-    summary: "Offload heavy platform-neutral development work (builds, broad \
-              tests, lint, benchmarks, codegen) to Codex Cloud workers through \
-              the provider-neutral remote-compute lane (`intendant ctl \
-              remote`). Enabling activates a shared agent skill for every \
-              session kind on this machine.",
-    skills: &[BuiltinSkill {
-        name: "intendant-remote-compute",
-        skill_md: include_str!(
-            "../../../plugins/codex-cloud-remote-compute/skills/intendant-remote-compute/SKILL.md"
-        ),
-        support_files: &[],
-    }],
-}];
+pub(crate) const BUNDLED_PLUGINS: &[BundledPlugin] = &[];
 
 pub(crate) fn bundled_plugin(id: &str) -> Option<&'static BundledPlugin> {
     BUNDLED_PLUGINS.iter().find(|plugin| plugin.id == id)
@@ -132,169 +114,28 @@ pub(crate) fn set_plugin_enabled_in(
 
 // ── Readiness ───────────────────────────────────────────────────────────────
 
-/// Stable layer ids for the remote-compute readiness report.
-pub(crate) const LAYER_ENVIRONMENT: &str = "codex_cloud_environment";
-pub(crate) const LAYER_HOME_URL: &str = "daemon_home_url";
-pub(crate) const LAYER_TLS_IDENTITY: &str = "gateway_tls_identity";
-
 /// Bounded plugin readiness: cheap, read-only, never cached. Probes only
 /// local state (env, config files, the in-memory attach registry) — a
-/// readiness read must never mint enrollments, spawn the provider CLI, or
+/// readiness read must never mint enrollments, spawn external CLIs, or
 /// submit tasks.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct PluginReadiness {
-    /// True only when every gating layer is `ready`. Worker presence is
-    /// informational, not gating: the lane acquires workers on demand.
+    /// True only when every gating layer is `ready`.
     pub ready: bool,
     pub summary: String,
     pub layers: Vec<ReadinessLayer>,
-    /// Informational worker facts (cached leases, live attachments).
+    /// Informational worker facts.
     pub workers: serde_json::Value,
-}
-
-/// Pure assembly of the remote-compute readiness report; the live wrapper
-/// [`plugin_readiness`] gathers the inputs. Split so tests pin every
-/// branch without mutating process env.
-pub(crate) fn remote_compute_readiness_from(
-    environment_configured: bool,
-    home_url: Result<String, String>,
-    tls_terminated_proxy: bool,
-    server_fingerprint_present: bool,
-    cached_leases: usize,
-    live_attached: usize,
-) -> PluginReadiness {
-    let environment = if environment_configured {
-        ReadinessLayer {
-            layer: LAYER_ENVIRONMENT,
-            status: LayerStatus::Ready,
-            detail: "INTENDANT_CODEX_CLOUD_ENVIRONMENT is set".to_string(),
-            fix: None,
-        }
-    } else {
-        ReadinessLayer {
-            layer: LAYER_ENVIRONMENT,
-            status: LayerStatus::Blocked,
-            detail: "no Codex Cloud environment id is configured".to_string(),
-            fix: Some(
-                "set INTENDANT_CODEX_CLOUD_ENVIRONMENT to the Codex Cloud \
-                 environment id (docs/src/codex-cloud-workers.md)"
-                    .to_string(),
-            ),
-        }
-    };
-    let home = match home_url {
-        Ok(url) => ReadinessLayer {
-            layer: LAYER_HOME_URL,
-            status: LayerStatus::Ready,
-            detail: format!("workers will attach back to {url}"),
-            fix: None,
-        },
-        Err(error) => ReadinessLayer {
-            layer: LAYER_HOME_URL,
-            status: LayerStatus::Blocked,
-            detail: error,
-            fix: Some(
-                "set INTENDANT_CODEX_CLOUD_HOME_URL to the daemon's reachable \
-                 wss:// URL"
-                    .to_string(),
-            ),
-        },
-    };
-    let tls = if tls_terminated_proxy {
-        ReadinessLayer {
-            layer: LAYER_TLS_IDENTITY,
-            status: LayerStatus::Ready,
-            detail: "TLS-terminating proxy mode: attachment pinning is \
-                     delegated to the explicitly trusted proxy"
-                .to_string(),
-            fix: None,
-        }
-    } else if server_fingerprint_present {
-        ReadinessLayer {
-            layer: LAYER_TLS_IDENTITY,
-            status: LayerStatus::Ready,
-            detail: "daemon gateway TLS identity present (workers pin its \
-                     fingerprint)"
-                .to_string(),
-            fix: None,
-        }
-    } else {
-        ReadinessLayer {
-            layer: LAYER_TLS_IDENTITY,
-            status: LayerStatus::Blocked,
-            detail: "the daemon gateway TLS identity has not been minted yet".to_string(),
-            fix: Some(
-                "start the daemon with its web gateway enabled (the default) \
-                 so it mints the TLS identity workers pin"
-                    .to_string(),
-            ),
-        }
-    };
-
-    let layers = vec![environment, home, tls];
-    let ready = layers
-        .iter()
-        .all(|layer| layer.status == LayerStatus::Ready);
-    let not_ready: Vec<&str> = layers
-        .iter()
-        .filter(|layer| layer.status != LayerStatus::Ready)
-        .map(|layer| layer.layer)
-        .collect();
-    let summary = if ready {
-        "ready — remote commands can acquire Codex Cloud workers".to_string()
-    } else {
-        format!("needs setup: {}", not_ready.join(", "))
-    };
-    PluginReadiness {
-        ready,
-        summary,
-        layers,
-        workers: serde_json::json!({
-            "cached_leases": cached_leases,
-            "live_attached": live_attached,
-        }),
-    }
 }
 
 /// Live readiness for one bundled plugin id. Unknown ids report a
 /// degenerate not-ready (callers validate ids first).
 pub(crate) fn plugin_readiness(plugin_id: &str) -> PluginReadiness {
-    match plugin_id {
-        REMOTE_COMPUTE_PLUGIN_ID => {
-            let environment_configured = std::env::var("INTENDANT_CODEX_CLOUD_ENVIRONMENT")
-                .is_ok_and(|value| !value.trim().is_empty());
-            let home_url = crate::codex_cloud_attach::home_url_from(None);
-            let tls_terminated_proxy = crate::codex_cloud_attach::tls_terminated_proxy_from_env();
-            let server_fingerprint_present = if tls_terminated_proxy {
-                false
-            } else {
-                let cert_dir = crate::access::backend::select_backend().cert_dir();
-                crate::access::certs::read_server_cert_fingerprint(&cert_dir).is_some()
-            };
-            let leases = crate::codex_cloud::cached_leases(&crate::codex_cloud::state_path())
-                .unwrap_or_default();
-            let live_attached = leases
-                .iter()
-                .filter(|lease| {
-                    lease.attachment_state == crate::codex_cloud::AttachmentState::Connected
-                        && crate::codex_cloud_attach::attachment_channel(&lease.task_id).is_some()
-                })
-                .count();
-            remote_compute_readiness_from(
-                environment_configured,
-                home_url,
-                tls_terminated_proxy,
-                server_fingerprint_present,
-                leases.len(),
-                live_attached,
-            )
-        }
-        _ => PluginReadiness {
-            ready: false,
-            summary: format!("unknown plugin '{plugin_id}'"),
-            layers: Vec::new(),
-            workers: serde_json::Value::Null,
-        },
+    PluginReadiness {
+        ready: false,
+        summary: format!("unknown plugin '{plugin_id}'"),
+        layers: Vec::new(),
+        workers: serde_json::Value::Null,
     }
 }
 
@@ -428,18 +269,22 @@ mod tests {
     #[test]
     fn bundled_table_matches_the_plugins_directory() {
         let plugins_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins");
-        let mut on_disk: Vec<String> = std::fs::read_dir(&plugins_root)
-            .expect("plugins/ readable")
-            .flatten()
-            .filter(|entry| {
-                entry
-                    .path()
-                    .join(".codex-plugin")
-                    .join("plugin.json")
-                    .exists()
-            })
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect();
+        let mut on_disk: Vec<String> = if plugins_root.exists() {
+            std::fs::read_dir(&plugins_root)
+                .expect("plugins/ readable")
+                .flatten()
+                .filter(|entry| {
+                    entry
+                        .path()
+                        .join(".codex-plugin")
+                        .join("plugin.json")
+                        .exists()
+                })
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        } else {
+            Vec::new()
+        };
         on_disk.sort();
         let mut bundled: Vec<String> = BUNDLED_PLUGINS
             .iter()
@@ -593,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn enable_state_round_trips_and_preserves_foreign_ids() {
+    fn enable_state_preserves_foreign_ids_and_rejects_unknown() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         assert!(
@@ -601,29 +446,10 @@ mod tests {
             "shipped default is off"
         );
 
-        set_plugin_enabled_in(root, REMOTE_COMPUTE_PLUGIN_ID, true).unwrap();
-        assert!(enabled_plugins_in(root).contains(REMOTE_COMPUTE_PLUGIN_ID));
-
-        // A newer binary's id must survive this binary's rewrites.
         let path = plugin_state_path_in(root);
-        let mut raw: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        raw["enabled"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!("future-plugin"));
-        std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
-
-        set_plugin_enabled_in(root, REMOTE_COMPUTE_PLUGIN_ID, false).unwrap();
-        let after = enabled_plugins_in(root);
-        assert!(!after.contains(REMOTE_COMPUTE_PLUGIN_ID));
-        assert!(
-            after.contains("future-plugin"),
-            "foreign ids must be preserved: {after:?}"
-        );
-
-        set_plugin_enabled_in(root, REMOTE_COMPUTE_PLUGIN_ID, false)
-            .expect("disable is idempotent");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, br#"{"version":1,"enabled":["future-plugin"]}"#).unwrap();
+        assert!(enabled_plugins_in(root).contains("future-plugin"));
         assert!(set_plugin_enabled_in(root, "no-such-plugin", true).is_err());
     }
 
@@ -635,57 +461,8 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"not json").unwrap();
         assert!(enabled_plugins_in(root).is_empty());
-        std::fs::write(
-            &path,
-            br#"{"version":99,"enabled":["codex-cloud-remote-compute"]}"#,
-        )
-        .unwrap();
+        std::fs::write(&path, br#"{"version":99,"enabled":["future-plugin"]}"#).unwrap();
         assert!(enabled_plugins_in(root).is_empty());
-    }
-
-    #[test]
-    fn readiness_assembly_gates_on_the_three_layers_and_fails_closed() {
-        let ready = remote_compute_readiness_from(
-            true,
-            Ok("wss://example.test:8765/api/codex-cloud/attach".to_string()),
-            false,
-            true,
-            2,
-            1,
-        );
-        assert!(ready.ready);
-        assert_eq!(ready.layers.len(), 3);
-        assert_eq!(ready.workers["live_attached"], 1);
-
-        let proxy_mode = remote_compute_readiness_from(
-            true,
-            Ok("wss://example.test/api/codex-cloud/attach".to_string()),
-            true,
-            false,
-            0,
-            0,
-        );
-        assert!(
-            proxy_mode.ready,
-            "proxy mode must not require a local fingerprint"
-        );
-
-        let missing_env =
-            remote_compute_readiness_from(false, Err("no url".to_string()), false, false, 0, 0);
-        assert!(!missing_env.ready);
-        assert!(missing_env.summary.contains(LAYER_ENVIRONMENT));
-        assert!(missing_env.summary.contains(LAYER_HOME_URL));
-        assert!(missing_env.summary.contains(LAYER_TLS_IDENTITY));
-        assert!(
-            missing_env
-                .layers
-                .iter()
-                .all(
-                    |layer| layer.status == LayerStatus::Blocked && layer.fix.is_some()
-                        || layer.status == LayerStatus::Ready
-                ),
-            "blocked layers must carry a fix"
-        );
     }
 
     #[test]

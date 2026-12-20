@@ -1232,8 +1232,7 @@ fn enforce_create_rate_limits_at(
         .map_err(|_| CallerError::Config("peer access request rate limiter poisoned".into()))?;
     let window_secs = effective_rate_limit_window_secs(config);
 
-    // Prune every source queue and drop the emptied ones (the enroll
-    // doorbell's design in `codex_cloud_attach::enroll_rate_ok`): without
+    // Prune every source queue and drop the emptied ones: without
     // the drop, rotating source hints would grow the map without bound
     // over the daemon's lifetime.
     limiter.per_source.retain(|_, queue| {

@@ -33,7 +33,7 @@ document.querySelectorAll('#sessions-subtabs .subtab-btn[data-sessions-tab]').fo
   btn.addEventListener('click', () => routeTo('sessions', btn.dataset.sessionsTab));
 });
 
-// Activity sub-tab switching (Timeline (`log` route key) | Context | Managed | Changes | Control).
+// Activity sub-tab switching (Timeline (`log` route key) | Changes | Control).
 document.querySelectorAll('#activity-subtabs .subtab-btn[data-activity-tab]').forEach(btn => {
   btn.addEventListener('click', () => routeTo('activity', btn.dataset.activityTab));
 });
@@ -60,7 +60,7 @@ document.querySelectorAll('#activity-subtabs .subtab-btn[data-activity-tab]').fo
 // (verbosity, direct-mode, host filter, sessions filters).
 
 const VALID_TABS = ['activity', 'stats', 'terminal', 'displays', 'station', 'sessions', 'files', 'access', 'vault', 'debug', 'settings', 'agenda', 'memory', 'plugins'];
-const VALID_ACTIVITY_SUBTABS = ['log', 'context', 'managed', 'changes', 'control'];
+const VALID_ACTIVITY_SUBTABS = ['log', 'changes', 'control'];
 const VALID_TERM_SUBTABS = ['shell'];
 const VALID_SETTINGS_SUBTABS = ['accounts', 'computer', 'account', 'agent', 'network', 'debug', 'autonomy', 'security', 'providers', 'presence', 'advanced', 'appearance'];
 // ui-v2 (design-overhaul) remaps the three legacy Settings sub-tabs onto
@@ -84,7 +84,7 @@ const ACCESS_SUBTAB_ALIASES = {
 };
 const ACCESS_CANONICAL_SUBTABS = ['overview', 'daemons', 'people', 'peers', 'diagnostics', 'advanced'];
 const VALID_ACCESS_SUBTABS = ACCESS_CANONICAL_SUBTABS.concat(Object.keys(ACCESS_SUBTAB_ALIASES));
-const VALID_SESSIONS_SUBTABS = ['recent', 'deep', 'worktrees', 'cloud', 'new'];
+const VALID_SESSIONS_SUBTABS = ['recent', 'deep', 'worktrees', 'new'];
 
 function normalizeAccessSubtab(name) {
   const raw = String(name || 'overview').trim();
@@ -357,138 +357,6 @@ function switchTab(tabId) {
 // Remember the last active sub-tab across page reloads so users don't
 // lose their place when the page auto-refreshes.
 let activeActivitySubtab = 'log';
-let latestContextSnapshot = null;
-const contextSnapshotsBySession = new Map();
-const contextSnapshotTimelinesBySession = new Map();
-const contextReplayIndexBySession = new Map();
-let contextReplayMode = 'live';
-let contextSelectedPartId = null;
-let contextSnapshotSeq = 1;
-let contextLastAnalysis = null;
-let contextListenersWired = false;
-let contextFocusMode = false;
-let contextRawOpen = false;
-let contextRawRenderedKey = null;
-let contextRenderScheduled = false;
-const contextSnapshotExactFetches = new Map();
-const contextSnapshotExactFailures = new Set();
-
-const CONTEXT_GLOBAL_SESSION = '__global__';
-const CONTEXT_CATEGORY_ORDER = [
-  'instructions',
-  'user',
-  'assistant',
-  'tool_call',
-  'tool_output',
-  'reasoning',
-  'media',
-  'schema',
-  'config',
-  'other',
-];
-/* Category colors resolve from the ui-v2 design tokens
-   (16-styles-v2-tokens.css) — the visualizer paints into WebGL and canvas
-   sprites, where CSS custom properties cannot cascade in, so they are
-   resolved here at init and re-resolved on every data-theme flip (the
-   terminal's ui2ShellTheme pattern in 44-shell-frames.js). `fallback`
-   carries the dark-theme value for a token-less document; `color` is the
-   resolved value every consumer reads. */
-const CONTEXT_CATEGORY_DEFS = {
-  instructions: { label: 'Instructions', token: '--iris', fallback: '#7E8CFA', color: '#7E8CFA' },
-  user: { label: 'User', token: '--green', fallback: '#58C08C', color: '#58C08C' },
-  assistant: { label: 'Assistant', token: '--violet', fallback: '#9B7CF2', color: '#9B7CF2' },
-  tool_call: { label: 'Tool calls', token: '--amber', fallback: '#E4A85B', color: '#E4A85B' },
-  tool_output: { label: 'Tool output', token: '--rose', fallback: '#EC6A85', color: '#EC6A85' },
-  reasoning: { label: 'Reasoning', token: '--iris-2', fallback: '#A6AEFF', color: '#A6AEFF' },
-  media: { label: 'Media', token: '--sky', fallback: '#5DA9E6', color: '#5DA9E6' },
-  schema: { label: 'Tool schema', token: '--viz-ramp-3', fallback: '#6470D0', color: '#6470D0' },
-  config: { label: 'Request config', token: '--viz-ramp-2', fallback: '#454C86', color: '#454C86' },
-  other: { label: 'Other', token: '--neutral-dot', fallback: '#6c7086', color: '#6c7086' },
-};
-
-/* Chrome colors of the 3D scene (label sprites, lanes, reservoir frame,
-   pressure ladder), resolved alongside the categories. The pressure
-   ladder follows the v2 semantic triple green/amber/rose — the alias
-   layer itself collapsed the old yellow/peach split into --amber. */
-const CONTEXT_VIZ_THEME = {
-  labelBg: 'rgba(14, 16, 21, .7)',
-  labelText: '#EAECF2',
-  laneBase: '#232834',
-  frame: '#6c7086',
-  railLabel: '#A7AEBE',
-  selected: '#EAECF2',
-  pressure: { high: '#EC6A85', mid: '#E4A85B', ok: '#58C08C' },
-};
-
-function contextResolveVizTheme() {
-  const styles = getComputedStyle(document.documentElement);
-  const token = (name, fallback) => (styles.getPropertyValue(name) || '').trim() || fallback;
-  for (const def of Object.values(CONTEXT_CATEGORY_DEFS)) {
-    def.color = token(def.token, def.fallback);
-  }
-  CONTEXT_VIZ_THEME.labelBg = token('--glass', 'rgba(14, 16, 21, .7)');
-  CONTEXT_VIZ_THEME.labelText = token('--text', '#EAECF2');
-  CONTEXT_VIZ_THEME.laneBase = token('--surface-3', '#232834');
-  CONTEXT_VIZ_THEME.frame = token('--neutral-dot', '#6c7086');
-  CONTEXT_VIZ_THEME.railLabel = token('--text-2', '#A7AEBE');
-  CONTEXT_VIZ_THEME.selected = token('--text', '#EAECF2');
-  CONTEXT_VIZ_THEME.pressure = {
-    high: token('--rose', '#EC6A85'),
-    mid: token('--amber', '#E4A85B'),
-    ok: token('--green', '#58C08C'),
-  };
-}
-contextResolveVizTheme();
-// Live theme flips re-resolve and, when the Context pane is on screen,
-// rebuild the scene so light mode never keeps dark-theme geometry.
-new MutationObserver(() => {
-  contextResolveVizTheme();
-  if (contextPaneVisible()) scheduleContextPaneRender();
-}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-
-const contextViz = {
-  canvas: null,
-  renderer: null,
-  // Sticky WebGL2-unavailable latch: contextInitThree probes getContext
-  // once, degrades to the empty-state note, and never retries (48b).
-  webglUnavailable: false,
-  scene: null,
-  camera: null,
-  root: null,
-  meshes: [],
-  raycaster: null,
-  pointer: null,
-  resizeObserver: null,
-  raf: null,
-  dragging: false,
-  dragMoved: false,
-  dragX: 0,
-  dragY: 0,
-  panMode: false,
-  targetX: 0,
-  targetY: 2.2,
-  targetZ: 0,
-  activePointers: new Map(),
-  primaryPointerId: null,
-  pinchDistance: 0,
-  pinchZoom: 38,
-  pinchCenterX: 0,
-  pinchCenterY: 0,
-  rotationX: 0.34,
-  rotationY: -0.48,
-  zoom: 38,
-  // Identity of the analyzed snapshot + timeline shape the current Three
-  // scene was built from; contextBuildThree skips the teardown/rebuild
-  // when it matches (48b-context-viz.js).
-  sceneKey: '',
-};
-
-// analyzeContextSnapshot walks the entire raw payload, which is expensive at
-// large context sizes. Both the legacy Context pane and the Station snapshot
-// builders need the same analysis, so memoize it per snapshot object. Exact
-// raw loads replace the snapshot object (replaceStoredContextSnapshot), which
-// naturally invalidates the memo entry.
-const contextAnalysisBySnapshot = new WeakMap();
 
 function switchActivitySubtab(name) {
   if (activeActivitySubtab === name) return;
@@ -504,23 +372,13 @@ function switchActivitySubtab(name) {
   document.querySelectorAll('#activity-subtabs .subtab-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.activityTab === name);
   });
-  document.getElementById('activity-log-pane').classList.toggle('active', name === 'log');
-  document.getElementById('activity-context-pane').classList.toggle('active', name === 'context');
-  document.getElementById('activity-managed-pane').classList.toggle('active', name === 'managed');
-  document.getElementById('activity-changes-pane').classList.toggle('active', name === 'changes');
-  document.getElementById('activity-control-pane').classList.toggle('active', name === 'control');
+  document.getElementById('activity-log-pane')?.classList.toggle('active', name === 'log');
+  document.getElementById('activity-context-pane')?.classList.toggle('active', false);
+  document.getElementById('activity-managed-pane')?.classList.toggle('active', false);
+  document.getElementById('activity-changes-pane')?.classList.toggle('active', name === 'changes');
+  document.getElementById('activity-control-pane')?.classList.toggle('active', name === 'control');
   document.getElementById('activity-log-controls')?.classList.toggle('hidden', name !== 'log');
   syncSessionWindowGridControls();
-  if (name === 'context') {
-    renderContextPane();
-    contextStartThreeAnimation();
-  } else {
-    setContextFocusMode(false);
-    contextStopThreeAnimation();
-  }
-  if (name === 'managed') {
-    refreshManagedContextPane({ force: true });
-  }
   if (name === 'changes') {
     const badge = document.getElementById('badge-changes');
     if (badge) { badge.style.display = 'none'; badge.textContent = ''; }
@@ -566,8 +424,6 @@ function switchSessionsSubtab(name) {
     // options when the rows land.
     refreshExternalAgentAvailability({ refresh: true });
     requestAnimationFrame(focusNewSessionInput);
-  } else if (next === 'cloud') {
-    cloudWorkersOnShown();
   } else if (next === 'worktrees') {
     if (worktreeHasScannedData(_cachedWorktreeScan)) {
       renderWorktrees(_cachedWorktreeScan);

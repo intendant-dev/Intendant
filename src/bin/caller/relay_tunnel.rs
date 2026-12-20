@@ -22,7 +22,7 @@
 //! fleet SNI remains an independent second gate. The relay changes
 //! reachability, not trust.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 use std::{net::SocketAddr, time::Duration};
 
@@ -41,15 +41,6 @@ use crate::connect_rendezvous::{
 };
 use crate::daemon_identity::DaemonIdentity;
 use crate::project::ConnectConfig;
-
-const RELAY_NAME_PROOF_PROTOCOL: &str = "intendant-connect-relay-name-proof-v1";
-
-#[derive(serde::Serialize)]
-struct RelayServerNameProof {
-    server_name: String,
-    certificate_chain_pem: String,
-    signature: String,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RelayDialback {
@@ -96,7 +87,7 @@ fn dialback_capacity_available(active: usize) -> bool {
 pub fn spawn_relay_tunnel_client(
     config: ConnectConfig,
     gateway_ingress_addr: Option<SocketAddr>,
-    current_fleet_zone_observed: Arc<AtomicBool>,
+    _current_fleet_zone_observed: Arc<AtomicBool>,
     lifecycle: watch::Receiver<bool>,
 ) {
     let (readiness_tx, readiness_rx) = watch::channel(false);
@@ -137,7 +128,6 @@ pub fn spawn_relay_tunnel_client(
         config,
         endpoint,
         gateway_ingress_addr,
-        current_fleet_zone_observed,
         tunnel_lifecycle,
         readiness_tx,
     ));
@@ -387,7 +377,6 @@ async fn run_relay_tunnel(
     config: ConnectConfig,
     relay_endpoint: String,
     gateway_ingress_addr: SocketAddr,
-    current_fleet_zone_observed: Arc<AtomicBool>,
     mut lifecycle: watch::Receiver<bool>,
     readiness: watch::Sender<bool>,
 ) {
@@ -415,7 +404,6 @@ async fn run_relay_tunnel(
             &config,
             &relay_endpoint,
             gateway_ingress_addr,
-            &current_fleet_zone_observed,
             &client,
             &poller_id,
             &mut lifecycle,
@@ -437,14 +425,12 @@ async fn run_enabled_relay_tunnel(
     config: &ConnectConfig,
     relay_endpoint: &str,
     gateway_ingress_addr: SocketAddr,
-    current_fleet_zone_observed: &AtomicBool,
     client: &Client,
     poller_id: &str,
     lifecycle: &mut watch::Receiver<bool>,
     readiness: &watch::Sender<bool>,
 ) {
     let mut backoff = BACKOFF_MIN;
-    let mut last_custom_error: Option<String> = None;
     let mut dialbacks = JoinSet::new();
     loop {
         if !*lifecycle.borrow_and_update() {
@@ -473,29 +459,6 @@ async fn run_enabled_relay_tunnel(
                     continue;
                 }
             };
-        let name_materials = if !current_fleet_zone_observed.load(Ordering::SeqCst) {
-            Vec::new()
-        } else {
-            match crate::custom_domain::relay_certificate_material(&control_config.custom_domain) {
-                Ok(Some(material)) => {
-                    last_custom_error = None;
-                    vec![material]
-                }
-                Ok(None) => {
-                    last_custom_error = None;
-                    Vec::new()
-                }
-                Err(error) => {
-                    if last_custom_error.as_deref() != Some(error.as_str()) {
-                        eprintln!(
-                            "[relay] custom-domain registration unavailable; fleet relay remains active: {error}"
-                        );
-                        last_custom_error = Some(error);
-                    }
-                    Vec::new()
-                }
-            }
-        };
         let poll = RelayPollContext {
             client,
             config: &control_config,
@@ -513,7 +476,7 @@ async fn run_enabled_relay_tunnel(
                     continue;
                 }
             }
-            result = poll_relay_next(&poll, &name_materials) => Some(result),
+            result = poll_relay_next(&poll) => Some(result),
         };
         let Some(poll_result) = poll_result else {
             readiness.send_replace(false);
@@ -609,21 +572,8 @@ struct RelayPollContext<'a> {
     poller_id: &'a str,
 }
 
-async fn poll_relay_next(
-    poll: &RelayPollContext<'_>,
-    name_materials: &[crate::custom_domain::RelayCertificateMaterial],
-) -> Result<Option<RelayDialback>, String> {
-    let v2_body = match build_relay_poll_body(poll, RELAY_CONTROL_PROTOCOL, name_materials) {
-        Ok(body) => body,
-        Err(error) if !name_materials.is_empty() => {
-            eprintln!(
-                "[relay] exact-name proof unavailable ({error}); retaining fleet-label compatibility via control v1"
-            );
-            let v1_body = build_relay_poll_body(poll, RELAY_CONTROL_PROTOCOL_V1, &[])?;
-            return decode_relay_poll_response(send_relay_poll(poll, &v1_body).await?).await;
-        }
-        Err(error) => return Err(error),
-    };
+async fn poll_relay_next(poll: &RelayPollContext<'_>) -> Result<Option<RelayDialback>, String> {
+    let v2_body = build_relay_poll_body(poll, RELAY_CONTROL_PROTOCOL);
     let mut response = send_relay_poll(poll, &v2_body).await?;
     if !response.status().is_success() {
         let status = response.status();
@@ -632,7 +582,7 @@ async fn poll_relay_next(
             eprintln!(
                 "[relay] exact-name registration rejected ({status} {text}); retaining fleet-label compatibility via control v1"
             );
-            let v1_body = build_relay_poll_body(poll, RELAY_CONTROL_PROTOCOL_V1, &[])?;
+            let v1_body = build_relay_poll_body(poll, RELAY_CONTROL_PROTOCOL_V1);
             response = send_relay_poll(poll, &v1_body).await?;
         } else {
             return Err(format!("relay control poll rejected: HTTP {status} {text}"));
@@ -660,24 +610,16 @@ fn exact_name_registration_rejected(status: reqwest::StatusCode, body: &str) -> 
     }
 }
 
-fn build_relay_poll_body(
-    poll: &RelayPollContext<'_>,
-    protocol: &str,
-    name_materials: &[crate::custom_domain::RelayCertificateMaterial],
-) -> Result<serde_json::Value, String> {
+fn build_relay_poll_body(poll: &RelayPollContext<'_>, protocol: &str) -> serde_json::Value {
     let daemon_public_key = poll.identity.public_key_b64u();
     let issued_at_unix_ms = crate::access::client_key::now_unix_ms().max(0) as u64;
-    let server_names: Vec<String> = name_materials
-        .iter()
-        .map(|material| material.server_name.clone())
-        .collect();
     let payload = relay_control_signing_payload(
         protocol,
         poll.daemon_id,
         &daemon_public_key,
         issued_at_unix_ms,
         (protocol == RELAY_CONTROL_PROTOCOL).then_some(poll.poller_id),
-        &server_names,
+        &[],
     );
     let signature = poll.identity.sign_b64u(&payload);
     let mut body = serde_json::json!({
@@ -690,23 +632,10 @@ fn build_relay_poll_body(
     });
     if protocol == RELAY_CONTROL_PROTOCOL {
         body["poller_id"] = serde_json::Value::String(poll.poller_id.to_string());
-        let proofs = name_materials
-            .iter()
-            .map(|material| {
-                relay_server_name_proof(
-                    material,
-                    poll.daemon_id,
-                    &daemon_public_key,
-                    issued_at_unix_ms,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        body["server_names"] = serde_json::to_value(&server_names)
-            .map_err(|error| format!("serialize relay server names: {error}"))?;
-        body["server_name_proofs"] = serde_json::to_value(proofs)
-            .map_err(|error| format!("serialize relay server-name proofs: {error}"))?;
+        body["server_names"] = serde_json::json!([]);
+        body["server_name_proofs"] = serde_json::json!([]);
     }
-    Ok(body)
+    body
 }
 
 fn build_relay_disconnect_body(poll: &RelayPollContext<'_>) -> serde_json::Value {
@@ -742,52 +671,6 @@ async fn send_relay_poll(
     .send()
     .await
     .map_err(|e| e.to_string())
-}
-
-fn relay_server_name_proof(
-    material: &crate::custom_domain::RelayCertificateMaterial,
-    daemon_id: &str,
-    daemon_public_key: &str,
-    issued_at_unix_ms: u64,
-) -> Result<RelayServerNameProof, String> {
-    use rustls::pki_types::pem::PemObject as _;
-
-    let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(material.private_key_pem.as_bytes())
-        .map_err(|error| format!("parse custom-domain relay proof key: {error}"))?;
-    let signing_key = rustls::crypto::ring::sign::any_supported_type(&key)
-        .map_err(|error| format!("load custom-domain relay proof key: {error}"))?;
-    let signer = signing_key
-        .choose_scheme(&[rustls::SignatureScheme::ECDSA_NISTP256_SHA256])
-        .ok_or_else(|| {
-            "custom-domain relay proof requires an ECDSA P-256 certificate key".to_string()
-        })?;
-    let payload = relay_name_proof_signing_payload(
-        daemon_id,
-        daemon_public_key,
-        issued_at_unix_ms,
-        &material.server_name,
-    );
-    let signature = signer
-        .sign(&payload)
-        .map_err(|error| format!("sign custom-domain relay proof: {error}"))?;
-    Ok(RelayServerNameProof {
-        server_name: material.server_name.clone(),
-        certificate_chain_pem: material.certificate_chain_pem.clone(),
-        signature: crate::daemon_identity::b64u(&signature),
-    })
-}
-
-fn relay_name_proof_signing_payload(
-    daemon_id: &str,
-    daemon_public_key: &str,
-    issued_at_unix_ms: u64,
-    server_name: &str,
-) -> Vec<u8> {
-    format!(
-        "{RELAY_NAME_PROOF_PROTOCOL}\n{daemon_id}\n{daemon_public_key}\n{issued_at_unix_ms}\n{}\n{server_name}\n",
-        server_name.len(),
-    )
-    .into_bytes()
 }
 
 async fn decode_relay_poll_response(

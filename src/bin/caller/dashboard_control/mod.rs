@@ -3608,36 +3608,6 @@ fn control_capability_query(params: &serde_json::Value) -> String {
         .join("&")
 }
 
-fn managed_context_request_line(kind: &str, params: &serde_json::Value) -> Option<String> {
-    let raw_query = string_param(params, &["query", "search"]);
-    let query = if raw_query.trim().is_empty() {
-        managed_context_query_from_params(params)
-    } else {
-        raw_query.trim().trim_start_matches('?').to_string()
-    };
-    if query.is_empty() {
-        return None;
-    }
-    Some(format!("GET /api/managed-context/{kind}?{query} HTTP/1.1"))
-}
-
-fn managed_context_query_from_params(params: &serde_json::Value) -> String {
-    let mut pairs = Vec::new();
-    for name in [
-        "session_id",
-        "session",
-        "backend_session_id",
-        "intendant_session_id",
-        "wrapper_session_id",
-    ] {
-        let value = string_param(params, &[name]);
-        if !value.is_empty() {
-            pairs.push(format!("{name}={}", percent_encode_query_value(&value)));
-        }
-    }
-    pairs.join("&")
-}
-
 fn changes_request_line(params: Option<&serde_json::Value>) -> String {
     let params = params.cloned().unwrap_or_else(|| serde_json::json!({}));
     let path = string_param(&params, &["path", "file", "file_path", "filePath"]);

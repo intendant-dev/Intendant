@@ -10,7 +10,6 @@ use intendant_core::net::DEFAULT_GATEWAY_PORT as DEFAULT_PORT;
 struct Config {
     base_url: String,
     session_id: Option<String>,
-    managed_context: Option<String>,
     raw: bool,
     json: bool,
     /// `--peer` target as the user typed it. `Some` routes every request to
@@ -45,7 +44,6 @@ struct CommandArgs {
 }
 
 mod image_output;
-mod remote;
 
 use image_output::{image_contents, save_image_output};
 
@@ -122,11 +120,9 @@ pub async fn run(raw_args: Vec<String>) -> Result<(), String> {
         "settings" | "set" => run_settings(&client, &config, &command[1..]).await?,
         "session" | "sessions" => run_session(&client, &config, &command[1..]).await?,
         "task" => run_task(&client, &config, &command[1..]).await?,
-        "remote" => remote::run_remote(&client, &config, &command[1..]).await?,
         "agenda" => run_agenda(&client, &config, &command[1..]).await?,
         "memory" => run_memory(&client, &config, &command[1..]).await?,
         "controller" => run_controller(&client, &config, &command[1..]).await?,
-        "context" => run_context(&client, &config, &command[1..]).await?,
         "audio" => run_audio(&client, &config, &command[1..]).await?,
         "peer" | "peers" => run_peer(&client, &config, &command[1..]).await?,
         other => {
@@ -146,7 +142,6 @@ fn parse_global_args(mut raw: Vec<String>) -> Result<(Config, Vec<String>), Stri
         .ok()
         .and_then(|v| v.parse::<u16>().ok());
     let mut session_id = std::env::var("INTENDANT_SESSION_ID").ok();
-    let mut managed_context = std::env::var("INTENDANT_MANAGED_CONTEXT").ok();
     let mut raw_output = false;
     let mut json_output = false;
     let mut peer: Option<String> = None;
@@ -191,14 +186,6 @@ fn parse_global_args(mut raw: Vec<String>) -> Result<(Config, Vec<String>), Stri
                         .ok_or_else(|| "--session requires a value".to_string())?,
                 );
             }
-            "--managed-context" => {
-                i += 1;
-                managed_context = Some(
-                    raw.get(i)
-                        .cloned()
-                        .ok_or_else(|| "--managed-context requires a value".to_string())?,
-                );
-            }
             "--raw" => raw_output = true,
             "--json" => json_output = true,
             arg if arg.starts_with("--url=") => {
@@ -221,9 +208,6 @@ fn parse_global_args(mut raw: Vec<String>) -> Result<(Config, Vec<String>), Stri
             }
             arg if arg.starts_with("--session-id=") => {
                 session_id = Some(arg.trim_start_matches("--session-id=").to_string());
-            }
-            arg if arg.starts_with("--managed-context=") => {
-                managed_context = Some(arg.trim_start_matches("--managed-context=").to_string());
             }
             _ => {
                 command_start = i;
@@ -271,7 +255,6 @@ fn parse_global_args(mut raw: Vec<String>) -> Result<(Config, Vec<String>), Stri
         Config {
             base_url,
             session_id: clean_opt(session_id),
-            managed_context: clean_opt(managed_context),
             raw: raw_output,
             json: json_output,
             peer,
@@ -5185,117 +5168,6 @@ async fn run_controller(
     Ok(())
 }
 
-async fn run_context(
-    client: &reqwest::Client,
-    config: &Config,
-    raw: &[String],
-) -> Result<(), String> {
-    if raw.is_empty() || is_help(raw) {
-        help_context();
-        return Ok(());
-    }
-    match raw[0].as_str() {
-        "rewind" => {
-            let args = parse_command_args(
-                &raw[1..],
-                &[
-                    "--session",
-                    "--item-id",
-                    "--position",
-                    "--reason",
-                    "--primer",
-                    "--preserve",
-                    "--discard",
-                    "--artifact",
-                    "--next-step",
-                ],
-                &[],
-            )?;
-            let mut map = Map::new();
-            insert_string(&mut map, "session_id", args.one("--session"));
-            let item_id = args
-                .one("--item-id")
-                .ok_or_else(|| "context rewind requires --item-id".to_string())?;
-            let position = args.one("--position").unwrap_or("before");
-            map.insert(
-                "anchor".to_string(),
-                json_object([
-                    ("item_id", Value::String(item_id.to_string())),
-                    ("position", Value::String(position.to_string())),
-                ]),
-            );
-            insert_required_string(&mut map, "reason", args.one("--reason"))?;
-            insert_required_string(&mut map, "primer", args.one("--primer"))?;
-            insert_string_array(&mut map, "preserve", args.all("--preserve"));
-            insert_string_array(&mut map, "discard", args.all("--discard"));
-            insert_string_array(&mut map, "artifacts", args.all("--artifact"));
-            insert_string_array(&mut map, "next_steps", args.all("--next-step"));
-            let response = call_tool(client, config, "rewind_context", Value::Object(map)).await?;
-            print_tool_response(response, config, None)?;
-        }
-        "inspect" | "inspect-anchor" => {
-            let args = parse_command_args(&raw[1..], &["--session", "--item-id", "--radius"], &[])?;
-            let mut map = Map::new();
-            insert_string(&mut map, "session_id", args.one("--session"));
-            insert_required_string(&mut map, "item_id", args.one("--item-id"))?;
-            insert_u32(&mut map, "radius", args.one("--radius"))?;
-            let response =
-                call_tool(client, config, "inspect_rewind_anchor", Value::Object(map)).await?;
-            print_tool_response(response, config, None)?;
-        }
-        "backout" => {
-            let args = parse_command_args(
-                &raw[1..],
-                &["--session", "--record-id", "--mode", "--name"],
-                &["--allow-cache-reset"],
-            )?;
-            let mut map = Map::new();
-            insert_string(&mut map, "session_id", args.one("--session"));
-            insert_required_string(&mut map, "record_id", args.one("--record-id"))?;
-            insert_string(&mut map, "mode", args.one("--mode"));
-            insert_string(&mut map, "name", args.one("--name"));
-            if args.has("--allow-cache-reset") {
-                map.insert("allow_cache_reset".to_string(), Value::Bool(true));
-            }
-            let response = call_tool(client, config, "rewind_backout", Value::Object(map)).await?;
-            print_tool_response(response, config, None)?;
-        }
-        "claim-fission" => {
-            let args = parse_command_args(
-                &raw[1..],
-                &[
-                    "--group-id",
-                    "--branch-session-id",
-                    "--expected-canonical-session-id",
-                ],
-                &[],
-            )?;
-            let mut map = Map::new();
-            insert_required_string(&mut map, "group_id", args.one("--group-id"))?;
-            insert_required_string(
-                &mut map,
-                "branch_session_id",
-                args.one("--branch-session-id"),
-            )?;
-            insert_string(
-                &mut map,
-                "expected_canonical_session_id",
-                args.one("--expected-canonical-session-id"),
-            );
-            let response = call_tool(
-                client,
-                config,
-                "claim_fission_canonical",
-                Value::Object(map),
-            )
-            .await?;
-            print_tool_response(response, config, None)?;
-        }
-        other => return Err(format!("unknown context command '{other}'")),
-    }
-    Ok(())
-}
-
 async fn run_audio(
     client: &reqwest::Client,
     config: &Config,
@@ -5713,9 +5585,6 @@ fn mcp_url(config: &Config) -> Result<reqwest::Url, String> {
         let mut pairs = url.query_pairs_mut();
         if let Some(session_id) = &config.session_id {
             pairs.append_pair("session_id", session_id);
-        }
-        if let Some(managed_context) = &config.managed_context {
-            pairs.append_pair("managed_context", managed_context);
         }
     }
     Ok(url)
@@ -6712,16 +6581,6 @@ fn help_controller() {
   intendant ctl controller schedule --controller-id ID --goal TEXT [--after turn_end|now]\n\
   intendant ctl controller cancel [--restart-id ID]\n\
   intendant ctl controller complete --restart-id ID --token TOKEN [--status TEXT] [--summary TEXT]"
-    );
-}
-
-fn help_context() {
-    println!(
-        "Usage:\n\
-  intendant ctl --managed-context managed context rewind --item-id ID --position before|after --reason TEXT --primer TEXT\n\
-  intendant ctl --managed-context managed context inspect --item-id ID [--radius N]\n\
-  intendant ctl --managed-context managed context backout --record-id ID [--mode inspect|restore|fork|backout]\n\
-  intendant ctl context claim-fission --group-id ID --branch-session-id ID"
     );
 }
 

@@ -53,8 +53,8 @@
 //! - `CancelTask`, `QueryTaskStatus`, `InvokeCapability` are
 //!   rejected up front via `check_feature` because Intendant's
 //!   native control plane has no wire primitive for them. These
-//!   come in through other transport adapters (OpenClaw's node
-//!   `invoke`, A2A's task queries) when those land.
+//!   come in through other transport adapters (e.g. A2A's task
+//!   queries) when those land.
 //!
 //! ## Task-delegation delivery receipt
 //!
@@ -183,12 +183,6 @@ pub struct TransportCredentials {
     /// (anti-rollback, A4). `None` (tests, ad-hoc dials) keeps
     /// monotonicity in-memory-only for the process.
     pub attestation_state_dir: Option<std::path::PathBuf>,
-    /// Durable home for OpenClaw device identities and per-gateway
-    /// device tokens (`registry.set_openclaw_state_dir`, resolved at
-    /// the production edge in peer boot). `None` (tests, ad-hoc
-    /// registries): the OpenClaw transport refuses to connect with a
-    /// clear error rather than scattering key files.
-    pub openclaw_state_dir: Option<std::path::PathBuf>,
     /// The verification policy the last successful
     /// [`resolve_tls_policy`](IntendantWsTransport::resolve_tls_policy)
     /// produced, shared across clones (like [`TransportCredentials::tls`])
@@ -748,8 +742,8 @@ impl PeerTransport for IntendantWsTransport {
     /// (Approve/ApproveAll/Deny/Skip). `task_cancel`,
     /// `task_query`, and `invoke_capability` stay `false` because
     /// the wire has no primitive for them — those verbs belong to
-    /// future transport adapters (OpenClaw's `node.invoke`, A2A's
-    /// task lifecycle) and are rejected up front by `check_feature`.
+    /// future transport adapters (e.g. A2A's task lifecycle) and are
+    /// rejected up front by `check_feature`.
     fn features(&self) -> TransportFeatures {
         TransportFeatures {
             bidirectional: true,

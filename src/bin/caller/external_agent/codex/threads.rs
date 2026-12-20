@@ -291,23 +291,6 @@ impl CodexAgent {
         }
     }
 
-    pub(crate) async fn effective_managed_context_developer_instructions(
-        &mut self,
-    ) -> Option<String> {
-        if !self.managed_context {
-            return None;
-        }
-        let existing_instructions = self
-            .current_codex_developer_instructions()
-            .await
-            .ok()
-            .flatten();
-        Some(managed_context_developer_instructions_for_project(
-            existing_instructions.as_deref(),
-            self.working_dir.as_deref(),
-        ))
-    }
-
     pub(crate) async fn current_codex_developer_instructions(
         &mut self,
     ) -> Result<Option<String>, CallerError> {
@@ -775,79 +758,6 @@ pub(crate) fn side_developer_instructions(existing_instructions: Option<&str>) -
             format!("{existing_instructions}\n\n{SIDE_DEVELOPER_INSTRUCTIONS}")
         }
         _ => SIDE_DEVELOPER_INSTRUCTIONS.to_string(),
-    }
-}
-
-pub(crate) fn managed_context_developer_instructions(
-    existing_instructions: Option<&str>,
-) -> String {
-    match existing_instructions {
-        Some(existing_instructions) if !existing_instructions.trim().is_empty() => {
-            format!("{existing_instructions}\n\n{MANAGED_CONTEXT_DEVELOPER_INSTRUCTIONS}")
-        }
-        _ => MANAGED_CONTEXT_DEVELOPER_INSTRUCTIONS.to_string(),
-    }
-}
-
-pub(crate) fn project_managed_context_instructions_path(working_dir: &Path) -> PathBuf {
-    working_dir
-        .join(MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_DIR)
-        .join(MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_FILE)
-}
-
-/// Read the project's managed-context instructions extension, if any.
-/// Returns `None` when the file is absent, empty, or unreadable — read
-/// failures are logged and non-fatal so a bad project file can never block a
-/// managed launch. Contents beyond
-/// `MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_MAX_BYTES` are truncated (on a char
-/// boundary) with an explicit marker.
-pub(crate) fn project_managed_context_instructions(working_dir: Option<&Path>) -> Option<String> {
-    let path = project_managed_context_instructions_path(working_dir?);
-    let contents = match std::fs::read_to_string(&path) {
-        Ok(contents) => contents,
-        Err(e) => {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                eprintln!(
-                    "[codex] Warning: failed to read project managed-context instructions {}: {}",
-                    path.display(),
-                    e
-                );
-            }
-            return None;
-        }
-    };
-    let trimmed = contents.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed.len() <= MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_MAX_BYTES {
-        return Some(trimmed.to_string());
-    }
-    let mut end = MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_MAX_BYTES;
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(format!(
-        "{}\n{}",
-        trimmed[..end].trim_end(),
-        MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_TRUNCATION_MARKER
-    ))
-}
-
-/// Full managed-context developer instructions for one project: any existing
-/// Codex developer instructions, then the generic managed-context block, then
-/// the optional per-project extension from
-/// `<working_dir>/.intendant/codex-managed-instructions.md`.
-pub(crate) fn managed_context_developer_instructions_for_project(
-    existing_instructions: Option<&str>,
-    working_dir: Option<&Path>,
-) -> String {
-    let base = managed_context_developer_instructions(existing_instructions);
-    match project_managed_context_instructions(working_dir) {
-        Some(project_instructions) => format!(
-            "{base}\n\n{MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_HEADING}\n\n{project_instructions}"
-        ),
-        None => base,
     }
 }
 

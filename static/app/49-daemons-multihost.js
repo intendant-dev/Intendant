@@ -2653,15 +2653,6 @@ window.intendantDashboardControl = {
   displays() {
     return dashboardTransport.request('api_displays');
   },
-  managedContextRecords(query) {
-    return dashboardTransport.request('api_managed_context_records', { query });
-  },
-  managedContextAnchors(query) {
-    return dashboardTransport.request('api_managed_context_anchors', { query });
-  },
-  managedContextFission(query) {
-    return dashboardTransport.request('api_managed_context_fission', { query });
-  },
   displayWebRtcSignal(params = {}, options = {}) {
     return dashboardTransport.displayWebRtcSignal(params, options);
   },

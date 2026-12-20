@@ -1,7 +1,7 @@
 name: WASM drift
 
-# On-demand check verifying committed WASM artifacts (static/wasm-{web,station,xr})
-# match a rebuild from crates/{presence-web,station-web,xr-web} with the pinned
+# On-demand check verifying committed WASM artifacts (static/wasm-{web,station})
+# match a rebuild from crates/{presence-web,station-web} with the pinned
 # wasm-pack and toolchain on macOS (the canonical artifact host triple).
 # Trigger manually: gh workflow run wasm-drift.yml
 
@@ -61,11 +61,11 @@ jobs:
       - name: Committed artifacts must match the rebuild
         shell: bash
         run: |
-          if ! git diff --exit-code -- static/wasm-web static/wasm-station static/wasm-xr; then
+          if ! git diff --exit-code -- static/wasm-web static/wasm-station; then
             echo "::error::WASM artifacts drift from their crates — rebuild on macOS with scripts/build-wasm.sh and commit the result."
             exit 1
           fi
-          untracked=$(git status --porcelain -- static/wasm-web static/wasm-station static/wasm-xr | grep '^??' || true)
+          untracked=$(git status --porcelain -- static/wasm-web static/wasm-station | grep '^??' || true)
           if [ -n "$untracked" ]; then
             echo "::error::the rebuild produced files the tree does not track:"
             echo "$untracked"

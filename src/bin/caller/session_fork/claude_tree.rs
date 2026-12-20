@@ -191,12 +191,10 @@ pub(crate) fn parse_claude_transcript_tree_from_lines<'a>(
     tree
 }
 
-/// Shared (possibly cached) tree scan, copying the managed-context
-/// anchor-scan cache discipline (`managed_context_ops::anchors`): keyed by
-/// (path, len, change stamp), served/cached only when the stamp is
-/// quiescent past the racy-write window, fingerprint re-verified after the
-/// read. CC transcripts reach tens of MB and the catalog + surgery paths
-/// re-read them back to back.
+/// Shared (possibly cached) tree scan: keyed by (path, len, change stamp),
+/// served/cached only when the stamp is quiescent past the racy-write window,
+/// fingerprint re-verified after the read. CC transcripts reach tens of MB
+/// and the catalog + surgery paths re-read them back to back.
 pub(crate) fn shared_claude_tree_scan(
     path: &Path,
 ) -> io::Result<std::sync::Arc<ClaudeTranscriptTree>> {

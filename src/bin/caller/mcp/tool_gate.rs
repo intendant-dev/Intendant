@@ -4,107 +4,21 @@
 
 use super::*;
 
-pub(crate) fn rewind_only_allowed_tool(name: &str) -> bool {
-    rewind_only_recovery_tool(name) || rewind_only_supervisor_observability_tool(name)
-}
-
-pub(crate) fn rewind_only_recovery_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "get_status"
-            | "list_rewind_anchors"
-            | "inspect_rewind_anchor"
-            | "rewind_context"
-            | "rewind_backout"
-    )
-}
-
-pub(crate) fn rewind_only_supervisor_observability_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "get_logs"
-            | "get_pending_approval"
-            | "get_pending_input"
-            | "get_restart_status"
-            | "get_controller_loop_status"
-    )
-}
-
-pub(crate) fn managed_context_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "list_rewind_anchors" | "inspect_rewind_anchor" | "rewind_context" | "rewind_backout"
-    )
-}
-
-/// Fission MCP surface: spawning sibling branches, managing their lifecycle,
-/// and claiming canonical continuation. Like the managed rewind tools these
-/// only make sense for a managed Codex session, so they share the
-/// managed-context exposure gate — but they are deliberately NOT part of
-/// [`rewind_only_allowed_tool`]: under rewind-only context pressure the
-/// recovery gate must block fission work like any other ordinary tool (the
-/// parent must shrink first). At density-watch pressure (below rewind-only)
-/// they deliberately stay allowed: this gate only fires at rewind-only, and
-/// the supervisor's density gate (`managed_context_density_tool_allowed` in
-/// main.rs) lets fission through, because delegating separable work to a
-/// branch sheds the work's context noise into the branch.
-pub(crate) fn fission_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "fission_spawn" | "fission_control" | "claim_fission_canonical"
-    )
-}
-
 /// The held-POST verbs: tools whose handlers can hold one `tools/call`
 /// past a ~60 s client/proxy idle window because they block on a human
 /// or on a long timer. The HTTP transport answers these as per-request
 /// SSE when the caller accepts it (`web_gateway::mcp_gate`); every
-/// other tool answers as plain JSON. The classification lives here,
-/// beside the other per-tool classifications, so a new held verb is
-/// declared once instead of mirrored into the gateway.
-///
-/// - `ask_user` — waits up to `ASK_USER_MAX_WAIT_SECS` (900 s) on the
-///   human's answer.
-/// - `request_user_display` — waits on the display-grant decision
-///   (caller-set `wait_secs`).
-/// - `spawn_live_audio` — always-consent gate
-///   (`live_audio::SPAWN_CONSENT_WAIT`, 300 s), then the voice
-///   conversation runs to its own completion.
-/// - `fission_control` — `op=wait` blocks up to 300 s
-///   (`clamp_fission_wait_timeout_s`); the quick ops answer in one
-///   frame, which the stream carries just as well.
-/// - `execute_cu_actions` — a caller-supplied action list sleeps its
-///   `wait`/`hold_key` millisecond durations verbatim
-///   (`computer_use.rs`), so a sequence legitimately outlives the
-///   window (the 60 s cloud CU round trip also rides inside it).
-/// - `run_bounded_cu_task` — the proof-stage deadline is 180 s and its
-///   attestation deadline is 45 s, both including provider round trips.
-/// - `peer_execute_cu_actions` — the same caller-paced actions run on
-///   a federated peer, bounded only by `PEER_MCP_TIMEOUT` (120 s).
-/// - `events` — the long-poll chunk may sit the full
-///   `EVENTS_WAIT_MAX_S` (60 s) on a quiet stream.
-/// - `remote_command` — `op=wait` chunks clamp to the same full
-///   window (`ctl::remote`'s 1–60 s chunk contract).
-///
-/// A wait capped AT the window is held, not exempt: the full wait
-/// plus gate/dispatch overhead exceeds the idle window it equals, so
-/// the first response byte loses the race on a quiet chunk.
-/// Deliberately not held — quick by design with real margin: the
-/// codex thread-action waits (20 s) and the remaining peer round
-/// trips (sub-second lookups under `PEER_MCP_TIMEOUT`'s transport
-/// bound — a bound is not a hold).
-pub(crate) const MCP_HELD_POST_TOOLS: [&str; 11] = [
+/// other tool answers as plain JSON.
+pub(crate) const MCP_HELD_POST_TOOLS: [&str; 9] = [
     "ask_user",
     "request_user_display",
     "spawn_live_audio",
-    "fission_control",
     "execute_cu_actions",
     "run_bounded_cu_task",
     "external_cu_session",
     "external_cu_proof",
     "peer_execute_cu_actions",
     "events",
-    "remote_command",
 ];
 
 pub(crate) fn mcp_held_post_tool(name: &str) -> bool {
@@ -138,12 +52,9 @@ pub(crate) fn with_default_mcp_session_id(
 
 pub(crate) fn tool_allowed_for_profile(
     name: &str,
-    managed_context: bool,
+    _managed_context: bool,
     profile: Option<&str>,
 ) -> bool {
-    if !managed_context && (managed_context_tool(name) || fission_tool(name)) {
-        return false;
-    }
     let Some(profile) = profile.map(str::trim).filter(|profile| !profile.is_empty()) else {
         return true;
     };
@@ -255,11 +166,7 @@ pub(crate) fn tool_allowed_for_profile(
                     // The per-layer CU diagnosis for when those calls fail
                     // (grant held but an OS permission still blocking).
                     | "display_readiness"
-            ) || (managed_context
-                // Keep managed rewind + fission tools reachable from Codex's
-                // small MCP profile; descriptions and status decide when
-                // normal turns should use them.
-                && (managed_context_tool(name) || fission_tool(name)))
+            )
         }
         ToolProfileFamily::Screen => {
             matches!(
@@ -308,12 +215,9 @@ pub(crate) fn tool_allowed_for_profile(
                     | "request_shared_view_input"
                     | "capture_shared_view_frame"
                     | "hide_shared_view"
-            ) || (managed_context && (managed_context_tool(name) || fission_tool(name)))
+            )
         }
-        ToolProfileFamily::Managed => {
-            matches!(name, "get_status")
-                || (managed_context && (managed_context_tool(name) || fission_tool(name)))
-        }
+        ToolProfileFamily::Managed => matches!(name, "get_status"),
         ToolProfileFamily::Facade => super::facade::is_facade_tool(name),
     }
 }
@@ -418,14 +322,9 @@ pub(crate) fn mcp_tool_operation(name: &str) -> crate::peer::access_policy::Peer
         | "get_restart_status"
         | "get_controller_loop_status"
         | "browser_workspace_providers"
-        | "list_browser_workspaces"
-        | "list_codex_cloud_workers" => PeerOperation::StatsRead,
-        // Session observation: logs, pending prompts, managed-context anchors.
-        "get_logs"
-        | "get_pending_approval"
-        | "get_pending_input"
-        | "list_rewind_anchors"
-        | "inspect_rewind_anchor" => PeerOperation::SessionInspect,
+        | "list_browser_workspaces" => PeerOperation::StatsRead,
+        // Session observation: logs, pending prompts.
+        "get_logs" | "get_pending_approval" | "get_pending_input" => PeerOperation::SessionInspect,
         // Resolving supervised approvals.
         "approve" | "deny" | "skip" | "approve_all" => PeerOperation::Approval,
         // Injecting user-style messages into the session — and the agent's
@@ -445,22 +344,8 @@ pub(crate) fn mcp_tool_operation(name: &str) -> crate::peer::access_policy::Peer
         "respond" | "post_session_note" | "ask_user" | "notify_user" | "request_user_display" => {
             PeerOperation::Message
         }
-        // Starting or delegating agent work. The Cloud follow-up rides
-        // here with submit: both mint provider-side agent turns.
-        "start_task" | "submit_codex_cloud_task" | "follow_up_codex_cloud_task" => {
-            PeerOperation::Task
-        }
-        // Starting, waiting for, inspecting, and cancelling one remote
-        // process share a single job vocabulary. Results can reveal command
-        // output and cancellation controls process state, so the whole tool
-        // carries the shell-spawn class rather than a weaker read class.
-        "remote_command" => PeerOperation::ShellSpawn,
-        // Mutating the supervised session's context/lineage.
-        "rewind_context"
-        | "rewind_backout"
-        | "claim_fission_canonical"
-        | "fission_spawn"
-        | "fission_control" => PeerOperation::SessionManage,
+        // Starting or delegating agent work.
+        "start_task" => PeerOperation::Task,
         // Peer federation. The rule: reading *local* federation state
         // (the registry) is peer-topology inspection; anything that
         // causes traffic *on* a peer — messaging, delegation, remote
@@ -726,63 +611,6 @@ fn build_manual_http_tool_definitions() -> Vec<serde_json::Value> {
             crate::mcp::tools_events::EventsParams
         ),
     );
-
-    push(
-        "rewind_context",
-        manual_http_tool_definition!(
-            "rewind_context",
-            "Schedule a Codex context rewind to an exact item/tool-call anchor. Use it for routine noise-triggered hygiene — pruning genuinely noisy/unexpectedly large recent output at any pressure including ok, crystallizing its durable facts in the primer itself — and for managed-context recovery/density handoff guidance, rewind-only context pressure, or a watch-pressure density decision; do not use during ordinary startup/search work when nothing noisy happened. Call list_rewind_anchors once, choose one returned item_id, and rewind in the same turn; call inspect_rewind_anchor only when the compact row is ambiguous. Do not synthesize anchor ids from prior failed tool calls. The current turn will finish, Intendant will roll back Codex to the anchor, inject the primer as developer context, and resume the branch.",
-            RewindContextParams
-        ),
-    );
-    push(
-        "list_rewind_anchors",
-        manual_http_tool_definition!(
-            "list_rewind_anchors",
-            "List exact Codex rewind anchors for routine noise-triggered hygiene — after genuinely noisy/unexpectedly large output, at any pressure including ok — or after recovery/density guidance or rewind-only/watch pressure. List once, then act on the returned rows via rewind_context in the same turn; do not call repeatedly — re-listing adds noise without surfacing better candidates. Do not call during ordinary startup/status/search turns or after bounded low-output searches when nothing noisy happened. Default output is a compact valid non-management page with exact item_id values, positions, summaries, filtered_total, and next_offset. Under managed density pressure, an omitted limit defaults to a one-anchor density/pruning page. Use offset/limit/query/reverse/detail for deliberate paging. For density, use density_candidates_only=true and include_pruning_estimates=true; rows hide anchors without density-valid positions and narrow positions to rewind_context-valid choices. include_non_recovery=true is diagnostic only; never pass recovery_eligible=false rows. Inspect ambiguous rows, then call rewind_context with an exact returned item_id and position.",
-            ListRewindAnchorsParams
-        ),
-    );
-    push(
-        "inspect_rewind_anchor",
-        manual_http_tool_definition!(
-            "inspect_rewind_anchor",
-            "Inspect a single exact Codex rewind anchor with a compact before/after context window. Use only after list_rewind_anchors returns a candidate for an already-needed rewind, when the row is too lossy to choose safely.",
-            InspectRewindAnchorParams
-        ),
-    );
-    push(
-        "rewind_backout",
-        manual_http_tool_definition!(
-            "rewind_backout",
-            "Inspect or restore a previous managed-context rewind/backout record. Restore mutates the active Codex thread in place; fork/backout create a lineage branch when the patched Codex binary is used.",
-            RewindBackoutParams
-        ),
-    );
-    push(
-        "fission_spawn",
-        manual_http_tool_definition!(
-            "fission_spawn",
-            "Fork this Codex thread into 1-4 full-context sibling branches that run in parallel as real sessions. Each branch needs a self-contained charter (objective + optional owned write_scope); branches fork from the last completed turn and do not see the current turn. Branches with a write_scope get an isolated git worktree by default. Returns group_id, branch session ids, and worktree paths; track progress via get_status fission_ledger.",
-            FissionSpawnParams
-        ),
-    );
-    push(
-        "fission_control",
-        manual_http_tool_definition!(
-            "fission_control",
-            "Manage a fission branch. op=wait blocks (capped timeout_s, default 60, max 300) until the branch is terminal and returns the group snapshot — still_running on timeout is normal. op=import returns the branch outcome (summary, changed files, raw-log pointer) into this context and marks it imported. op=cancel stops the branch session. op=detach abandons it without stopping. Detached branches cannot be waited on or imported.",
-            FissionControlParams
-        ),
-    );
-    push(
-        "claim_fission_canonical",
-        manual_http_tool_definition!(
-            "claim_fission_canonical",
-            "Claim a fission group's canonical branch. Omit expected_canonical_session_id for first-writer-wins; provide it to deliberately compare-and-swap from the current canonical branch.",
-            ClaimFissionCanonicalParams
-        ),
-    );
     for (name, tool) in [
         (
             "inspect_task_browser",
@@ -929,38 +757,6 @@ fn build_manual_http_tool_definitions() -> Vec<serde_json::Value> {
             "capture_shared_view_frame",
             "Capture one frame from the active dashboard shared display view.",
             CaptureSharedViewFrameParams
-        ),
-    );
-    push(
-        "list_codex_cloud_workers",
-        manual_http_tool_definition!(
-            "list_codex_cloud_workers",
-            "Refresh Codex Cloud tasks into the local worker-lease store and list them, including tracked leases with live attachments outside the provider window. Contacts the provider through the daemon host's authenticated Codex CLI; never modifies a Cloud task.",
-            ListCodexCloudWorkersParams
-        ),
-    );
-    push(
-        "submit_codex_cloud_task",
-        manual_http_tool_definition!(
-            "submit_codex_cloud_task",
-            "Submit a new Codex Cloud task and track it as an ephemeral Intendant worker lease. This creates an external Cloud task and uses the daemon host's authenticated Codex CLI.",
-            SubmitCodexCloudTaskParams
-        ),
-    );
-    push(
-        "follow_up_codex_cloud_task",
-        manual_http_tool_definition!(
-            "follow_up_codex_cloud_task",
-            "Send a follow-up turn into an existing Codex Cloud task, reusing its worker and incremental build state while the worker is warm. Rides the provider's private web backend with the daemon host's Codex CLI login; refuses tasks with an active turn and fails closed on schema drift.",
-            FollowUpCodexCloudTaskParams
-        ),
-    );
-    push(
-        "remote_command",
-        manual_http_tool_definition!(
-            "remote_command",
-            "Start, inspect, wait for, or cancel a provider-neutral remote command job for offloading heavy platform-neutral compilation and testing (unless the user asks to run locally). Start accepts argv (never a shell string), host auto by default (reuse/acquire Codex Cloud) or explicit cloud:<task-id>, an optional pushed branch hint, source git_revision or an explicit working_tree snapshot, and optional durable_sccache. Git-revision jobs require expected_revision; working-tree jobs resolve a pinned base. Start returns immediately with acquisition stage/task/deadline detail through preparing/running states; status/wait returns bounded output and exact terminal/cache results.",
-            RemoteCommandParams
         ),
     );
     push(

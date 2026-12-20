@@ -1,7 +1,7 @@
 //! Lean transport-neutral event vocabulary for peer federation.
 //!
 //! The federation layer must work uniformly across heterogeneous peers
-//! (Intendant, OpenClaw, A2A, MCP), so this enum is the convex hull of
+//! (Intendant, A2A, MCP), so this enum is the convex hull of
 //! what every transport can map into. It deliberately does NOT carry
 //! Intendant-specific concepts like [`crate::event::AppEvent`] — the
 //! native Intendant transport maps wire-format [`crate::types::OutboundEvent`]
@@ -76,16 +76,12 @@ pub enum PeerEvent {
 
     /// The peer's enrollment gate changed: connecting now requires an
     /// out-of-band approval on the peer's side before a connect can
-    /// succeed (OpenClaw Gateway pairing is the canonical producer —
-    /// a new device's `connect` is answered with `PAIRING_REQUIRED`
-    /// and a request id the gateway host approves with
-    /// `openclaw devices approve <request-id>`). Transports emit
-    /// `Some(info)` when a connect attempt is refused pending
-    /// approval, and may emit `None` to clear explicitly; the actor
-    /// also clears the fold on the next successful connect. Unlike
-    /// the connection-scoped folds, this one deliberately SURVIVES
-    /// disconnect — it exists precisely to explain why the reconnect
-    /// loop keeps failing.
+    /// succeed. Transports emit `Some(info)` when a connect attempt is
+    /// refused pending approval, and may emit `None` to clear
+    /// explicitly; the actor also clears the fold on the next
+    /// successful connect. Unlike the connection-scoped folds, this one
+    /// deliberately SURVIVES disconnect — it exists precisely to
+    /// explain why the reconnect loop keeps failing.
     PairingStateChanged {
         pending: Option<PeerPairingInfo>,
     },
@@ -166,7 +162,7 @@ pub enum PeerEvent {
     /// Peer engaged a capability (started using its display, opened a
     /// voice session, started recording, picked up a chat channel). The
     /// typed replacement for `AppEvent::DisplayTaken` / `RecordingStarted`
-    /// / `PresenceConnected` and OpenClaw's analogous events. `detail` is
+    /// / `PresenceConnected` and analogous peer events. `detail` is
     /// capability-specific structured data.
     CapabilityEngaged {
         capability: Capability,
@@ -693,11 +689,9 @@ pub struct PeerSharedViewInfo {
 /// connection to a peer, folded from [`PeerEvent::PairingStateChanged`]
 /// by the per-peer actor and surfaced on
 /// [`crate::peer::handle::PeerSnapshot::pairing`] so the dashboard can
-/// tell the operator exactly what to do ("pairing pending — approve on
-/// the gateway host"). Producer today: the OpenClaw Gateway transport's
-/// `PAIRING_REQUIRED` handshake answer; the shape is transport-neutral
-/// on purpose (any future peer kind with a host-side enrollment
-/// ceremony folds into the same field).
+/// tell the operator what to do. The shape is transport-neutral on
+/// purpose so any peer kind with a host-side enrollment ceremony folds
+/// into the same field.
 ///
 /// Fold semantics (see the actor): replaced by each
 /// `PairingStateChanged`, cleared on successful connect, NOT cleared on
@@ -705,12 +699,9 @@ pub struct PeerSharedViewInfo {
 /// so the state must outlive the failed attempts it explains.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerPairingInfo {
-    /// Peer-side identity of the pending approval — for OpenClaw, the
-    /// pairing request id the host approves with
-    /// `openclaw devices approve <request-id>`.
+    /// Peer-side identity of the pending approval.
     pub request_id: String,
-    /// Optional human-readable next-step text from the peer (OpenClaw's
-    /// `error.details.recommendedNextStep`, when present).
+    /// Optional human-readable next-step text from the peer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }

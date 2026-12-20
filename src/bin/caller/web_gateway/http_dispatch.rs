@@ -17,7 +17,6 @@ pub(crate) struct HttpRequestCtx {
     /// runner's real account.
     pub(crate) access_cert_dir: PathBuf,
     pub(crate) hosted_control: Arc<crate::access::hosted_control::HostedControlRuntime>,
-    pub(crate) custom_domain: Arc<crate::custom_domain::CustomDomainRuntime>,
     pub(crate) fleet_hosted_control_enabled: bool,
     /// Boot-pinned `[connect] relay_peer_admission`: stamped from the
     /// gateway config at spawn like `fleet_hosted_control_enabled`, so a
@@ -75,17 +74,6 @@ fn session_token_api_response(result: Result<String, String>) -> ApiResponse {
     }
 }
 
-fn retain_custom_domain_http_authority(
-    stream: &mut DemuxStream,
-    custom_domain: &Arc<crate::custom_domain::CustomDomainRuntime>,
-    selected: bool,
-) {
-    if selected {
-        let live_custom_domain = Arc::clone(custom_domain);
-        stream.retain_http_write_authority(Arc::new(move || live_custom_domain.enabled()));
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve_http_request(
     ctx: HttpRequestCtx,
@@ -97,7 +85,6 @@ pub(crate) async fn serve_http_request(
     is_tls: bool,
     tls_server_name: Option<String>,
     tls_fleet_origin: Option<String>,
-    tls_custom_domain: Option<String>,
     tls_client_cert_present: bool,
     tls_client_cert_fingerprint: Option<String>,
     peer_connection_identity: Option<PeerConnectionIdentity>,
@@ -108,7 +95,6 @@ pub(crate) async fn serve_http_request(
         relay_phone,
         access_cert_dir,
         hosted_control,
-        custom_domain,
         fleet_hosted_control_enabled,
         relay_peer_admission,
         bus,
@@ -342,19 +328,10 @@ pub(crate) async fn serve_http_request(
     // IAM, loopback, browser-mTLS, process-token `/mcp`, or signaling context
     // is resolved. SNI provenance comes from rustls certificate selection,
     // never this request's mutable Host header.
-    let base_discovery_only_ingress = gateway_ingress.is_reachability_relay()
+    let public_lease_ingress = gateway_ingress.is_reachability_relay()
         || tls_fleet_origin.is_some()
         || request_names_known_fleet_origin(header_text);
-    let custom_domain_selected = tls_custom_domain.is_some();
-    let public_lane = classify_public_control_lane(
-        base_discovery_only_ingress,
-        tls_custom_domain.as_deref(),
-        custom_domain.enabled(),
-        fleet_hosted_control_enabled,
-    );
-    let public_lease_ingress = public_lane.public_lease_ingress;
-    let configured_public_control_lane = public_lane.configured;
-    let tls_custom_domain = public_lane.live_custom_domain;
+    let configured_public_control_lane = public_lease_ingress && fleet_hosted_control_enabled;
     // Relay peer admission (owner opt-in, boot-pinned, default off): an
     // Approved, unexpired peer identity record exempts exactly the
     // fleet/relay transport-provenance refusal below and continues into
@@ -365,41 +342,20 @@ pub(crate) async fn serve_http_request(
     // grant, or doorbell approval, a class no browser keystore can hold
     // or be scripted into presenting. Browser-enrolled certificates
     // resolve no record (`Ok(None)`) and keep the refusal byte-identical;
-    // revoked/expired records were already refused at resolution. The
-    // custom-domain (owner-name) browser lane is deliberately outside the
-    // exemption: peers dial the fleet name, and the owner-name lane stays
-    // lease-only in both key states.
+    // revoked/expired records were already refused at resolution.
     // Agent-class identities (the R1 sidecar lane) ride the same knob
     // but are admitted to `/mcp` ALONE on the relay: the sidecar needs
     // exactly that endpoint, and the amendment that created the class
     // scopes its relay admission to it — a peer daemon's whole-gateway
     // admission stays exactly as it was.
     let admitted_relay_peer = relay_peer_admission
-        && base_discovery_only_ingress
-        && !custom_domain_selected
+        && public_lease_ingress
         && peer_connection_identity
             .as_ref()
             .is_some_and(|identity| match identity.class {
                 crate::peer::access_policy::IdentityClass::Peer => true,
                 crate::peer::access_policy::IdentityClass::Agent => req_path == "/mcp",
             });
-    // A custom-domain TLS name is itself a live authority decision even
-    // before a passkey endpoint mints a lease. Retain that decision at the
-    // transport edge now, so body reads, authority-worker awaits, and
-    // backpressured responses all stop when owner-name eligibility closes.
-    retain_custom_domain_http_authority(&mut stream, &custom_domain, tls_custom_domain.is_some());
-    if is_custom_domain_only_hosted_control_path(req_method, req_path)
-        && tls_custom_domain.is_none()
-    {
-        use tokio::io::AsyncWriteExt;
-        let response = json_error(
-            "404 Not Found",
-            "custom-domain passkey endpoint is unavailable on this TLS name",
-        );
-        let _ = stream.write_all(response.as_bytes()).await;
-        finalize_http_stream(&mut stream).await;
-        return;
-    }
     if is_fleet_only_hosted_control_path(req_method, req_path)
         && (!public_lease_ingress || !configured_public_control_lane)
     {
@@ -418,8 +374,7 @@ pub(crate) async fn serve_http_request(
     // the live runtime before disclosing or mutating hosted-control state.
     let authority_free_request = allows_remote_certless_http(request_line, req_method, req_path)
         || is_public_hosted_control_path(req_method, req_path);
-    let cross_origin_exempt_request =
-        authority_free_request && !is_custom_domain_only_hosted_control_path(req_method, req_path);
+    let cross_origin_exempt_request = authority_free_request;
     let hosted_verified = if configured_public_control_lane
         && !authority_free_request
         && hosted_control.enabled()
@@ -432,7 +387,6 @@ pub(crate) async fn serve_http_request(
                 is_tls,
                 tls_server_name.as_deref(),
                 tls_fleet_origin.as_deref(),
-                tls_custom_domain,
             )?;
             Ok((proof, fleet_origin))
         });
@@ -445,9 +399,7 @@ pub(crate) async fn serve_http_request(
                     .nth(1)
                     .unwrap_or(req_path)
                     .to_string();
-                let transport = if tls_custom_domain.is_some() {
-                    "custom-domain-https"
-                } else if gateway_ingress.is_reachability_relay() {
+                let transport = if gateway_ingress.is_reachability_relay() {
                     "hosted-relay-https"
                 } else {
                     "hosted-fleet-https"
@@ -490,11 +442,7 @@ pub(crate) async fn serve_http_request(
         && (!relay_phone || req_path == "/mcp")
     {
         use tokio::io::AsyncWriteExt;
-        let error = if custom_domain_selected {
-            "this public endpoint requires a valid bounded lease; use a trusted direct surface for root administration"
-        } else {
-            "the public fleet-name endpoint is discovery-only without a valid bounded lease; use loopback or the independently fingerprint-verified direct mTLS address for control"
-        };
+        let error = "the public fleet-name endpoint is discovery-only without a valid bounded lease; use loopback or the independently fingerprint-verified direct mTLS address for control";
         let body = serde_json::json!({
             "error": error
         })
@@ -600,31 +548,8 @@ pub(crate) async fn serve_http_request(
         return;
     }
 
-    // Lease verification runs on the authority-store worker and can outlive
-    // the custom-domain lane decision above. Do not convert a valid proof
-    // into request authority if the live owner-name gate closed meanwhile.
-    if custom_domain_hosted_authority_revoked(
-        custom_domain_selected,
-        hosted_verified.is_some(),
-        || custom_domain.enabled(),
-    ) {
-        use tokio::io::AsyncWriteExt;
-        let response = json_error(
-            "403 Forbidden",
-            "custom-domain control became unavailable while request authority was being verified",
-        );
-        let _ = stream.write_all(response.as_bytes()).await;
-        finalize_http_stream(&mut stream).await;
-        return;
-    }
-
     let mut hosted_http_authority = hosted_verified.clone().map(|verified| {
-        HostedHttpAuthority::new(
-            Arc::clone(&hosted_control),
-            custom_domain_selected.then(|| Arc::clone(&custom_domain)),
-            cert_dir.clone(),
-            verified,
-        )
+        HostedHttpAuthority::new(Arc::clone(&hosted_control), cert_dir.clone(), verified)
     });
     if let Some(authority) = hosted_http_authority.as_ref() {
         stream.retain_hosted_http_authority(authority.clone());
@@ -847,17 +772,9 @@ pub(crate) async fn serve_http_request(
                 }
             }
         };
-        // Authority-free custom-domain routes do not have a hosted lease to
-        // refresh below. Recheck the owner-name gate after the body await and
-        // before any handler can persist a ceremony or other public-lane
-        // state. Protected custom-domain routes repeat this in revalidate().
-        if custom_domain_selected && !custom_domain.enabled() {
-            finalize_http_stream(&mut stream).await;
-            return;
-        }
         // Proof verification precedes the body read, which can last many
         // minutes on the largest capped route. Refresh the lease, IAM
-        // snapshot, certificate guard, and custom-name gate after that await
+        // snapshot, and certificate guard after that await
         // and repeat the route gates before any handler can apply an effect.
         // The streaming transfer row performs the same refresh again after
         // its handler finishes spooling the body.
@@ -1217,41 +1134,6 @@ pub(crate) async fn serve_http_request(
                 )
                 .await;
             }
-            RouteHandlerId::CodexCloudWorkers => {
-                return handle_codex_cloud_workers(
-                    stream,
-                    request_line,
-                    mcp_server,
-                    route.cors,
-                    fleet_cors_origin.as_deref(),
-                )
-                .await;
-            }
-            RouteHandlerId::CodexCloudSubmit => {
-                return handle_codex_cloud_submit(
-                    stream,
-                    route_body,
-                    route.cors,
-                    fleet_cors_origin.as_deref(),
-                )
-                .await;
-            }
-            RouteHandlerId::CodexCloudEnroll => {
-                let enrollment_header = extract_header_value(
-                    header_text,
-                    crate::codex_cloud_attach::ENROLL_REQUEST_HEADER,
-                );
-                return handle_codex_cloud_enroll(
-                    stream,
-                    route_body,
-                    enrollment_header,
-                    cert_dir,
-                    source_hint.clone(),
-                    route.cors,
-                    fleet_cors_origin.as_deref(),
-                )
-                .await;
-            }
             RouteHandlerId::AgendaList => {
                 return handle_agenda_list(
                     stream,
@@ -1405,28 +1287,6 @@ pub(crate) async fn serve_http_request(
             RouteHandlerId::DaemonSuccessorExec => {
                 return handle_daemon_successor_exec(
                     stream,
-                    route_body,
-                    mcp_server,
-                    route.cors,
-                    fleet_cors_origin.as_deref(),
-                )
-                .await;
-            }
-            RouteHandlerId::DaemonUpdateLaneCheck => {
-                return handle_daemon_update_lane(
-                    stream,
-                    false,
-                    route_body,
-                    mcp_server,
-                    route.cors,
-                    fleet_cors_origin.as_deref(),
-                )
-                .await;
-            }
-            RouteHandlerId::DaemonUpdateLaneProduce => {
-                return handle_daemon_update_lane(
-                    stream,
-                    true,
                     route_body,
                     mcp_server,
                     route.cors,
@@ -1784,36 +1644,6 @@ pub(crate) async fn serve_http_request(
                 return handle_session_background_task_output(
                     stream,
                     request_line,
-                    route.cors,
-                    fleet_cors_origin.as_deref(),
-                )
-                .await;
-            }
-            RouteHandlerId::McAnchors => {
-                return handle_mc_anchors(
-                    stream,
-                    request_line,
-                    session_log,
-                    route.cors,
-                    fleet_cors_origin.as_deref(),
-                )
-                .await;
-            }
-            RouteHandlerId::McRecords => {
-                return handle_mc_records(
-                    stream,
-                    request_line,
-                    session_log,
-                    route.cors,
-                    fleet_cors_origin.as_deref(),
-                )
-                .await;
-            }
-            RouteHandlerId::McFission => {
-                return handle_mc_fission(
-                    stream,
-                    request_line,
-                    session_log,
                     route.cors,
                     fleet_cors_origin.as_deref(),
                 )
@@ -2237,12 +2067,10 @@ pub(crate) async fn serve_http_request(
                 return handle_hosted_control_bootstrap(
                     stream,
                     hosted_control,
-                    custom_domain,
                     header_text,
                     is_tls,
                     tls_server_name.as_deref(),
                     tls_fleet_origin.as_deref(),
-                    tls_custom_domain,
                     route.cors,
                 )
                 .await;
@@ -2261,7 +2089,6 @@ pub(crate) async fn serve_http_request(
                         is_tls,
                         tls_server_name.as_deref(),
                         tls_fleet_origin.as_deref(),
-                        tls_custom_domain,
                     ),
                     source_bucket,
                     route.cors,
@@ -2301,23 +2128,6 @@ pub(crate) async fn serve_http_request(
                     hosted_control,
                     header_text,
                     is_tls,
-                    route.cors,
-                )
-                .await;
-            }
-            RouteHandlerId::CustomDomainPasskey => {
-                let source_bucket = Some(source_hint.as_str());
-                return handle_custom_domain_passkey(
-                    stream,
-                    req_path,
-                    route_body,
-                    custom_domain,
-                    header_text,
-                    is_tls,
-                    tls_server_name.as_deref(),
-                    tls_fleet_origin.as_deref(),
-                    tls_custom_domain,
-                    source_bucket,
                     route.cors,
                 )
                 .await;
@@ -2500,7 +2310,6 @@ pub(crate) async fn serve_http_request(
                     req_path,
                     route_body,
                     hosted_control,
-                    custom_domain,
                     http_access_context,
                     route.cors,
                     fleet_cors_origin.as_deref(),
@@ -2839,7 +2648,6 @@ pub(crate) async fn serve_http_request(
         &[
             "/wasm-web/presence_web_bg.wasm",
             "/wasm-station/station_web_bg.wasm",
-            "/wasm-xr/xr_web_bg.wasm",
         ],
     ) {
         let reuse = stream.exchange_reusable();
@@ -3046,8 +2854,6 @@ pub(crate) async fn serve_http_request(
         &[
             "/wasm-web/presence_web.js",
             "/wasm-station/station_web.js",
-            "/wasm-xr/xr_web.js",
-            "/three.module.min.js",
             "/codemirror-bundle.js",
             "/codemirror-bundle.css",
             "/tile-test-harness.js",

@@ -190,9 +190,6 @@ pub(crate) async fn drain_external_agent_events(
     codex_thread_action_dedupe: &mut CodexThreadActionDedupe,
     side_sessions: Option<&mut ExternalSideSessionState<'_>>,
     primary_turn_revisions: Option<&mut UserTurnRevisionState>,
-    managed_context_recovery_kickstart: bool,
-    managed_context_density_handoff: bool,
-    managed_context_density_handoff_completed: bool,
 ) -> DrainOutcome {
     let mut prefetched_events = std::collections::VecDeque::new();
     drain_external_agent_events_with_prefetched(
@@ -209,9 +206,6 @@ pub(crate) async fn drain_external_agent_events(
         &mut prefetched_events,
         side_sessions,
         primary_turn_revisions,
-        managed_context_recovery_kickstart,
-        managed_context_density_handoff,
-        managed_context_density_handoff_completed,
     )
     .await
 }
@@ -304,9 +298,6 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
     // `None` for lanes without primary ordinal tracking (child drains,
     // run_modes' persistent external thread lane).
     mut primary_turn_revisions: Option<&mut UserTurnRevisionState>,
-    managed_context_recovery_kickstart: bool,
-    managed_context_density_handoff: bool,
-    managed_context_density_handoff_completed: bool,
 ) -> DrainOutcome {
     let mut turns_in_round = 0usize;
     // Delivery awareness for a limit rejection: set once the primary
@@ -330,23 +321,16 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
     // see 2-4 identical emissions per real file write. We dedupe on the
     // unified-diff bytes: if nothing changed, don't spam session.jsonl.
     let mut last_diff_hash: Option<u64> = None;
-    let mut context_snapshot_state = ExternalContextSnapshotState::default();
     let mut tool_output_limiter = ExternalToolOutputLimiter::default();
     let mut tool_failure_limiter = ExternalToolFailureLogLimiter::default();
     let mut tool_previews: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
-    let mut active_tool_ids: HashSet<String> = HashSet::new();
-    // Start order of in-flight tool items, so the fission spawn dispatch can
-    // pick the MOST RECENT in-flight `fission_spawn` MCP call as its anchor.
-    let mut tool_start_seq: std::collections::HashMap<String, u64> =
-        std::collections::HashMap::new();
-    let mut tool_start_counter: u64 = 0;
-    let mut context_snapshot_tick = tokio::time::interval_at(
+    let mut coordination_tick = tokio::time::interval_at(
         tokio::time::Instant::now() + EXTERNAL_CONTEXT_SNAPSHOT_INTERVAL,
         EXTERNAL_CONTEXT_SNAPSHOT_INTERVAL,
     );
-    context_snapshot_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    // §2.8 ALERT steer consult spacing: rides the snapshot tick but at
+    coordination_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // §2.8 ALERT steer consult spacing: rides the coordination tick at
     // the radar's own cadence (`None` = consult on the first tick).
     let mut coordination_consult_at: Option<tokio::time::Instant> = None;
     let post_turn_sleep = tokio::time::sleep(EXTERNAL_POST_TURN_DRAIN_GRACE);
@@ -357,8 +341,6 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
     let mut completed_kimi_side_turns: HashSet<(String, String)> = HashSet::new();
     let mut external_intent_rx = config.bus.subscribe_intents();
     let mut external_intent_open = true;
-    let mut pending_context_rewind: Option<ExternalContextRewindRequest> = None;
-    let mut pending_context_rewind_turn_stop = ManagedContextRewindTurnStopTracker::default();
     let mut pending_backend_recovery: Option<ExternalBackendRecovery> = None;
     // The cause of a fatal, non-recoverable backend error that ended the
     // round (the launch-refusal class, and the transient
@@ -379,15 +361,6 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
     // published exactly once per round; the latched copy also names the
     // round outcome when the fatal cause is auth-shaped.
     let mut backend_auth_noticed: Option<String> = None;
-    let mut managed_context_rewind_only_pressure: Option<ManagedContextRewindOnlyPressure> = None;
-    let mut managed_context_pressure_interrupt_sent = false;
-    let managed_context_density_steer_suppressed = managed_context_recovery_kickstart
-        || managed_context_density_handoff
-        || managed_context_density_handoff_completed;
-    let mut managed_context_active_density_steer: Option<ManagedContextDensityPressure> = None;
-    let mut managed_context_density_allowed_tool_items: HashSet<String> = HashSet::new();
-    let mut managed_context_blocked_tool_items: HashSet<String> = HashSet::new();
-    let mut managed_dashboard_command_interrupt_sent = false;
 
     // Background watcher: if an interrupt arrives while an approval handler
     // below is blocked on `rx.await`, we need to drain the approval registry
@@ -976,7 +949,7 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                         session_id,
                         action,
                         params,
-                        origin,
+                        origin: _,
                     }) if event_targets_external_session_or_optional_side(
                         &session_id,
                         &local_session_id,
@@ -1009,145 +982,6 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                             });
                             continue;
                         }
-                        if let Some(request) =
-                            external_context_rewind_request_from_action(
-                                &action,
-                                &params,
-                                session_id.clone(),
-                            )
-                        {
-                            match request {
-                                Ok(mut request) => {
-                                    request.require_density_improvement =
-                                        managed_context_density_handoff;
-                                    if pending_context_rewind.is_some() {
-                                        config.bus.send(AppEvent::CodexThreadActionResult {
-                                            session_id: result_session_id.clone(),
-                                            action,
-                                            success: false,
-                                            message:
-                                                "a context rewind is already scheduled for this turn"
-                                                    .to_string(),
-                                            record_id: None,
-                                        });
-                                    } else {
-                                        let thread_ids = active_context_rewind_thread_ids(config);
-                                        if let Err(message) =
-                                            validate_context_rewind_request_before_schedule(
-                                                agent,
-                                                &thread_ids,
-                                                &request,
-                                            )
-                                            .await
-                                        {
-                                            config.bus.send(AppEvent::CodexThreadActionResult {
-                                                session_id: result_session_id.clone(),
-                                                action,
-                                                success: false,
-                                                message,
-                                                record_id: None,
-                                            });
-                                            continue;
-                                        }
-                                        let normal_tools_allowed = !managed_context_recovery_kickstart
-                                            && pending_backend_recovery.is_none()
-                                            && managed_context_rewind_only_pressure.is_none();
-                                        if let Some(message) =
-                                            context_rewind_active_tool_defer_message(
-                                                &request,
-                                                context_rewind_blocking_active_tool_count(
-                                                    active_tool_ids.len(),
-                                                    origin.as_deref(),
-                                                ),
-                                                normal_tools_allowed,
-                                            )
-                                        {
-                                            slog(config.session_log, |l| l.info(&message));
-                                            config.bus.send(AppEvent::CodexThreadActionResult {
-                                                session_id: result_session_id.clone(),
-                                                action,
-                                                success: false,
-                                                message,
-                                                record_id: None,
-                                            });
-                                            continue;
-                                        }
-                                        let target = request.target_label();
-                                        let should_finish_naturally = request.auto_resume
-                                            && !context_rewind_should_interrupt_active_turn(
-                                                &request,
-                                            );
-                                        let should_stop_turn =
-                                            context_rewind_should_interrupt_active_turn(&request);
-                                        pending_context_rewind = Some(request);
-                                        let mut message = format!(
-                                            "context rewind scheduled to {target}; it will apply when the current turn is idle"
-                                        );
-                                        if should_finish_naturally {
-                                            message.push_str(
-                                                "; finish this turn now without starting more tools so the rewind can apply while preserving background tool sessions",
-                                            );
-                                        }
-                                        if should_stop_turn {
-                                            match interrupt_turn_bounded(agent).await {
-                                                Ok(()) => {
-                                                    pending_context_rewind_turn_stop
-                                                        .request_stop(&active_tool_ids);
-                                                    message.push_str(
-                                                        "; active turn stop requested",
-                                                    );
-                                                }
-                                                Err(e) => {
-                                                    let stop_error = e.to_string();
-                                                    pending_context_rewind_turn_stop
-                                                        .fail_stop(&active_tool_ids, stop_error.clone());
-                                                    message.push_str(&format!(
-                                                        "; active turn stop failed: {stop_error}"
-                                                    ));
-                                                }
-                                            }
-                                        }
-                                        slog(config.session_log, |l| l.info(&message));
-                                        config.bus.send(AppEvent::CodexThreadActionResult {
-                                            session_id: result_session_id.clone(),
-                                            action,
-                                            success: true,
-                                            message,
-                                            record_id: None,
-                                        });
-                                    }
-                                }
-                                Err(message) => {
-                                    config.bus.send(AppEvent::CodexThreadActionResult {
-                                        session_id: result_session_id.clone(),
-                                        action,
-                                        success: false,
-                                        message,
-                                        record_id: None,
-                                    });
-                                }
-                            }
-                            continue;
-                        }
-                        // Mid-turn fission spawn: anchor the group at the very
-                        // tool call that asked for it — the most recent
-                        // in-flight `fission_spawn` MCP item of this turn.
-                        let params = if is_fission_spawn_action(&action)
-                            && fission_anchor_item_id_from_params(&params).is_none()
-                        {
-                            match most_recent_inflight_fission_spawn_tool_item(
-                                &active_tool_ids,
-                                &tool_previews,
-                                &tool_start_seq,
-                            ) {
-                                Some(anchor_item_id) => {
-                                    fission_params_with_anchor_item_id(params, &anchor_item_id)
-                                }
-                                None => params,
-                            }
-                        } else {
-                            params
-                        };
                         let effect = handle_external_thread_action(
                             agent,
                             action,
@@ -1210,19 +1044,11 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                     }
                 }
             }
-            _ = context_snapshot_tick.tick() => {
-                emit_external_context_snapshot_if_changed(
-                    agent,
-                    config,
-                    external_context_snapshot_turn(stats),
-                    &mut context_snapshot_state,
-                )
-                .await;
+            _ = coordination_tick.tick() => {
                 // Coordination radar, external ALERT lane (§2.8): poll
                 // the published radar state on the radar's own cadence —
-                // mid-turn deliveries ride the backend's `steer_turn`
-                // (the density-steer precedent), and the cooldown ledger
-                // inside keeps quiet consults free.
+                // mid-turn deliveries ride the backend's `steer_turn`,
+                // and the cooldown ledger inside keeps quiet consults free.
                 if coordination_consult_at
                     .is_none_or(|t| t.elapsed() >= EXTERNAL_COORDINATION_CONSULT_INTERVAL)
                 {
@@ -1238,9 +1064,7 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                         let (message, turns_in_round) = pending_turn_completion
                             .take()
                             .expect("checked pending turn completion");
-                        return backend_recovery_outcome_or_context_rewind(
-                            pending_context_rewind.take(),
-                            pending_context_rewind_turn_stop.status(),
+                        return backend_recovery_outcome(
                             pending_backend_recovery.take(),
                             pending_fatal_round_error.take(),
                             message,
@@ -1262,9 +1086,7 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                 let (message, turns_in_round) = pending_turn_completion
                     .take()
                     .expect("post-turn sleep active only while completion is pending");
-                return backend_recovery_outcome_or_context_rewind(
-                    pending_context_rewind.take(),
-                    pending_context_rewind_turn_stop.status(),
+                return backend_recovery_outcome(
                     pending_backend_recovery.take(),
                     pending_fatal_round_error.take(),
                     message,
@@ -1451,135 +1273,6 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                 stats.usage.completion_tokens = usage.completion_tokens;
                 stats.usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
                 stats.usage.cached_tokens = usage.cached_tokens;
-                if event_is_primary && agent.supports_item_anchor_rewind() {
-                    if let Some(pressure) = managed_context_rewind_only_pressure_from_usage(&usage)
-                    {
-                        managed_context_rewind_only_pressure = Some(pressure);
-                        pending_backend_recovery.get_or_insert_with(|| ExternalBackendRecovery {
-                            message: format!(
-                                "managed Codex entered rewind-only context pressure ({}/{})",
-                                pressure.used_tokens, pressure.rewind_only_limit
-                            ),
-                            recovery_hint: None,
-                        });
-                        if !managed_context_recovery_kickstart
-                            && !managed_context_pressure_interrupt_sent
-                        {
-                            managed_context_pressure_interrupt_sent = true;
-                            let content = format!(
-                                "Managed Codex context pressure is {} ({}/{} tokens); interrupting the active turn before more normal tools run.",
-                                pressure.status,
-                                pressure.used_tokens,
-                                pressure.rewind_only_limit
-                            );
-                            slog(config.session_log, |l| l.warn(&content));
-                            config.bus.send(AppEvent::LogEntry {
-                                session_id: config.session_id.clone(),
-                                level: "warn".to_string(),
-                                source: "Intendant".to_string(),
-                                content,
-                                turn: None,
-                            });
-                            if let Err(e) = interrupt_turn_bounded(agent).await {
-                                let content =
-                                    format!("Managed-context pressure interrupt failed: {}", e);
-                                slog(config.session_log, |l| l.warn(&content));
-                                config.bus.send(AppEvent::LogEntry {
-                                    session_id: config.session_id.clone(),
-                                    level: "warn".to_string(),
-                                    source: "Intendant".to_string(),
-                                    content,
-                                    turn: None,
-                                });
-                            }
-                        }
-                        managed_context_active_density_steer = None;
-                        managed_context_density_allowed_tool_items.clear();
-                    } else if let Some(pressure) =
-                        managed_context_density_pressure_from_usage(&usage)
-                    {
-                        if !managed_context_density_steer_suppressed
-                            && managed_context_active_density_steer.is_none()
-                            && pending_backend_recovery.is_none()
-                        {
-                            managed_context_active_density_steer = Some(pressure);
-                            managed_context_density_allowed_tool_items
-                                .extend(active_tool_ids.iter().cloned());
-                            let steer_text = managed_context_density_active_steer_text(
-                                pressure,
-                                active_tool_ids.len(),
-                            );
-                            let content = format!(
-                                "Managed Codex context pressure is watch ({}/{} tokens, threshold {}); steering active turn toward density maintenance before more broad work.",
-                                pressure.used_tokens,
-                                pressure.rewind_only_limit,
-                                pressure.recommended_rewind_limit
-                            );
-                            slog(config.session_log, |l| l.info(&content));
-                            config.bus.send(AppEvent::LogEntry {
-                                session_id: config.session_id.clone(),
-                                level: "info".to_string(),
-                                source: "Intendant".to_string(),
-                                content,
-                                turn: None,
-                            });
-                            if let Err(e) = agent.steer_turn(&steer_text).await {
-                                let content = format!(
-                                    "Managed-context density steer could not be delivered: {}",
-                                    e
-                                );
-                                slog(config.session_log, |l| l.debug(&content));
-                                config.bus.send(AppEvent::LogEntry {
-                                    session_id: config.session_id.clone(),
-                                    level: "debug".to_string(),
-                                    source: "Intendant".to_string(),
-                                    content,
-                                    turn: None,
-                                });
-                            }
-                        }
-                    } else if !managed_context_density_steer_suppressed
-                        && pending_backend_recovery.is_none()
-                    {
-                        if let Some(prior_pressure) = managed_context_active_density_steer.take() {
-                            if let Some(clear_text) =
-                                managed_context_density_active_steer_clear_text(
-                                    prior_pressure,
-                                    &usage,
-                                )
-                            {
-                                let content = format!(
-                                    "Managed Codex context pressure dropped below density watch ({} tokens, threshold {}); clearing stale density steer.",
-                                    usage.tokens_used,
-                                    managed_context_density_recommended_limit(usage.context_window)
-                                );
-                                slog(config.session_log, |l| l.info(&content));
-                                config.bus.send(AppEvent::LogEntry {
-                                    session_id: config.session_id.clone(),
-                                    level: "info".to_string(),
-                                    source: "Intendant".to_string(),
-                                    content,
-                                    turn: None,
-                                });
-                                if let Err(e) = agent.steer_turn(&clear_text).await {
-                                    let content = format!(
-                                        "Managed-context density clear steer could not be delivered: {}",
-                                        e
-                                    );
-                                    slog(config.session_log, |l| l.debug(&content));
-                                    config.bus.send(AppEvent::LogEntry {
-                                        session_id: config.session_id.clone(),
-                                        level: "debug".to_string(),
-                                        source: "Intendant".to_string(),
-                                        content,
-                                        turn: None,
-                                    });
-                                }
-                            }
-                        }
-                        managed_context_density_allowed_tool_items.clear();
-                    }
-                }
                 config.bus.send(AppEvent::UsageSnapshot {
                     session_id: config.session_id.clone(),
                     main: usage.into_model_snapshot(),
@@ -1811,20 +1504,6 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
             } => {
                 let prompt_ref = prompt.as_deref();
                 let subagent_thread_ids = codex_subagent_thread_ids(&receiver_thread_ids, &agents);
-                record_codex_fission_observation(
-                    config,
-                    CodexFissionObservationInput {
-                        item_id: &item_id,
-                        tool: &tool,
-                        status: &status,
-                        sender_thread_id: &sender_thread_id,
-                        subagent_thread_ids: &subagent_thread_ids,
-                        prompt: prompt_ref,
-                        model: model.as_deref(),
-                        reasoning_effort: reasoning_effort.as_deref(),
-                        agents: &agents,
-                    },
-                );
                 if status == "inProgress" {
                     turns_in_round += 1;
                     if !config.suppress_agent_started {
@@ -1886,14 +1565,6 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                     emit_external_subagent_state(config, state);
                     emit_external_subagent_terminal(config, stats, state);
                 }
-
-                emit_external_context_snapshot_if_changed(
-                    agent,
-                    config,
-                    external_context_snapshot_turn(stats),
-                    &mut context_snapshot_state,
-                )
-                .await;
             }
             external_agent::AgentEvent::ToolStarted {
                 item_id,
@@ -1912,156 +1583,7 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                     pending_runtime_steers,
                     agent.name(),
                 );
-                if event_is_primary
-                    && agent.supports_item_anchor_rewind()
-                    && managed_codex_foreground_dashboard_command(&tool_name, &preview)
-                {
-                    if !item_id.is_empty() {
-                        managed_context_blocked_tool_items.insert(item_id.clone());
-                    }
-                    pending_backend_recovery.get_or_insert_with(|| ExternalBackendRecovery {
-                        message:
-                            "managed Codex foreground dashboard command interrupted before it could hang the turn"
-                                .to_string(),
-                        recovery_hint: Some(
-                            "Use `node scripts/validate-dashboard.cjs --launch-dashboard --port <port> ...` for temporary dashboard smoke checks, or launch `intendant --web` in the background with a tracked PID, health check, and cleanup trap/kill. Do not run `intendant --web` as a foreground command."
-                                .to_string(),
-                        ),
-                    });
-                    let content = format!(
-                        "Managed Codex started an unmanaged Intendant dashboard server command; interrupting before it can hang the app-server turn. Command: {}",
-                        summarize_external_activity_text(
-                            &preview,
-                            EXTERNAL_TOOL_PREVIEW_ACTIVITY_LIMIT
-                        )
-                    );
-                    slog(config.session_log, |l| l.warn(&content));
-                    config.bus.send(AppEvent::LogEntry {
-                        session_id: config.session_id.clone(),
-                        level: "warn".to_string(),
-                        source: "Intendant".to_string(),
-                        content,
-                        turn: None,
-                    });
-                    if !managed_dashboard_command_interrupt_sent {
-                        managed_dashboard_command_interrupt_sent = true;
-                        if let Err(e) = interrupt_turn_bounded(agent).await {
-                            let content =
-                                format!("Managed Codex dashboard command interrupt failed: {}", e);
-                            slog(config.session_log, |l| l.warn(&content));
-                            config.bus.send(AppEvent::LogEntry {
-                                session_id: config.session_id.clone(),
-                                level: "warn".to_string(),
-                                source: "Intendant".to_string(),
-                                content,
-                                turn: None,
-                            });
-                        }
-                    }
-                    continue;
-                }
-                if event_is_primary && agent.supports_item_anchor_rewind() {
-                    if let Some(pressure) = managed_context_rewind_only_pressure {
-                        if !managed_context_rewind_only_tool_allowed(&tool_name, &preview) {
-                            if !item_id.is_empty() {
-                                managed_context_blocked_tool_items.insert(item_id.clone());
-                            }
-                            pending_backend_recovery.get_or_insert_with(|| ExternalBackendRecovery {
-                        message: format!(
-                            "managed Codex attempted normal tool '{}' while context pressure was rewind-only ({}/{})",
-                            tool_name, pressure.used_tokens, pressure.rewind_only_limit
-                        ),
-                        recovery_hint: None,
-                    });
-                            let content = format!(
-                        "Blocked {} tool '{}' while managed context is rewind-only ({}/{} tokens); only status and managed-context recovery tools are allowed until pressure drops.",
-                        agent.name(),
-                        external_tool_preview_text(&tool_name, &preview)
-                            .unwrap_or_else(|| tool_name.clone()),
-                        pressure.used_tokens,
-                        pressure.rewind_only_limit
-                    );
-                            slog(config.session_log, |l| l.warn(&content));
-                            config.bus.send(AppEvent::LogEntry {
-                                session_id: config.session_id.clone(),
-                                level: "warn".to_string(),
-                                source: "Intendant".to_string(),
-                                content,
-                                turn: None,
-                            });
-                            if !managed_context_pressure_interrupt_sent {
-                                managed_context_pressure_interrupt_sent = true;
-                                if let Err(e) = interrupt_turn_bounded(agent).await {
-                                    let content = format!(
-                                        "Managed-context tool-gate interrupt failed: {}",
-                                        e
-                                    );
-                                    slog(config.session_log, |l| l.warn(&content));
-                                    config.bus.send(AppEvent::LogEntry {
-                                        session_id: config.session_id.clone(),
-                                        level: "warn".to_string(),
-                                        source: "Intendant".to_string(),
-                                        content,
-                                        turn: None,
-                                    });
-                                }
-                            }
-                            continue;
-                        }
-                    }
-                }
-                if let Some(pressure) = managed_context_active_density_steer.filter(|_| {
-                    event_is_primary
-                        && agent.supports_item_anchor_rewind()
-                        && !managed_context_density_allowed_tool_items.contains(&item_id)
-                        && !managed_context_density_tool_allowed(&tool_name, &preview)
-                }) {
-                    managed_context_blocked_tool_items.insert(item_id.clone());
-                    let content = format!(
-                        "Blocked {} tool '{}' while managed context is in density watch ({}/{} tokens, threshold {}); ordinary tools already in flight may finish, but new broad ordinary tool starts are deferred until density maintenance or a no-rewind handoff.",
-                        agent.name(),
-                        external_tool_preview_text(&tool_name, &preview)
-                            .unwrap_or_else(|| tool_name.clone()),
-                        pressure.used_tokens,
-                        pressure.rewind_only_limit,
-                        pressure.recommended_rewind_limit
-                    );
-                    slog(config.session_log, |l| l.warn(&content));
-                    config.bus.send(AppEvent::LogEntry {
-                        session_id: config.session_id.clone(),
-                        level: "warn".to_string(),
-                        source: "Intendant".to_string(),
-                        content,
-                        turn: None,
-                    });
-                    if !interrupt_pending {
-                        interrupt_pending = true;
-                        interrupt_reason =
-                            MANAGED_CONTEXT_DENSITY_BLOCK_INTERRUPT_REASON.to_string();
-                        if let Err(e) = interrupt_turn_bounded(agent).await {
-                            let content = format!(
-                                "Managed-context density tool-gate interrupt failed: {}",
-                                e
-                            );
-                            slog(config.session_log, |l| l.warn(&content));
-                            config.bus.send(AppEvent::LogEntry {
-                                session_id: config.session_id.clone(),
-                                level: "warn".to_string(),
-                                source: "Intendant".to_string(),
-                                content,
-                                turn: None,
-                            });
-                        }
-                    }
-                    continue;
-                }
                 turns_in_round += 1;
-                if !item_id.is_empty() {
-                    active_tool_ids.insert(item_id.clone());
-                    tool_start_counter += 1;
-                    tool_start_seq.insert(item_id.clone(), tool_start_counter);
-                    pending_context_rewind_turn_stop.record_tool_started(&item_id);
-                }
                 let preview_text = external_tool_preview_text(&tool_name, &preview);
                 if let Some(preview_text) = preview_text.as_deref() {
                     if !item_id.is_empty() {
@@ -2080,22 +1602,12 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                         message_uuid,
                     });
                 }
-                emit_external_context_snapshot_if_changed(
-                    agent,
-                    config,
-                    external_context_snapshot_turn(stats),
-                    &mut context_snapshot_state,
-                )
-                .await;
             }
             external_agent::AgentEvent::ToolOutputDelta {
                 item_id,
                 text,
                 message_uuid,
             } => {
-                if managed_context_blocked_tool_items.contains(&item_id) {
-                    continue;
-                }
                 let stdout = text;
                 if let Some(stdout) = tool_output_limiter.filter(&item_id, stdout) {
                     emit_external_tool_output(
@@ -2112,12 +1624,6 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                 status,
                 message_uuid,
             } => {
-                if managed_context_blocked_tool_items.remove(&item_id) {
-                    continue;
-                }
-                active_tool_ids.remove(&item_id);
-                tool_start_seq.remove(&item_id);
-                pending_context_rewind_turn_stop.record_tool_completed(&item_id, &status);
                 if let Some(stdout) = tool_output_limiter.complete(&item_id) {
                     emit_external_tool_output(
                         config,
@@ -2177,13 +1683,6 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                 command,
                 category,
             } => {
-                emit_external_context_snapshot_if_changed(
-                    agent,
-                    config,
-                    external_context_snapshot_turn(stats),
-                    &mut context_snapshot_state,
-                )
-                .await;
                 let cat = match category {
                     external_agent::ApprovalCategory::CommandExecution => {
                         autonomy::ActionCategory::CommandExec
@@ -2366,13 +1865,6 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                 request_id,
                 questions,
             } => {
-                emit_external_context_snapshot_if_changed(
-                    agent,
-                    config,
-                    external_context_snapshot_turn(stats),
-                    &mut context_snapshot_state,
-                )
-                .await;
                 let preview = user_question_preview(&questions);
                 // A question is a request for *input*, not permission:
                 // autonomy policy, per-category rules, and a session-wide
@@ -2807,13 +2299,6 @@ pub(crate) async fn drain_external_agent_events_with_prefetched(
                 if let Some(ref msg) = message {
                     stats.last_response = Some(msg.clone());
                 }
-                emit_external_context_snapshot_if_changed(
-                    agent,
-                    config,
-                    external_context_snapshot_turn(stats),
-                    &mut context_snapshot_state,
-                )
-                .await;
                 if interrupt_pending {
                     let reason = if interrupt_reason == "user requested" {
                         message
@@ -3152,6 +2637,332 @@ pub(crate) fn codex_subagent_parent_threads_from_log(
         parents.insert(child.to_string(), parent.to_string());
     }
     parents
+}
+
+pub(crate) fn backend_recovery_outcome(
+    recovery: Option<ExternalBackendRecovery>,
+    fatal_round_error: Option<FatalRoundError>,
+    message: Option<String>,
+    turns_in_round: usize,
+    turn_had_started: bool,
+) -> DrainOutcome {
+    if let Some(recovery) = recovery {
+        return DrainOutcome::RecoveryRequired {
+            message: recovery.message,
+            recovery_hint: recovery.recovery_hint,
+            turns_in_round,
+        };
+    }
+    if let Some(fatal) = fatal_round_error {
+        if safeguards_flag_condition(&fatal.reason) {
+            return DrainOutcome::SafeguardsFlagged {
+                reason: fatal.reason,
+                turns_in_round,
+            };
+        }
+        if transient_service_condition(&fatal.reason) {
+            return DrainOutcome::TransientRoundDeath {
+                reason: fatal.reason,
+                turns_in_round,
+                turn_had_started,
+            };
+        }
+        if turns_in_round == 0 {
+            return DrainOutcome::TurnFailed {
+                reason: fatal.reason,
+                turns_in_round,
+            };
+        }
+    }
+    DrainOutcome::TurnCompleted {
+        message,
+        turns_in_round,
+    }
+}
+
+pub(crate) fn recovery_required_message(message: &str, recovery_hint: Option<&str>) -> String {
+    let mut out = format!("External agent recovery required after backend error: {message}");
+    if let Some(hint) = recovery_hint.filter(|hint| !hint.trim().is_empty()) {
+        out.push_str("\nRecovery: ");
+        out.push_str(hint.trim());
+    }
+    out
+}
+
+pub(crate) fn truncate_string(value: &mut String, max_chars: usize) {
+    if value.chars().count() <= max_chars {
+        return;
+    }
+    *value = value.chars().take(max_chars).collect::<String>();
+    value.push_str("...");
+}
+
+pub(crate) fn truncate_string_copy(value: &str, max_chars: usize) -> String {
+    let mut value = value.to_string();
+    truncate_string(&mut value, max_chars);
+    value
+}
+
+pub(crate) struct ExternalSideSessionState<'a> {
+    pub(crate) open_side_threads: &'a mut HashMap<String, String>,
+    pub(crate) side_rounds: &'a mut HashMap<String, usize>,
+    pub(crate) side_turn_revisions: &'a mut HashMap<String, UserTurnRevisionState>,
+}
+
+impl<'a> ExternalSideSessionState<'a> {
+    pub(crate) fn has_side_thread(&self, thread_id: &str) -> bool {
+        self.open_side_threads.contains_key(thread_id)
+    }
+
+    pub(crate) fn record_started(&mut self, parent_thread_id: String, child_thread_id: String) {
+        self.open_side_threads
+            .insert(child_thread_id.clone(), parent_thread_id);
+        self.side_rounds.entry(child_thread_id.clone()).or_insert(1);
+        self.side_turn_revisions
+            .entry(child_thread_id)
+            .or_insert_with(|| {
+                let mut state = UserTurnRevisionState::default();
+                state.record_next_turn();
+                state
+            });
+    }
+
+    pub(crate) fn record_closed(&mut self, child_thread_id: &str) {
+        self.open_side_threads.remove(child_thread_id);
+        self.side_rounds.remove(child_thread_id);
+        self.side_turn_revisions.remove(child_thread_id);
+    }
+}
+
+pub(crate) fn claim_active_side_turn_completion(
+    active_side_turns: &mut HashSet<String>,
+    session_id: Option<&str>,
+) -> bool {
+    session_id
+        .map(|session_id| active_side_turns.remove(session_id))
+        .unwrap_or(true)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn start_external_side_followup_turn(
+    agent: &mut Box<dyn external_agent::ExternalAgent>,
+    config: &DrainConfig<'_>,
+    side_sessions: &mut Option<&mut ExternalSideSessionState<'_>>,
+    active_side_turns: &mut HashSet<String>,
+    session_id: String,
+    text: String,
+    attachments: UserAttachments,
+    follow_up_id: Option<String>,
+    steer_id: Option<String>,
+) -> bool {
+    let side_turn = if let Some(state) = side_sessions.as_deref_mut() {
+        if state.has_side_thread(&session_id) {
+            let side_round = state.side_rounds.entry(session_id.clone()).or_insert(0);
+            *side_round += 1;
+            let (side_user_turn_index, user_turn_revision) = state
+                .side_turn_revisions
+                .entry(session_id.clone())
+                .or_default()
+                .record_next_turn();
+            Some((*side_round, side_user_turn_index, user_turn_revision))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let Some((side_round, side_user_turn_index, user_turn_revision)) = side_turn else {
+        return false;
+    };
+
+    emit_user_message_log(
+        config.bus,
+        config.session_log,
+        Some(&session_id),
+        Some(side_user_turn_index),
+        Some(user_turn_revision),
+        None,
+        &[],
+        &text,
+    );
+    let merged = drain_steer_queue_as_followup(
+        config.context_injection,
+        &text,
+        config.bus,
+        Some(&session_id),
+        None,
+    )
+    .unwrap_or_else(|| text.clone());
+    let side_thread = external_agent::AgentThread {
+        thread_id: session_id.clone(),
+    };
+    emit_external_turn_status(
+        config.bus,
+        &config.autonomy,
+        Some(&session_id),
+        side_round,
+        "thinking",
+        format!("{} side turn in progress", agent.name()),
+    )
+    .await;
+    let send_result = if attachments.is_empty() {
+        agent.send_message(&side_thread, &merged).await
+    } else {
+        agent
+            .send_message_with_attachments(&side_thread, &merged, &attachments.items)
+            .await
+    };
+    if let Err(e) = send_result {
+        emit_follow_up_status(
+            config.bus,
+            Some(&session_id),
+            &follow_up_id,
+            Some(&text),
+            "failed",
+            Some("failed to send side follow-up"),
+        );
+        config.bus.send(AppEvent::LoopError(format!(
+            "Failed to send side follow-up: {}",
+            e
+        )));
+        return true;
+    }
+    emit_follow_up_status(
+        config.bus,
+        Some(&session_id),
+        &follow_up_id,
+        Some(&text),
+        "delivered",
+        None,
+    );
+    if let Some(id) = steer_id {
+        config.bus.send(AppEvent::SteerDelivered {
+            session_id: Some(session_id.clone()),
+            id,
+            mid_turn: false,
+        });
+    }
+    active_side_turns.insert(session_id);
+    true
+}
+
+pub(crate) async fn start_external_primary_steer_followup_turn(
+    agent: &mut Box<dyn external_agent::ExternalAgent>,
+    config: &DrainConfig<'_>,
+    primary_turn_revisions: Option<&mut UserTurnRevisionState>,
+    session_id: String,
+    text: String,
+    steer_id: String,
+    reason: String,
+) -> Result<(), CallerError> {
+    let thread = external_agent::AgentThread {
+        thread_id: session_id.clone(),
+    };
+    let send_result = agent.send_message(&thread, &text).await;
+    match send_result {
+        Ok(()) => {
+            let turn = primary_turn_revisions.map(|state| state.record_next_turn());
+            emit_user_message_log(
+                config.bus,
+                config.session_log,
+                Some(&session_id),
+                turn.map(|(user_turn_index, _)| user_turn_index),
+                turn.map(|(_, user_turn_revision)| user_turn_revision),
+                None,
+                &[],
+                &text,
+            );
+            slog(config.session_log, |l| l.info(&reason));
+            config.bus.send(AppEvent::SteerQueued {
+                session_id: Some(session_id.clone()),
+                id: steer_id.clone(),
+                reason,
+            });
+            config.bus.send(AppEvent::SteerDelivered {
+                session_id: Some(session_id),
+                id: steer_id,
+                mid_turn: false,
+            });
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+pub(crate) fn scoped_event_targets_config(
+    thread_id: &Option<String>,
+    session_id: &Option<String>,
+    alias_session_id: &Option<String>,
+) -> bool {
+    match thread_id {
+        Some(thread_id) => {
+            session_id.as_deref() == Some(thread_id.as_str())
+                || alias_session_id.as_deref() == Some(thread_id.as_str())
+        }
+        None => true,
+    }
+}
+
+pub(crate) fn emit_child_turn_complete(
+    config: &DrainConfig<'_>,
+    conversation_kind: &str,
+    message: Option<String>,
+) {
+    emit_child_turn_complete_for_session_with_source(
+        config.bus,
+        config.session_id.clone(),
+        conversation_kind,
+        message,
+        &external_agent_log_source(config.agent_source.as_deref()),
+    );
+}
+
+pub(crate) fn emit_child_turn_complete_for_session(
+    bus: &EventBus,
+    session_id: Option<String>,
+    conversation_kind: &str,
+    message: Option<String>,
+) {
+    emit_child_turn_complete_for_session_with_source(
+        bus,
+        session_id,
+        conversation_kind,
+        message,
+        "Codex",
+    );
+}
+
+fn emit_child_turn_complete_for_session_with_source(
+    bus: &EventBus,
+    session_id: Option<String>,
+    conversation_kind: &str,
+    message: Option<String>,
+    source: &str,
+) {
+    let done_message = message.clone();
+    if let Some(message) = message {
+        bus.send(AppEvent::LogEntry {
+            session_id: session_id.clone(),
+            level: "info".to_string(),
+            source: source.to_string(),
+            content: message,
+            turn: None,
+        });
+    }
+    bus.send(AppEvent::LogEntry {
+        session_id: session_id.clone(),
+        level: "info".to_string(),
+        source: source.to_string(),
+        content: format!(
+            "Round complete: {} conversation ready for follow-up",
+            conversation_kind
+        ),
+        turn: None,
+    });
+    bus.send(AppEvent::DoneSignal {
+        session_id,
+        message: done_message,
+    });
 }
 
 #[cfg(test)]

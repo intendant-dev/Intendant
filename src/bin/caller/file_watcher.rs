@@ -449,25 +449,7 @@ fn is_binary(data: &[u8]) -> bool {
     data[..check_len].contains(&0)
 }
 
-pub(crate) fn sha256_hash(data: &[u8]) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update(data);
-    let result = hasher.finalize();
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&result);
-    out
-}
-
-/// Lowercase hex encoding of a 32-byte sha256.
-pub(crate) fn hex_encode(bytes: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(64);
-    for b in bytes {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    s
-}
+pub(crate) use intendant_core::fs_util::{hex_encode, sha256_hash};
 
 pub(crate) fn rel_path_key(rel_path: &Path) -> String {
     rel_path
@@ -643,70 +625,7 @@ fn compute_files_changed(
     changed
 }
 
-/// Create a uniquely named staging file inside `dest_dir`, std-only.
-/// NEVER the `tempfile` crate on this seam: its Windows `keep()`/
-/// `persist()` call `SetFileAttributesW`/`MoveFileExW` with the RAW path
-/// (no `\\?\` long-path conversion) and fail `ERROR_PATH_NOT_FOUND` the
-/// moment a path reaches `MAX_PATH` (260) — proven live by the
-/// protocol-watch store, whose staging spellings sat at exactly 260 on
-/// both CI and the fleet rig while every std operation on the same paths
-/// succeeded (std converts on every call). Created 0600 on Unix
-/// (owner-only from the first byte, per the hygiene convention).
-pub(crate) fn stage_in(dest_dir: &Path) -> io::Result<(std::fs::File, PathBuf)> {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    loop {
-        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let candidate = dest_dir.join(format!(".iw-{}-{n:x}.tmp", std::process::id()));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        match options.open(&candidate) {
-            Ok(file) => return Ok((file, candidate)),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(err),
-        }
-    }
-}
-
-/// Atomically move a staged file (from [`stage_in`] or an equivalent
-/// closed-handle temp) onto `dest_path`: same-filesystem rename, or a
-/// re-stage + rename in the destination directory when the stage lives on
-/// another filesystem. The staged file is consumed on success and removed
-/// on failure. std-only for the same `MAX_PATH` reason as [`stage_in`].
-pub(crate) fn persist_staged(temp_path: &Path, dest_path: &Path) -> io::Result<()> {
-    match std::fs::rename(temp_path, dest_path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {
-            let result = (|| {
-                let dest_dir = path_parent_or_cwd(dest_path);
-                let mut source = std::fs::File::open(temp_path)?;
-                let (mut dest_file, dest_temp_path) = stage_in(dest_dir)?;
-                let copied =
-                    io::copy(&mut source, &mut dest_file).and_then(|_| dest_file.sync_all());
-                drop(dest_file);
-                match copied {
-                    Ok(()) => std::fs::rename(&dest_temp_path, dest_path).inspect_err(|_| {
-                        let _ = std::fs::remove_file(&dest_temp_path);
-                    }),
-                    Err(err) => {
-                        let _ = std::fs::remove_file(&dest_temp_path);
-                        Err(err)
-                    }
-                }
-            })();
-            let _ = std::fs::remove_file(temp_path);
-            result
-        }
-        Err(err) => {
-            let _ = std::fs::remove_file(temp_path);
-            Err(err)
-        }
-    }
-}
+pub(crate) use intendant_core::fs_util::{atomic_write, persist_staged, stage_in};
 
 /// Persist a crate-made `NamedTempFile` via [`persist_staged`], bypassing
 /// the crate's raw-path Windows `keep()` (see [`stage_in`]): the handle is
@@ -725,36 +644,6 @@ pub(crate) fn persist_tempfile(
     let path = temp_path.to_path_buf();
     std::mem::forget(temp_path);
     persist_staged(&path, dest_path)
-}
-
-fn path_parent_or_cwd(path: &Path) -> &Path {
-    path.parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-}
-
-/// Write `content` to `path` through a unique tempfile in the destination
-/// directory, sync it, then atomically replace the destination.
-pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> io::Result<()> {
-    // Stage + path context on every error: a bare `NotFound` from a
-    // five-stage helper is undiagnosable from CI logs (proven by the
-    // Windows protocol-watch triage, where the failing stage could not
-    // be told apart from the failing path).
-    let stage = |name: &'static str| {
-        let path = path.to_path_buf();
-        move |e: io::Error| io::Error::new(e.kind(), format!("{name} for {}: {e}", path.display()))
-    };
-    let parent = path_parent_or_cwd(path);
-    std::fs::create_dir_all(parent).map_err(stage("create parent dir"))?;
-    let (mut file, temp_path) = stage_in(parent).map_err(stage("create temp file"))?;
-    let written = file.write_all(content).and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(err) = written {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(stage("write temp file")(err));
-    }
-    persist_staged(&temp_path, path).map_err(stage("persist temp file"))?;
-    Ok(())
 }
 
 /// Format tag stamped into `history.json` since it became a slim index

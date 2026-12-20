@@ -1660,13 +1660,23 @@ fn compact_context_snapshot_raw_for_outbound(
         .filter(|value| !value.is_empty())
         .unwrap_or("live");
     let request_index = request_index.unwrap_or(0);
-    let mut compact = crate::external_agent::codex::codex_context_archive_summary(
-        raw,
-        &raw_bytes,
-        request_id,
-        request_index,
-        format,
-    );
+    let mut compact = serde_json::json!({
+        "_intendant_context": {
+            "archive_mode": "summary",
+            "raw_archived": false,
+            "raw_bytes": raw_bytes.len(),
+            "request_id": request_id,
+            "request_index": request_index,
+            "format": format,
+        },
+        "summary": {
+            "kind": "compact_context_snapshot",
+            "raw_bytes": raw_bytes.len(),
+            "part_count": 0,
+            "exact_replay_available": false,
+        },
+        "summary_parts": [],
+    });
     mark_context_snapshot_exact_available(&mut compact);
     compact
 }

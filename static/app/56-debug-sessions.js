@@ -432,10 +432,6 @@ function applyLoadedSessions(sessions, aggEl, hostId = currentSessionsHostId()) 
     cacheSessionWindowMetadata(sessions);
   }
   if (!isActiveView) return;
-  if (activeActivitySubtab === 'managed') {
-    renderManagedContextSessionSelect();
-    renderManagedContextPane();
-  }
   scheduleSessionsListRender();
 }
 

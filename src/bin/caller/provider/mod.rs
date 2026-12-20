@@ -341,8 +341,7 @@ fn chatgpt_native_cu_error() -> CallerError {
 /// CredentialsManage-gated), the key-status endpoint, the `fueled`
 /// aggregate, and the per-session project `.env` overlay all derive from
 /// it.
-pub const PROVIDER_KEY_ENV_VARS: &[&str] =
-    &["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"];
+pub use intendant_core::fs_util::PROVIDER_KEY_ENV_VARS;
 
 /// Where the startup `.env` search actually looked, recorded once by
 /// `main()`. Under a daemon, the CLI-era "your project root" reads as the

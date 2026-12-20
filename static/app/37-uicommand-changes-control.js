@@ -85,7 +85,6 @@ function processCommands(cmds) {
         }
         updateTickerFromUsage(c);
         renderForegroundSessionUsage();
-        scheduleManagedContextRefresh(700);
         stationScheduleUpdate();
         break;
       case 'add_display':
@@ -97,9 +96,7 @@ function processCommands(cmds) {
       case 'delete_recording': deleteRecordingStream(c.stream_name); break;
       case 'recording_error': /* logged via add_log_entry */ break;
       case 'session_started':
-        if (!c.replayed) managedContextSessionManuallySelected = false;
         onSessionStarted(c.session_id, c.task, { replayed: !!c.replayed });
-        scheduleManagedContextRefresh(400);
         stationScheduleUpdate();
         break;
       case 'session_relationship':
@@ -172,7 +169,6 @@ function processCommands(cmds) {
         break;
       case 'codex_thread_action_result':
         handleCodexThreadActionResult(c);
-        scheduleManagedContextRefresh(700);
         break;
       case 'session_rename_result':
         handleSessionRenameResult(c);
@@ -2972,3 +2968,1253 @@ if (document.readyState === 'loading') {
 } else {
   wireControlPaneListeners();
 }
+
+// ── Shared session cache, diff renderer, and session-window helpers ──
+let sessionsLoaded = false;
+let _cachedSessions = [];
+let sessionsMetadataRefreshTimer = null;
+
+function formatContextTimestamp(ts) {
+  if (!ts) return '--';
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime())) return String(ts);
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+const DIFF_LANGUAGE_EXTENSIONS = {
+  js: 'javascript',
+  jsx: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  ts: 'typescript',
+  tsx: 'typescript',
+  rs: 'rust',
+  py: 'python',
+  rb: 'ruby',
+  go: 'go',
+  java: 'java',
+  c: 'c',
+  h: 'c',
+  cc: 'cpp',
+  cpp: 'cpp',
+  cxx: 'cpp',
+  hpp: 'cpp',
+  cs: 'csharp',
+  swift: 'swift',
+  kt: 'kotlin',
+  kts: 'kotlin',
+  php: 'php',
+  sh: 'shell',
+  bash: 'shell',
+  zsh: 'shell',
+  fish: 'shell',
+  ps1: 'shell',
+  json: 'json',
+  jsonl: 'json',
+  toml: 'toml',
+  yaml: 'yaml',
+  yml: 'yaml',
+  md: 'markdown',
+  markdown: 'markdown',
+  css: 'css',
+  scss: 'css',
+  sass: 'css',
+  html: 'html',
+  htm: 'html',
+  xml: 'xml',
+  sql: 'sql',
+};
+
+const DIFF_LANGUAGE_LABELS = {
+  javascript: 'JS',
+  typescript: 'TS',
+  rust: 'Rust',
+  python: 'Python',
+  ruby: 'Ruby',
+  go: 'Go',
+  java: 'Java',
+  c: 'C',
+  cpp: 'C++',
+  csharp: 'C#',
+  swift: 'Swift',
+  kotlin: 'Kotlin',
+  php: 'PHP',
+  shell: 'Shell',
+  json: 'JSON',
+  toml: 'TOML',
+  yaml: 'YAML',
+  markdown: 'Markdown',
+  css: 'CSS',
+  html: 'HTML',
+  xml: 'XML',
+  sql: 'SQL',
+};
+
+const DIFF_COMMON_KEYWORDS = new Set([
+  'as', 'async', 'await', 'break', 'case', 'catch', 'class', 'const',
+  'continue', 'default', 'defer', 'delete', 'do', 'else', 'enum', 'export',
+  'extends', 'false', 'finally', 'for', 'from', 'func', 'function', 'if',
+  'import', 'in', 'interface', 'let', 'match', 'mod', 'mut', 'new', 'nil',
+  'null', 'pub', 'return', 'self', 'static', 'struct', 'switch', 'this',
+  'throw', 'trait', 'true', 'try', 'type', 'undefined', 'use', 'var', 'where',
+  'while',
+]);
+
+function detectDiffLanguage(path) {
+  const clean = String(path || '').split('?')[0].split('#')[0].toLowerCase();
+  const base = clean.split(/[\\/]/).pop() || '';
+  if (base === 'makefile' || base === 'dockerfile') return 'shell';
+  if (base === 'cargo.toml') return 'toml';
+  if (base === 'package.json' || base === 'tsconfig.json') return 'json';
+  const m = base.match(/\.([a-z0-9]+)$/);
+  return m ? (DIFF_LANGUAGE_EXTENSIONS[m[1]] || '') : '';
+}
+
+function diffLanguageLabel(language) {
+  return DIFF_LANGUAGE_LABELS[language] || '';
+}
+
+function spanSyntax(cls, value) {
+  return `<span class="${cls}">${escapeHtml(value)}</span>`;
+}
+
+function highlightMarkdownFragment(src) {
+  let html = escapeHtml(src);
+  html = html.replace(/^(\s{0,3}#{1,6})(\s.*)?$/, '<span class="syntax-md-heading">$1</span>$2');
+  html = html.replace(/^(\s*(?:[-*+]|\d+\.|&gt;))(\s+)/, '<span class="syntax-md-marker">$1</span>$2');
+  html = html.replace(/(`[^`]+`)/g, '<span class="syntax-md-code">$1</span>');
+  html = html.replace(/(\*\*[^*]+\*\*)/g, '<span class="syntax-keyword">$1</span>');
+  return html;
+}
+
+function highlightJsonLikeFragment(src) {
+  let html = escapeHtml(src);
+  html = html.replace(/(&quot;(?:\\.|[^&])*?&quot;)(\s*:)/g, '<span class="output-json-key">$1</span>$2');
+  html = html.replace(/(:\s*)(&quot;(?:\\.|[^&])*?&quot;)/g, '$1<span class="syntax-string">$2</span>');
+  html = html.replace(/\b(true|false|null)\b/g, '<span class="syntax-keyword">$1</span>');
+  html = html.replace(/\b(-?\d+(?:\.\d+)?)\b/g, '<span class="syntax-number">$1</span>');
+  return html;
+}
+
+function highlightProgrammingFragment(src, language) {
+  let html = '';
+  let i = 0;
+  const hashComment = ['python', 'ruby', 'shell', 'toml', 'yaml'].includes(language);
+  const sqlComment = language === 'sql';
+
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1] || '';
+
+    if (hashComment && ch === '#') {
+      html += spanSyntax('syntax-comment', src.slice(i));
+      break;
+    }
+    if (sqlComment && ch === '-' && next === '-') {
+      html += spanSyntax('syntax-comment', src.slice(i));
+      break;
+    }
+    if (ch === '/' && next === '/') {
+      html += spanSyntax('syntax-comment', src.slice(i));
+      break;
+    }
+    if (ch === '/' && next === '*') {
+      const end = src.indexOf('*/', i + 2);
+      const stop = end === -1 ? src.length : end + 2;
+      html += spanSyntax('syntax-comment', src.slice(i, stop));
+      i = stop;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const quote = ch;
+      let j = i + 1;
+      while (j < src.length) {
+        if (src[j] === '\\') { j += 2; continue; }
+        if (src[j] === quote) { j++; break; }
+        j++;
+      }
+      html += spanSyntax('syntax-string', src.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (/[0-9]/.test(ch) && (i === 0 || !/[A-Za-z0-9_]/.test(src[i - 1] || ''))) {
+      let j = i + 1;
+      while (j < src.length && /[A-Za-z0-9_.]/.test(src[j])) j++;
+      html += spanSyntax('syntax-number', src.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let j = i + 1;
+      while (j < src.length && /[A-Za-z0-9_$]/.test(src[j])) j++;
+      const token = src.slice(i, j);
+      const rest = src.slice(j).trimStart();
+      if (DIFF_COMMON_KEYWORDS.has(token)) {
+        html += spanSyntax('syntax-keyword', token);
+      } else if (/^[A-Z][A-Za-z0-9_$]*$/.test(token)) {
+        html += spanSyntax('syntax-type', token);
+      } else if (rest.startsWith('(')) {
+        html += spanSyntax('syntax-fn', token);
+      } else {
+        html += escapeHtml(token);
+      }
+      i = j;
+      continue;
+    }
+    if ('{}[]().,;:'.includes(ch)) {
+      html += spanSyntax('syntax-punct', ch);
+    } else {
+      html += escapeHtml(ch);
+    }
+    i++;
+  }
+  return html;
+}
+
+function highlightDiffCodeFragment(src, language) {
+  if (!language) return escapeHtml(src);
+  if (language === 'markdown') return highlightMarkdownFragment(src);
+  if (language === 'json') return highlightJsonLikeFragment(src);
+  return highlightProgrammingFragment(src, language);
+}
+
+function renderDiffLineCode(line, cls, language) {
+  if (!language || cls.includes('diff-line-file') || cls.includes('diff-line-hunk')) {
+    return escapeHtml(line);
+  }
+  if (line.startsWith('+') || line.startsWith('-') || line.startsWith(' ')) {
+    return escapeHtml(line[0]) + highlightDiffCodeFragment(line.slice(1), language);
+  }
+  return highlightDiffCodeFragment(line, language);
+}
+
+function renderDiffLines(diffText, path = '') {
+  if (!diffText) return '<span class="changes-empty">No changes</span>';
+  let oldLine = null;
+  let newLine = null;
+  const language = detectDiffLanguage(path);
+  const lines = diffText.endsWith('\n') ? diffText.slice(0, -1).split('\n') : diffText.split('\n');
+  return lines.map(line => {
+    let cls = 'diff-line diff-line-ctx';
+    let oldNo = '';
+    let newNo = '';
+
+    if (line.startsWith('@@')) {
+      cls = 'diff-line diff-line-hunk';
+      const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (m) {
+        oldLine = Number(m[1]);
+        newLine = Number(m[2]);
+      }
+    } else if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff --git')) {
+      cls = 'diff-line diff-line-file';
+    } else if (line.startsWith('+')) {
+      cls = 'diff-line diff-line-add';
+      if (newLine !== null) newNo = String(newLine++);
+    } else if (line.startsWith('-')) {
+      cls = 'diff-line diff-line-del';
+      if (oldLine !== null) oldNo = String(oldLine++);
+    } else {
+      if (oldLine !== null) oldNo = String(oldLine++);
+      if (newLine !== null) newNo = String(newLine++);
+    }
+
+    return `<span class="${cls}"><span class="diff-old">${oldNo}</span><span class="diff-new">${newNo}</span><span class="diff-code">${renderDiffLineCode(line, cls, language)}</span></span>`;
+  }).join('');
+}
+
+function normalizeDiffPath(raw) {
+  const path = String(raw || '').split('\t')[0].trim();
+  if (!path || path === '/dev/null') return '';
+  return path
+    .replace(/^"|"$/g, '')
+    .replace(/^(a|b)\//, '');
+}
+
+function parseDiffMetadataLine(line) {
+  const m = String(line || '').match(/^# intendant-(project-root|cwd):\s*(.*)$/);
+  if (!m) return null;
+  const key = m[1] === 'project-root' ? 'projectRoot' : 'cwd';
+  return { key, value: m[2].trim() };
+}
+
+function parseDiffGitLine(line) {
+  const match = String(line || '').match(/^diff --git\s+(.+?)\s+(.+)$/);
+  if (!match) return { oldPath: '', newPath: '' };
+  return {
+    oldPath: normalizeDiffPath(match[1]),
+    newPath: normalizeDiffPath(match[2]),
+  };
+}
+
+function createParsedDiffFile(oldPath = '', newPath = '') {
+  return {
+    oldPath,
+    newPath,
+    path: newPath || oldPath || 'diff',
+    lines: [],
+    added: 0,
+    removed: 0,
+    seenOldHeader: false,
+    seenNewHeader: false,
+  };
+}
+
+function parseUnifiedDiff(diffText) {
+  const text = String(diffText || '');
+  const files = [];
+  const metadata = {};
+  let current = null;
+  const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n');
+  const pushFile = (oldPath = '', newPath = '') => {
+    current = createParsedDiffFile(oldPath, newPath);
+    files.push(current);
+    return current;
+  };
+  const ensureFile = () => current || pushFile();
+
+  for (const line of lines) {
+    const meta = parseDiffMetadataLine(line);
+    if (meta) {
+      metadata[meta.key] = meta.value;
+      continue;
+    }
+    if (line.startsWith('diff --git ')) {
+      const parsed = parseDiffGitLine(line);
+      pushFile(parsed.oldPath, parsed.newPath).lines.push(line);
+      continue;
+    }
+    if (line.startsWith('--- ')) {
+      if (!current || current.seenOldHeader || current.lines.some(l => l.startsWith('@@'))) {
+        pushFile();
+      }
+      current.oldPath = normalizeDiffPath(line.slice(4));
+      current.path = current.newPath || current.oldPath || current.path;
+      current.seenOldHeader = true;
+      current.lines.push(line);
+      continue;
+    }
+    if (line.startsWith('+++ ')) {
+      ensureFile();
+      current.newPath = normalizeDiffPath(line.slice(4));
+      current.path = current.newPath || current.oldPath || current.path;
+      current.seenNewHeader = true;
+      current.lines.push(line);
+      continue;
+    }
+
+    ensureFile().lines.push(line);
+    if (line.startsWith('+')) current.added += 1;
+    else if (line.startsWith('-')) current.removed += 1;
+  }
+
+  const visibleFiles = files.filter(file => file.lines.length > 0);
+  const totalAdded = visibleFiles.reduce((sum, file) => sum + file.added, 0);
+  const totalRemoved = visibleFiles.reduce((sum, file) => sum + file.removed, 0);
+  return {
+    files: visibleFiles,
+    added: totalAdded,
+    removed: totalRemoved,
+    projectRoot: metadata.projectRoot || '',
+    cwd: metadata.cwd || '',
+  };
+}
+
+function diffLogContent(c) {
+  const content = String(c?.content || '');
+  const source = String(c?.source || '').toLowerCase();
+  if (source === 'diff') return content;
+  if (!content.startsWith('External agent diff')) return content;
+  const firstLineEnd = content.indexOf('\n');
+  return firstLineEnd >= 0 ? content.slice(firstLineEnd + 1) : '';
+}
+
+function isDiffLog(c) {
+  const content = String(c?.content || '');
+  const source = String(c?.source || '').toLowerCase();
+  if (source === 'diff') return true;
+  if (!content.startsWith('External agent diff')) return false;
+  const diffText = diffLogContent(c);
+  return /(^|\n)(diff --git |--- |\+\+\+ |@@ )/.test(diffText);
+}
+
+function diffLogSummaryHtml(parsed) {
+  const files = parsed.files || [];
+  const fileCount = files.length;
+  const displayFileCount = fileCount || 1;
+  const fileLabel = `${displayFileCount} file${displayFileCount === 1 ? '' : 's'}`;
+  const paths = files
+    .map(file => file.path)
+    .filter(Boolean);
+  const pathText = paths.length > 3
+    ? `${paths.slice(0, 3).join(', ')} +${paths.length - 3} more`
+    : paths.join(', ');
+  const stats = `<span class="diff-log-summary-add">+${parsed.added || 0}</span> <span class="diff-log-summary-del">-${parsed.removed || 0}</span>`;
+  return `<span class="status-dot"></span><span class="diff-log-summary-main">diff &middot; ${escapeHtml(fileLabel)} &middot; ${stats}</span>`
+    + (pathText ? `<span class="diff-log-summary-paths" title="${escapeHtml(paths.join(', '))}">${escapeHtml(pathText)}</span>` : '');
+}
+
+function isAbsolutePath(path) {
+  const value = String(path || '');
+  return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value);
+}
+
+function joinPathForDisplay(root, path) {
+  const base = String(root || '').replace(/[\\/]+$/, '');
+  const rel = String(path || '').replace(/^[\\/]+/, '');
+  if (!base || !rel) return '';
+  const sep = /^[A-Za-z]:[\\/]/.test(base) ? '\\' : '/';
+  return `${base}${sep}${rel}`;
+}
+
+function projectRootForDiff(parsed, options = {}) {
+  if (parsed?.projectRoot) return parsed.projectRoot;
+  if (options.projectRoot) return options.projectRoot;
+  const sid = String(options.sessionId || '').trim();
+  if (sid) {
+    const meta = sessionMetadataById.get(sid) || {};
+    if (meta.projectRoot) return meta.projectRoot;
+    if (meta.cwd) return meta.cwd;
+  }
+  return '';
+}
+
+function absolutePathForDiffFile(file, parsed, options = {}) {
+  const path = file.path || file.newPath || file.oldPath || '';
+  if (!path) return '';
+  if (isAbsolutePath(path)) return path;
+  const root = projectRootForDiff(parsed, options);
+  return root ? joinPathForDisplay(root, path) : '';
+}
+
+function diffFileHeaderInfo(file) {
+  const lines = file.lines || [];
+  const renameFrom = lines.find(line => line.startsWith('rename from '))?.slice('rename from '.length).trim() || '';
+  const renameTo = lines.find(line => line.startsWith('rename to '))?.slice('rename to '.length).trim() || '';
+  const hasNewFileMode = lines.some(line => line.startsWith('new file mode '));
+  const hasDeletedFileMode = lines.some(line => line.startsWith('deleted file mode '));
+  let status = 'modified';
+  if (renameFrom || renameTo) {
+    status = 'renamed';
+  } else if (hasNewFileMode || (!file.oldPath && !!file.newPath)) {
+    status = 'new';
+  } else if (hasDeletedFileMode || (!!file.oldPath && !file.newPath)) {
+    status = 'deleted';
+  }
+  return { status, renameFrom, renameTo };
+}
+
+function diffStatusLabel(status) {
+  return {
+    new: 'new file',
+    deleted: 'deleted',
+    renamed: 'renamed',
+    modified: 'modified',
+  }[status] || 'modified';
+}
+
+function isUnifiedDiffFileHeaderLine(line) {
+  return line.startsWith('diff --git ')
+    || line.startsWith('index ')
+    || line.startsWith('new file mode ')
+    || line.startsWith('deleted file mode ')
+    || line.startsWith('old mode ')
+    || line.startsWith('new mode ')
+    || line.startsWith('similarity index ')
+    || line.startsWith('dissimilarity index ')
+    || line.startsWith('rename from ')
+    || line.startsWith('rename to ')
+    || line.startsWith('copy from ')
+    || line.startsWith('copy to ')
+    || line.startsWith('--- ')
+    || line.startsWith('+++ ');
+}
+
+function renderDiffLogLines(file) {
+  const visibleLines = (file.lines || []).filter(line => !isUnifiedDiffFileHeaderLine(line));
+  return renderDiffLines(visibleLines.join('\n'), file.path || file.newPath || file.oldPath || '');
+}
+
+function appendDiffBadge(container, text, className = '') {
+  if (!text) return;
+  const badge = document.createElement('span');
+  badge.className = `diff-log-file-badge${className ? ` ${className}` : ''}`;
+  badge.textContent = text;
+  container.appendChild(badge);
+}
+
+function absolutePathForDiffPath(path, parsed, options = {}) {
+  const value = String(path || '').trim();
+  if (!value) return '';
+  if (isAbsolutePath(value)) return value;
+  const root = projectRootForDiff(parsed, options);
+  return root ? joinPathForDisplay(root, value) : value;
+}
+
+function renderDiffLogBody(body, parsed, options = {}) {
+  body.innerHTML = '';
+  const files = parsed.files && parsed.files.length ? parsed.files : [createParsedDiffFile('', '')];
+  for (const file of files) {
+    const fileEl = document.createElement('div');
+    fileEl.className = 'diff-log-file';
+
+    const header = document.createElement('div');
+    header.className = 'diff-log-file-header';
+    const pathWrap = document.createElement('span');
+    pathWrap.className = 'diff-log-file-path-wrap';
+    const mainRow = document.createElement('span');
+    mainRow.className = 'diff-log-file-main-row';
+    const path = document.createElement('span');
+    path.className = 'diff-log-file-path';
+    const absolutePath = absolutePathForDiffFile(file, parsed, options);
+    path.textContent = absolutePath || file.path || 'diff';
+    path.title = absolutePath || [file.oldPath, file.newPath].filter(Boolean).join(' -> ') || file.path || 'diff';
+    mainRow.appendChild(path);
+
+    const badges = document.createElement('span');
+    badges.className = 'diff-log-file-badges';
+    const language = detectDiffLanguage(file.path || file.newPath || file.oldPath || '');
+    const languageLabel = diffLanguageLabel(language);
+    const headerInfo = diffFileHeaderInfo(file);
+    appendDiffBadge(badges, languageLabel, 'lang');
+    appendDiffBadge(badges, diffStatusLabel(headerInfo.status), `status ${headerInfo.status}`);
+    appendDiffBadge(badges, `+${file.added || 0}`, 'add');
+    appendDiffBadge(badges, `-${file.removed || 0}`, 'del');
+    mainRow.appendChild(badges);
+    pathWrap.appendChild(mainRow);
+
+    if (headerInfo.status === 'renamed' && headerInfo.renameFrom) {
+      const detailRow = document.createElement('span');
+      detailRow.className = 'diff-log-file-detail-row';
+      const label = document.createElement('span');
+      label.className = 'diff-log-file-detail-label';
+      label.textContent = 'Renamed from';
+      const oldPath = document.createElement('span');
+      oldPath.className = 'diff-log-file-abs-path';
+      const oldAbsolutePath = absolutePathForDiffPath(headerInfo.renameFrom, parsed, options);
+      oldPath.textContent = oldAbsolutePath;
+      oldPath.title = oldAbsolutePath;
+      detailRow.appendChild(label);
+      detailRow.appendChild(oldPath);
+      pathWrap.appendChild(detailRow);
+    }
+
+    header.appendChild(pathWrap);
+    fileEl.appendChild(header);
+
+    const lines = document.createElement('pre');
+    lines.className = 'diff-log-lines';
+    lines.innerHTML = renderDiffLogLines(file);
+    fileEl.appendChild(lines);
+    body.appendChild(fileEl);
+  }
+}
+
+function resetSessionWindowLog(win) {
+  if (!win || !win.log) return;
+  win.logHistory = [];
+  win.renderStart = 0;
+  win.renderEnd = 0;
+  if (typeof renderSessionWindowLogPlaceholder === 'function') {
+    renderSessionWindowLogPlaceholder(win);
+  } else {
+    win.log.innerHTML = '<div class="session-window-empty">Waiting for events...</div>';
+  }
+  win.followOutput = true;
+  updateSessionWindowJumpButton(win);
+  scheduleSessionWindowGridFit();
+}
+
+function resetSessionWindowsForReplay(entries) {
+  const ids = new Set();
+  for (const entry of entries || []) {
+    const sid = entry && entry.session_id;
+    if (sid) ids.add(sessionWindowTargetForLogSession(sid));
+  }
+  for (const sid of ids) {
+    const win = sessionWindows.get(sid);
+    if (win) resetSessionWindowLog(win);
+  }
+}
+
+function clearLogs(options = {}) {
+  const clearSessionWindows = options.clearSessionWindows !== false;
+  clearMainLogContainers();
+  logEntryCount = 0;
+  updateLogEmptyState();
+  activeCommandOutputGroups.clear();
+  commandOutputGroups.clear();
+  // The main feed's reasoning-dedupe registry tracks what the feed SHOWS
+  // — emptied feed, emptied registry (41b-reasoning-log.js), or a
+  // reconnect replay's rows would be skipped as already-rendered.
+  resetLiveFeedReasoningDedupe();
+  if (clearSessionWindows) {
+    for (const win of sessionWindows.values()) {
+      resetSessionWindowLog(win);
+    }
+  }
+}
+
+function renderTurnSeparator(turn) {
+  finalizeActiveCommandOutputGroup();
+  const stream = currentMainLogContainer();
+  if (!stream) return;
+  const sep = document.createElement('div');
+  sep.className = 'log-turn-sep';
+  sep.textContent = '\u2500\u2500 Turn ' + turn + ' \u2500\u2500';
+  stream.appendChild(sep);
+}
+
+// Stores base64 image data keyed by DOM element — lazy-loaded on expand
+const _logImageStore = new WeakMap();
+const _deferredCommandOutputStore = new WeakMap();
+const _lazyCommandOutputStore = new WeakMap();
+const _wiredCollapsibleLogEntries = new WeakSet();
+const _wiredCommandOutputLogEntries = new WeakSet();
+const _wiredDiffLogEntries = new WeakSet();
+
+function appendDeferredLogImages(entry, cnt) {
+  if (!entry || !cnt || !_logImageStore.has(entry)) return;
+  const imgs = _logImageStore.get(entry);
+  _logImageStore.delete(entry);
+  const gallery = document.createElement('div');
+  gallery.className = 'log-image-gallery';
+  for (const b64 of imgs) {
+    const img = document.createElement('img');
+    img.src = 'data:image/png;base64,' + b64;
+    img.className = 'log-screenshot';
+    img.loading = 'lazy';
+    gallery.appendChild(img);
+  }
+  cnt.appendChild(gallery);
+}
+
+function wireCollapsibleLogEntry(entry, cnt, sourceEntry = null) {
+  if (!entry || !cnt || _wiredCollapsibleLogEntries.has(entry)) return;
+  if (sourceEntry && _logImageStore.has(sourceEntry) && !_logImageStore.has(entry)) {
+    _logImageStore.set(entry, _logImageStore.get(sourceEntry));
+  }
+  _wiredCollapsibleLogEntries.add(entry);
+  entry.addEventListener('click', (event) => {
+    if (event.target?.closest?.('a, button:not(.collapse-toggle), input, textarea, select')) return;
+    const selection = window.getSelection();
+    if (!event.target?.closest?.('.collapse-toggle') && selection && !selection.isCollapsed
+        && entry.contains(selection.anchorNode)) return;
+    const expanding = !entry.classList.contains('expanded');
+    entry.classList.toggle('expanded', expanding);
+    entry.querySelector(':scope > button.collapse-toggle')?.setAttribute('aria-expanded', String(expanding));
+    if (expanding) appendDeferredLogImages(entry, cnt);
+  });
+}
+
+function wireSessionWindowLogClone(clone, sourceEntry) {
+  if (!clone) return;
+  copyLogEntryCopyText(sourceEntry, clone);
+  wireLogCopyButton(clone);
+  if (clone.classList.contains('command-output-group')) {
+    wireCommandOutputGroupClone(clone, sourceEntry);
+    return;
+  }
+  if (clone.classList.contains('diff-log-entry')) {
+    wireDiffLogEntry(clone);
+    return;
+  }
+  if (clone.classList.contains('reasoning-log-entry')) {
+    wireReasoningLogClone(clone, sourceEntry);
+    return;
+  }
+  if (!clone.classList.contains('collapsible')) return;
+  wireCollapsibleLogEntry(clone, clone.querySelector('.log-content'), sourceEntry);
+}
+
+function stableStringHash(value) {
+  let hash = 0;
+  const text = String(value || '');
+  for (let i = 0; i < text.length; i++) {
+    hash = ((hash << 5) - hash) + text.charCodeAt(i);
+    hash |= 0;
+  }
+  return hash;
+}
+
+// Stable hash-to-hue mapping so each host gets its own visually
+// distinct badge color. Saturation is intentionally low so the pills
+// recede as backgrounds next to the log-level colors (info/model/
+// agent/etc.) rather than competing with them for attention.
+function hostBadgeColor(hostId) {
+  const hash = stableStringHash(hostId);
+  const hue = ((hash % 360) + 360) % 360;
+  return `hsl(${hue}, 32%, 58%)`;
+}
+
+const SESSION_BADGE_PALETTE = [
+  { bg: 'rgba(137, 180, 250, 0.20)', border: 'rgba(137, 180, 250, 0.65)', fg: '#b4c9ff' },
+  { bg: 'rgba(166, 227, 161, 0.18)', border: 'rgba(166, 227, 161, 0.62)', fg: '#b8efb3' },
+  { bg: 'rgba(249, 226, 175, 0.19)', border: 'rgba(249, 226, 175, 0.62)', fg: '#f6dfa8' },
+  { bg: 'rgba(245, 194, 231, 0.18)', border: 'rgba(245, 194, 231, 0.62)', fg: '#f2bfe3' },
+  { bg: 'rgba(148, 226, 213, 0.18)', border: 'rgba(148, 226, 213, 0.62)', fg: '#a7eee2' },
+  { bg: 'rgba(250, 179, 135, 0.19)', border: 'rgba(250, 179, 135, 0.62)', fg: '#f7b486' },
+  { bg: 'rgba(203, 166, 247, 0.18)', border: 'rgba(203, 166, 247, 0.62)', fg: '#d5b8ff' },
+  { bg: 'rgba(137, 220, 235, 0.18)', border: 'rgba(137, 220, 235, 0.62)', fg: '#9beaff' },
+  { bg: 'rgba(243, 139, 168, 0.18)', border: 'rgba(243, 139, 168, 0.62)', fg: '#f5a0bb' },
+  { bg: 'rgba(180, 190, 254, 0.18)', border: 'rgba(180, 190, 254, 0.62)', fg: '#c3caff' },
+  { bg: 'rgba(255, 213, 128, 0.18)', border: 'rgba(255, 213, 128, 0.62)', fg: '#ffd993' },
+  { bg: 'rgba(120, 220, 170, 0.18)', border: 'rgba(120, 220, 170, 0.62)', fg: '#94e8bd' },
+];
+const sessionBadgeStyles = new Map();
+const usedSessionBadgePaletteIndexes = new Set();
+
+function allocateSessionBadgeStyle(sessionId) {
+  const sid = String(sessionId || '');
+  if (sessionBadgeStyles.has(sid)) return sessionBadgeStyles.get(sid);
+  const hash = stableStringHash(sid);
+  const palette = SESSION_BADGE_PALETTE;
+  let style = null;
+  if (usedSessionBadgePaletteIndexes.size < palette.length) {
+    const start = ((hash % palette.length) + palette.length) % palette.length;
+    for (let i = 0; i < palette.length; i++) {
+      const idx = (start + i) % palette.length;
+      if (usedSessionBadgePaletteIndexes.has(idx)) continue;
+      usedSessionBadgePaletteIndexes.add(idx);
+      style = palette[idx];
+      break;
+    }
+  }
+  if (!style) {
+    const hue = ((hash % 360) + 360) % 360;
+    style = {
+      bg: `hsla(${hue}, 46%, 42%, 0.22)`,
+      border: `hsla(${hue}, 58%, 64%, 0.64)`,
+      fg: `hsl(${hue}, 76%, 78%)`,
+    };
+  }
+  sessionBadgeStyles.set(sid, style);
+  return style;
+}
+
+function clearSessionBadgeStyle(el) {
+  if (!el) return;
+  el.style.removeProperty('--session-badge-bg');
+  el.style.removeProperty('--session-badge-border');
+  el.style.removeProperty('--session-badge-fg');
+}
+
+function applySessionBadgeStyle(el, sessionId) {
+  if (!el) return;
+  if (!sessionId) {
+    clearSessionBadgeStyle(el);
+    return;
+  }
+  const style = allocateSessionBadgeStyle(sessionId);
+  el.style.setProperty('--session-badge-bg', style.bg);
+  el.style.setProperty('--session-badge-border', style.border);
+  el.style.setProperty('--session-badge-fg', style.fg);
+}
+
+function shortSessionId(sessionId) {
+  return String(sessionId || '').slice(0, 8);
+}
+
+function setDaemonSessionId(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return;
+  const previous = daemonSessionFullId;
+  daemonSessionFullId = sid;
+  if (previous && previous !== sid) {
+    markSessionWindowsDetachedAfterDaemonRestart();
+  }
+  const el = document.getElementById('sb-session');
+  if (el) {
+    el.textContent = shortSessionId(sid);
+    el.title = sid;
+  }
+  updateTaskTargetChip();
+  stationScheduleUpdate();
+}
+
+function applySessionIdentity(meta = {}) {
+  const sid = String(meta.session_id || meta.intendant_session_id || '').trim();
+  let backendSessionId = String(meta.backend_session_id || meta.backendSessionId || '').trim();
+  const backendSource = String(meta.backend_source || meta.backendSource || meta.source || '').trim();
+  // Placeholder thread ids (Claude Code before its stream announces the
+  // real session id) must never become a backend alias: status routing
+  // would retarget at a window that never materializes, and the ghost
+  // window it conjures can steal the prompt target. Old session logs and
+  // scraped debug lines still carry the placeholder, so filter centrally.
+  if (backendSessionId === 'claude-code-session') backendSessionId = '';
+  if (!sid || (!backendSessionId && !backendSource)) return;
+  const wrapperMeta = sessionMetadataById.get(sid) || {};
+  const next = {
+    ...(backendSessionId ? { backendSessionId } : {}),
+    ...(backendSource ? { backendSource, source: backendSource } : {}),
+    ...(meta.backend_source_label || meta.backendSourceLabel ? { sourceLabel: meta.backend_source_label || meta.backendSourceLabel } : {}),
+  };
+  sessionMetadataById.set(sid, { ...wrapperMeta, ...next });
+  if (backendSessionId) {
+    const backendMeta = sessionMetadataById.get(backendSessionId) || {};
+    const capabilities = backendMeta.capabilities || wrapperMeta.capabilities || null;
+    sessionMetadataById.set(backendSessionId, {
+      ...backendMeta,
+      intendantSessionId: sid,
+      ...(backendSource ? { backendSource, source: backendSource } : {}),
+      ...(capabilities ? { capabilities } : {}),
+    });
+    if (sessionWindows.has(backendSessionId)) {
+      updateSessionWindow(backendSessionId, {
+        ...(backendSource ? { backendSource, source: backendSource } : {}),
+        ...(capabilities ? { capabilities } : {}),
+      });
+    }
+  }
+  const externalSource = normalizeAgentId(backendSource);
+  if (externalSource && backendSessionId && backendSessionId !== sid) {
+    retireExternalWrapperSessionWindow(sid, backendSessionId);
+  } else if (sessionWindows.has(sid)) {
+    updateSessionWindow(sid, next);
+  }
+  // Vitals arrive keyed to the wrapper/log id (the git prober registers
+  // that id) and fan out through the identity group AS CACHED AT ARRIVAL.
+  // A window keyed by the backend-native id from birth (Codex announces
+  // its thread id before turn 1) therefore missed every vitals emission
+  // sent before this linkage landed — and, because the hub emits on
+  // change only, stayed chip-less until the next change. Re-fan now that
+  // the group is known.
+  if (typeof refanSessionVitalsForIdentityGroup === 'function') {
+    refanSessionVitalsForIdentityGroup(sid);
+  }
+  persistSessionWindowState();
+  updateTaskTargetChip();
+  stationScheduleUpdate();
+}
+
+function applySessionIdentitiesFromReplayEntries(entries) {
+  if (!Array.isArray(entries)) return;
+  for (const entry of entries) {
+    if (entry?.event !== 'session_identity') continue;
+    applySessionIdentity(entry);
+  }
+}
+
+function applyExternalIdentityFromLogEntry(entry = {}) {
+  const message = String(entry?.message || entry?.data?.message || '').trim();
+  if (!message) return false;
+  let backendSessionId = '';
+  let source = '';
+  const modeMatch = message.match(/^Mode:\s*external agent\s*\(([^)]+)\).*?\bthread:\s*([^\s,]+)/i);
+  if (modeMatch) {
+    source = normalizeAgentId(modeMatch[1]);
+    backendSessionId = modeMatch[2];
+  } else {
+    const threadMatch = message.match(/^External agent thread:\s*([^\s,]+)/i);
+    if (threadMatch) backendSessionId = threadMatch[1];
+  }
+  if (!backendSessionId) return false;
+  source = source || normalizeAgentId(
+    entry?.backend_source ||
+    entry?.backendSource ||
+    entry?.source ||
+    currentExternalAgent ||
+    controlCurrentBackend ||
+    ''
+  );
+  const wrapperSessionId = String(
+    entry?.session_id ||
+    entry?.sessionId ||
+    entry?.intendant_session_id ||
+    entry?.intendantSessionId ||
+    daemonSessionFullId ||
+    ''
+  ).trim();
+  if (!wrapperSessionId || !source) return false;
+  applySessionIdentity({
+    session_id: wrapperSessionId,
+    backend_session_id: backendSessionId,
+    source,
+  });
+  return true;
+}
+
+function applyExternalIdentitiesFromLogEntries(entries) {
+  if (!Array.isArray(entries)) return;
+  for (const entry of entries) {
+    applyExternalIdentityFromLogEntry(entry);
+  }
+}
+
+function externalSourceForSessionWindow(sessionId, win = null) {
+  const sid = String(sessionId || '').trim();
+  const meta = sid ? (sessionMetadataById.get(sid) || {}) : {};
+  return normalizeAgentId(
+    meta.backendSource ||
+    meta.source ||
+    meta.sourceLabel ||
+    win?.source ||
+    ''
+  );
+}
+
+function sessionMetadataStatusIsTerminal(session = {}) {
+  const status = String(
+    session.status ||
+    session.intendant_status ||
+    session.intendantStatus ||
+    ''
+  ).trim().toLowerCase();
+  return status === 'abandoned' || status === 'deleted' || status === 'missing';
+}
+
+function clearStaleSessionWindowDetached(sessionId, reason = '') {
+  const sid = String(sessionId || '').trim();
+  if (!sid || !sessionWindows.has(sid) || !sessionWindowIsDetached(sid)) return;
+  setSessionWindowDetached(sid, false, reason || 'session is attached');
+}
+
+function setSessionWindowDetached(sessionId, detached, reason = '') {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return;
+  const meta = sessionMetadataById.get(sid) || {};
+  const next = {
+    ...meta,
+    detached: !!detached,
+    managed: !detached,
+    ...(reason ? { detachReason: reason } : {}),
+  };
+  if (detached) {
+    if (!meta.detachedCapabilities) {
+      next.detachedPreviousCapabilities = meta.capabilities || null;
+    }
+    next.capabilities = {
+      ...(meta.capabilities || {}),
+      steer: false,
+      interrupt: false,
+    };
+    next.detachedCapabilities = true;
+  } else if (next.detachReason) {
+    delete next.detachReason;
+  }
+  if (!detached && next.detachedCapabilities) {
+    if (next.detachedPreviousCapabilities) {
+      next.capabilities = next.detachedPreviousCapabilities;
+    } else {
+      delete next.capabilities;
+    }
+    delete next.detachedCapabilities;
+    delete next.detachedPreviousCapabilities;
+  }
+  sessionMetadataById.set(sid, next);
+  updateSessionWindowActionMenuVisibility(sid);
+  if (detached) clearSessionWindowPendingActive(sid, 'idle');
+  updateStopButtonVisibility(currentPhase);
+  updateSubmitButtonLabel(currentPhase);
+  persistSessionWindowState();
+}
+
+function markSessionWindowsDetachedAfterDaemonRestart() {
+  let detachedAny = false;
+  for (const [sid, win] of sessionWindows) {
+    if (!externalSourceForSessionWindow(sid, win)) continue;
+    setSessionWindowDetached(sid, true, 'daemon restarted');
+    detachedAny = true;
+  }
+  if (detachedAny) updateTaskTargetChip();
+}
+
+function sessionWindowIsDetached(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return false;
+  const meta = sessionMetadataById.get(sid) || {};
+  return meta.detached === true || meta.managed === false;
+}
+
+function externalBackendAliasForSession(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return null;
+  const meta = sessionMetadataById.get(sid) || {};
+  const backendSessionId = String(meta.backendSessionId || '').trim();
+  const source = externalSourceForSessionWindow(sid);
+  if (!backendSessionId || backendSessionId === sid || !source) return null;
+  return { backendSessionId, source };
+}
+
+function sessionWindowTargetForLogSession(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return '';
+  const alias = externalBackendAliasForSession(sid);
+  return alias?.backendSessionId || sid;
+}
+
+function sessionWindowRestoreIsInFlightFor(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return false;
+  if (sessionWindowRestoreInFlight.has(sid)) return true;
+  for (const inflightSid of sessionWindowRestoreInFlight) {
+    const targetSid = sessionWindowTargetForLogSession(inflightSid);
+    if (targetSid && targetSid === sid) return true;
+  }
+  return false;
+}
+
+function statusSessionWindowTarget(sessionId) {
+  const sid = String(sessionId || '').trim();
+  const target = sessionWindowTargetForLogSession(sid);
+  // An alias with no materialized window (e.g. a backend placeholder id
+  // recorded before the real native id was known) must not swallow phase
+  // updates while a window for the raw session id is on screen.
+  if (target !== sid && !sessionWindows.has(target) && sessionWindows.has(sid)) return sid;
+  return target;
+}
+
+function shouldMaterializeStatusSessionWindow(sessionId) {
+  const sid = statusSessionWindowTarget(sessionId);
+  if (!sid || sid === daemonSessionFullId) return false;
+  const win = sessionWindows.get(sid);
+  if (win) return true;
+  return !!externalSourceForSessionWindow(sid, win);
+}
+
+function shouldApplyStatusPhaseForSession(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!sid || sid === daemonSessionFullId) return true;
+  const targetSid = statusSessionWindowTarget(sid);
+  return !!targetSid
+    && shouldMaterializeStatusSessionWindow(targetSid)
+    && targetSid === resolvePromptTargetSessionId();
+}
+
+function recordRecentSessionStatusPhase(sessionId, phase) {
+  const sid = String(sessionId || '').trim();
+  if (!sid || sid === daemonSessionFullId || !phase) return;
+  const targetSid = statusSessionWindowTarget(sid) || sid;
+  const record = { phase: normalizeSessionPhase(phase), at: Date.now() };
+  recentSessionStatusPhases.set(sid, record);
+  if (targetSid && targetSid !== sid) recentSessionStatusPhases.set(targetSid, record);
+}
+
+function recentSessionStatusPhase(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return '';
+  const record = recentSessionStatusPhases.get(sid);
+  if (!record) return '';
+  if (Date.now() - record.at > SESSION_ATTACH_STATUS_FRESH_MS) {
+    recentSessionStatusPhases.delete(sid);
+    return '';
+  }
+  return record.phase || '';
+}
+
+function attachedSessionPhase(sessionId) {
+  return recentSessionStatusPhase(sessionId) || 'idle';
+}
+
+function hasSessionLifecycleTask(task) {
+  return String(task || '').trim().length > 0;
+}
+
+function focusSessionWindowFromLifecycle(sessionId, options = {}) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return;
+  const currentTarget = String(
+    options.currentTarget === undefined ? resolvePromptTargetSessionId() : options.currentTarget
+  ).trim();
+  const force = !!options.force;
+  const shouldFocus = force || !currentTarget || currentTarget === sid;
+  if (shouldFocus && (!processingLogReplay || !foregroundSessionFullId || force)) {
+    focusSessionWindow(sid);
+    return true;
+  } else {
+    updateTaskTargetChip();
+    return false;
+  }
+}
+
+function retargetSessionWindowLogEntry(entry, sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!entry || !sid) return;
+  entry.dataset.sessionId = sid;
+  const badge = entry.querySelector(':scope > .log-session');
+  if (badge) {
+    renderSessionIdentity(badge, sid, { showName: false });
+    applySessionBadgeStyle(badge, sid);
+  }
+  const edit = entry.querySelector(':scope > .log-edit-message');
+  if (edit) edit.dataset.sessionId = sid;
+  applyPromptTargetLogSessionBadgeState(entry);
+}
+
+function transferSessionWindowHistory(fromWin, toWin, targetSessionId) {
+  if (!fromWin || !toWin || fromWin === toWin) return;
+  const sourceHistory = ensureSessionWindowHistory(fromWin);
+  if (!sourceHistory.length) return;
+  const targetHistory = ensureSessionWindowHistory(toWin);
+  const seen = new Set(targetHistory);
+  const shouldFollow = sessionWindowShouldFollowNextOutput(toWin);
+  for (const entry of sourceHistory) {
+    if (!entry || seen.has(entry)) continue;
+    retargetSessionWindowHistoryItem(entry, targetSessionId);
+    targetHistory.push(prepareSessionWindowHistoryItem(entry));
+    seen.add(entry);
+  }
+  sourceHistory.length = 0;
+  renderSessionWindowTail(toWin);
+  applySessionWindowOutputScroll(toWin, shouldFollow);
+}
+
+function retireExternalWrapperSessionWindow(wrapperId, backendId) {
+  const wrapperSid = String(wrapperId || '').trim();
+  const backendSid = String(backendId || '').trim();
+  if (!wrapperSid || !backendSid || wrapperSid === backendSid) return;
+  const wrapperWin = sessionWindows.get(wrapperSid);
+  if (!wrapperWin) return;
+
+  const wrapperMeta = sessionMetadataById.get(wrapperSid) || {};
+  const backendMeta = sessionMetadataById.get(backendSid) || {};
+  const source = externalSourceForSessionWindow(wrapperSid, wrapperWin)
+    || externalSourceForSessionWindow(backendSid);
+  const phase = processingLogReplay
+    ? 'idle'
+    : (wrapperWin.phase || backendMeta.phase || 'idle');
+  const backendWin = ensureSessionWindow(backendSid, {
+    ...wrapperMeta,
+    ...backendMeta,
+    ...(source ? { source, backendSource: source } : {}),
+    phase,
+    ended: wrapperWin.ended,
+  });
+  transferSessionWindowHistory(wrapperWin, backendWin, backendSid);
+  wrapperWin.logResizeObserver?.disconnect();
+  wrapperWin.el.remove();
+  sessionWindows.delete(wrapperSid);
+  if (maximizedSessionWindowId === wrapperSid) maximizedSessionWindowId = backendSid;
+  const wasForeground = foregroundSessionFullId === wrapperSid;
+  const wasCurrent = currentSessionFullId === wrapperSid;
+  if (wasForeground) foregroundSessionFullId = backendSid;
+  if (wasCurrent) currentSessionFullId = backendSid;
+  if (wasForeground || wasCurrent) {
+    focusSessionWindow(backendSid);
+  } else {
+    updateTaskTargetChip();
+  }
+  updateSessionWindowMaximizeState();
+  syncSessionWindowGridControls();
+  syncSessionWindowMetadataRefresh();
+  scheduleSessionRelationshipRender();
+  persistSessionWindowState();
+}
+
+function phaseKey(phase) {
+  return String(phase || 'idle').toLowerCase().trim().replace(/-/g, '_');
+}
+
+function isWaitingFollowUpPhase(phase) {
+  const p = phaseKey(phase);
+  return p === 'waiting_followup' || p === 'waiting_follow_up';
+}
+
+function normalizeSessionPhase(phase) {
+  const p = phaseKey(phase);
+  if (p === 'running_agent') return 'running';
+  if (isWaitingFollowUpPhase(p)) return 'idle';
+  return p || 'idle';
+}
+
+function sessionPhaseClass(phase) {
+  const p = normalizeSessionPhase(phase);
+  if (isAgentActivePhase(p)) return 'active';
+  if (p.startsWith('waiting')) return 'waiting';
+  if (p === 'done' || p === 'idle' || p === 'interrupted') return 'done';
+  return '';
+}
+
+function hasPendingActiveSessionWindow(sessionId) {
+  const sid = String(sessionId || '').trim();
+  const win = sid ? sessionWindows.get(sid) : null;
+  if (!win || !win.pendingActiveUntil) return false;
+  if (win.pendingActiveUntil <= Date.now()) {
+    win.pendingActiveUntil = 0;
+    return false;
+  }
+  return true;
+}
+
+function isSessionWindowEffectivelyActive(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return isAgentActivePhase(currentPhase);
+  if (hasPendingActiveSessionWindow(sid)) return true;
+  const win = sessionWindows.get(sid);
+  if (!win || !win.phase) return false;
+  const phase = win.phase;
+  return isAgentActivePhase(phase);
+}
+
+function hasActiveSessionWindowExcept(sessionId) {
+  const exceptSid = String(sessionId || '').trim();
+  for (const [sid, win] of sessionWindows) {
+    if (!win || sid === exceptSid || win.ended) continue;
+    if (hasPendingActiveSessionWindow(sid) || isAgentActivePhase(win.phase)) return true;
+  }
+  return false;
+}
+
+function isSteerPhase(phase) {
+  const p = phaseKey(phase);
+  return isAgentActivePhase(p) && p !== 'interrupting';
+}
+
+function isSessionWindowSteerActive(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return isSteerPhase(currentPhase);
+  if (hasPendingActiveSessionWindow(sid)) return true;
+  const win = sessionWindows.get(sid);
+  if (!win || !win.phase) return false;
+  // An external session still parked on its optimistic 'thinking' after the
+  // pending window expired is UNCERTAIN, not known-active: route the next
+  // message as a plain follow-up instead of a steer. (A wrong follow-up
+  // just starts the turn; a wrong steer stalls in the 2s fallback and is
+  // logged with steer semantics — the confusing case users hit.)
+  if (win.optimisticActiveExpired && normalizeSessionPhase(win.phase) === 'thinking') {
+    // Wire-fact override: a live activity section is first-hand evidence
+    // from the backend's own stream that the turn is really running (or
+    // really rate-limited) — the uncertainty the demotion guards against
+    // doesn't exist, so steer semantics stay.
+    const activity = typeof sessionWireActivity === 'function'
+      ? sessionWireActivity(sid)
+      : null;
+    if (activity && String(activity.state || 'idle') !== 'idle') {
+      return isSteerPhase(win.phase);
+    }
+    return false;
+  }
+  return isSteerPhase(win.phase);
+}
+
+// Server status updates name their session: keep that window's phase
+// truthful even when it is not the prompt target (the global banner stays
+// gated on the target in the set_phase command). A server phase is
+// authoritative — it also retires the optimistic-active guard.
+//
+// The session id must go through the identity translation: external
+// sessions re-key their window to the backend-native id while server
+// status events keep riding the wrapper/log id. A direct lookup missed
+// the re-keyed window, so its phase stayed optimistic forever — which is
+// what parked the composer in follow-up mode ("steering doesn't work")
+// via the optimistic-expired steer gate.
+function applyServerPhaseToSessionWindow(sessionId, phase) {
+  const sid = String(sessionId || '').trim();
+  if (!sid || !phase) return;
+  const targetSid = (typeof sessionWindowTargetForLogSession === 'function'
+    && sessionWindowTargetForLogSession(sid)) || sid;
+  const win = sessionWindows.get(targetSid);
+  if (!win) return;
+  win.optimisticActiveExpired = false;
+  if (!isAgentActivePhase(normalizeSessionPhase(phase))) win.pendingActiveUntil = 0;
+  // A pending follow-up row's message became this turn's input the moment
+  // the session went active — retire it as delivered. (The daemon lane's
+  // task-envelope channel drops follow_up ids, so no FollowUpStatus echo
+  // will ever come for these; without this the row sat at ⏳ forever.)
+  if (isAgentActivePhase(normalizeSessionPhase(phase))
+      && typeof retirePendingFollowUpRowsForSession === 'function') {
+    retirePendingFollowUpRowsForSession(targetSid, sid);
+  }
+  updateSessionWindow(targetSid, { phase });
+}
+

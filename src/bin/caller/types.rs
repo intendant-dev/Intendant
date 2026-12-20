@@ -1414,18 +1414,7 @@ pub enum OutboundEvent {
 // Utility functions
 // ---------------------------------------------------------------------------
 
-/// Truncate a string to a maximum byte length, respecting character boundaries.
-pub fn truncate_str(s: &str, max: usize) -> &str {
-    if s.len() <= max {
-        s
-    } else {
-        let mut end = max;
-        while end > 0 && !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        &s[..end]
-    }
-}
+pub use intendant_core::fs_util::truncate_str;
 
 /// Format a human-readable summary of a model's JSON response.
 /// Extracts command functions and their key parameters (command strings, paths, etc.)

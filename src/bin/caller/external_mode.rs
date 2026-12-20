@@ -13,7 +13,7 @@ pub(crate) const SAFEGUARDS_UNDELIVERED_DETAIL: &str =
 
 pub(crate) fn safeguards_reason_preview(reason: &str) -> String {
     let first_line = reason.lines().next().unwrap_or("").trim();
-    crate::managed_context_ops::truncate_string_copy(first_line, 160)
+    truncate_string_copy(first_line, 160)
 }
 
 pub(crate) fn notify_safeguards_flag(
@@ -722,8 +722,6 @@ pub(crate) async fn run_external_agent_mode(
             return Err(e);
         }
     };
-    let codex_managed_context_enabled =
-        backend == external_agent::AgentBackend::Codex && agent.supports_item_anchor_rewind();
     let backend_session_id = thread.thread_id.clone();
     let mut session_agent_config = session_config::from_project(&backend, &project);
     if backend == external_agent::AgentBackend::Codex {
@@ -897,8 +895,6 @@ pub(crate) async fn run_external_agent_mode(
     let mut open_side_threads: HashMap<String, String> = HashMap::new();
     let mut side_rounds: HashMap<String, usize> = HashMap::new();
     let mut side_turn_revisions: HashMap<String, UserTurnRevisionState> = HashMap::new();
-    let mut pending_managed_context_replays: std::collections::VecDeque<FollowUpMessage> =
-        std::collections::VecDeque::new();
     // Rate-limit park (park-until-reset): armed when a turn ends
     // limit-rejected. While parked, the idle wait holds new input in
     // `parked_follow_ups` instead of burning it against the rejected
@@ -937,11 +933,6 @@ pub(crate) async fn run_external_agent_mode(
     let mut idle_backend_auth_noticed: Option<String> = None;
     let mut parked_follow_ups: std::collections::VecDeque<FollowUpMessage> =
         std::collections::VecDeque::new();
-    let mut managed_context_recovery_kickstarts_without_rewind = 0u8;
-    let mut managed_context_density_block_handoffs_without_relief = 0u8;
-    let mut managed_context_surgical_recoveries = 0u8;
-    // Task statement for surgical-recovery primers (the supervisor cannot
-    // summarize the pruned span; it restates the task instead).
     let surgical_task_statement = (!task.trim().is_empty()).then(|| task.clone());
     let mut next_turn = if task.trim().is_empty() {
         None
@@ -1940,9 +1931,6 @@ pub(crate) async fn run_external_agent_mode(
                                                 &mut prefetched_events,
                                                 Some(&mut side_session_state),
                                                 Some(&mut user_turn_revisions),
-                                                false,
-                                                false,
-                                                false,
                                             )
                                             .await;
                                         if let Some(native) =
@@ -2464,38 +2452,6 @@ pub(crate) async fn run_external_agent_mode(
                                                     ))
                                                 });
                                             }
-                                            DrainOutcome::ContextRewindRequested {
-                                                request,
-                                                message,
-                                                turns_in_round,
-                                                ..
-                                            } => {
-                                                stats.rounds = round;
-                                                record_external_done_and_round_inline(
-                                                    &session_log,
-                                                    persist_model_responses_inline,
-                                                    live_session_id.as_deref(),
-                                                    message.as_deref(),
-                                                    round,
-                                                    turns_in_round,
-                                                );
-                                                bus.send(AppEvent::DoneSignal {
-                                                    session_id: live_session_id.clone(),
-                                                    message: message.clone(),
-                                                });
-                                                bus.send(AppEvent::RoundComplete {
-                                                    session_id: live_session_id.clone(),
-                                                    round,
-                                                    turns_in_round,
-                                                    native_message_count: None,
-                                                    project_root: round_session_root.clone(),
-                                                });
-                                                emit_context_rewind_failure(
-                                                    &request,
-                                                    "context rewind was requested during a backend-started turn observed from idle; the turn was recorded, but the rewind was not applied automatically".to_string(),
-                                                    &drain_config,
-                                                );
-                                            }
                                             DrainOutcome::RecoveryRequired {
                                                 message,
                                                 recovery_hint,
@@ -2957,61 +2913,6 @@ pub(crate) async fn run_external_agent_mode(
                                 if !codex_thread_action_dedupe.mark_seen(&request_id) {
                                     continue;
                                 }
-                                if let Some(request) =
-                                    external_context_rewind_request_from_action(
-                                        &action,
-                                        &params,
-                                        session_id.clone(),
-                                    )
-                                {
-                                    let request = match request {
-                                        Ok(request) => request,
-                                        Err(message) => {
-                                            bus.send(AppEvent::CodexThreadActionResult {
-                                                session_id: session_id.clone().or_else(|| live_session_id.clone()),
-                                                action,
-                                                success: false,
-                                                message,
-                                                record_id: None,
-                                            });
-                                            continue;
-                                        }
-                                    };
-                                    if session_id
-                                        .as_deref()
-                                        .is_some_and(|id| open_side_threads.contains_key(id))
-                                    {
-                                        emit_context_rewind_failure(
-                                            &request,
-                                            "context rewind is not supported for side conversations".to_string(),
-                                            &drain_config,
-                                        );
-                                        continue;
-                                    }
-                                    match apply_external_context_rewind(
-                                        &mut agent,
-                                        &thread.thread_id,
-                                        &request,
-                                        &drain_config,
-                                    )
-                                    .await
-                                    {
-                                        Ok(Some(followup)) => {
-                                            break followup;
-                                        }
-                                        Ok(None) => {
-                                            continue;
-                                        }
-                                        Err(message) => {
-                                            emit_context_rewind_failure(
-                                                &request,
-                                                message,
-                                                &drain_config,
-                                            );
-                                            continue;
-                                        }
-                                    }
-                                }
                                 if let Some(side_thread_id) = session_id
                                     .as_deref()
                                     .filter(|id| open_side_threads.contains_key(*id))
@@ -3304,14 +3205,8 @@ pub(crate) async fn run_external_agent_mode(
         let follow_up_id = followup.follow_up_id;
         let edit_user_turn_index = followup.edit_user_turn_index;
         let edit_user_turn_revision = followup.edit_user_turn_revision;
-        let edit_original_text = followup.edit_original_text;
         let claude_inplace_rewind_targets = followup.claude_inplace_rewind_targets;
-        let unresolved_attachment_ids = followup.unresolved_attachment_ids;
         let target_session_id = followup.target_session_id.clone();
-        let managed_context_recovery_kickstart = followup.managed_context_recovery_kickstart;
-        let managed_context_density_handoff = followup.managed_context_density_handoff;
-        let managed_context_density_handoff_completed =
-            followup.managed_context_density_handoff_completed;
 
         if let Some(side_thread_id) = target_session_id
             .as_deref()
@@ -3596,173 +3491,6 @@ pub(crate) async fn run_external_agent_mode(
             continue;
         }
 
-        let managed_context_rewind_only_preflight_enabled =
-            managed_context_preflight_rewind_only_gate_enabled(
-                codex_managed_context_enabled,
-                managed_context_recovery_kickstart,
-                managed_context_density_handoff,
-            );
-        if managed_context_rewind_only_preflight_enabled {
-            match refresh_external_context_usage_snapshot_for_preflight(&mut agent, &drain_config)
-                .await
-            {
-                Ok(Some(snapshot)) => {
-                    if let Some(pressure) = managed_context_rewind_only_pressure(&snapshot) {
-                        let drop_original = managed_context_drop_original_for_recovery(
-                            &turn_text,
-                            !attachments.is_empty(),
-                            steer_id.is_some(),
-                            edit_user_turn_index.is_some(),
-                        );
-                        let held_user_input = !drop_original;
-                        if held_user_input {
-                            pending_managed_context_replays.push_back(FollowUpMessage {
-                                text: turn_text.clone(),
-                                attachments: attachments.clone(),
-                                steer_id: steer_id.clone(),
-                                follow_up_id: follow_up_id.clone(),
-                                edit_user_turn_index,
-                                edit_user_turn_revision,
-                                edit_original_text: edit_original_text.clone(),
-                                unresolved_attachment_ids: unresolved_attachment_ids.clone(),
-                                target_session_id: target_session_id.clone(),
-                                // Codex managed-context lane: never a
-                                // claude in-place edit.
-                                claude_inplace_rewind_targets: Vec::new(),
-                                managed_context_recovery_kickstart: false,
-                                managed_context_density_handoff: false,
-                                managed_context_density_handoff_completed: false,
-                            });
-                            emit_follow_up_status(
-                                &bus,
-                                live_session_id.as_deref(),
-                                &follow_up_id,
-                                None,
-                                "queued",
-                                Some(
-                                    "managed context is above the rewind-only threshold; recovering before sending this follow-up",
-                                ),
-                            );
-                        } else {
-                            emit_follow_up_status(
-                                &bus,
-                                live_session_id.as_deref(),
-                                &follow_up_id,
-                                Some(&turn_text),
-                                "queued",
-                                Some(
-                                    "managed context is above the rewind-only threshold; treating this as a recovery kickstart",
-                                ),
-                            );
-                        }
-
-                        let recovery_text =
-                            managed_context_recovery_kickstart_text(pressure, held_user_input);
-                        slog(&session_log, |l| {
-                            l.info(&format!(
-                                "Holding Codex follow-up during managed-context {} pressure ({}/{} tokens); sending recovery kickstart",
-                                pressure.status,
-                                pressure.used_tokens,
-                                pressure.rewind_only_limit
-                            ))
-                        });
-                        bus.send(AppEvent::LogEntry {
-                            session_id: live_session_id.clone(),
-                            level: "info".to_string(),
-                            source: "Intendant".to_string(),
-                            content: format!(
-                                "Managed context is in rewind-only pressure ({}/{} tokens); {}.",
-                                pressure.used_tokens,
-                                pressure.rewind_only_limit,
-                                if held_user_input {
-                                    "holding the user follow-up until recovery succeeds"
-                                } else {
-                                    "using the request as a recovery kickstart"
-                                }
-                            ),
-                            turn: None,
-                        });
-                        let mut recovery_followup = FollowUpMessage::text(recovery_text)
-                            .managed_context_recovery_kickstart();
-                        if !held_user_input {
-                            recovery_followup =
-                                recovery_followup.with_follow_up_id(follow_up_id.clone());
-                        }
-                        next_turn = Some(recovery_followup);
-                        continue 'outer;
-                    } else if managed_context_preflight_density_gate_enabled(
-                        managed_context_rewind_only_preflight_enabled,
-                        managed_context_density_handoff_completed,
-                    ) {
-                        if let Some(pressure) = managed_context_density_pressure(&snapshot) {
-                            pending_managed_context_replays.push_back(FollowUpMessage {
-                                text: turn_text.clone(),
-                                attachments: attachments.clone(),
-                                steer_id: steer_id.clone(),
-                                follow_up_id: follow_up_id.clone(),
-                                edit_user_turn_index,
-                                edit_user_turn_revision,
-                                edit_original_text: edit_original_text.clone(),
-                                unresolved_attachment_ids: unresolved_attachment_ids.clone(),
-                                target_session_id: target_session_id.clone(),
-                                // Codex managed-context lane: never a
-                                // claude in-place edit.
-                                claude_inplace_rewind_targets: Vec::new(),
-                                managed_context_recovery_kickstart: false,
-                                managed_context_density_handoff: false,
-                                managed_context_density_handoff_completed: false,
-                            });
-                            emit_follow_up_status(
-                                &bus,
-                                live_session_id.as_deref(),
-                                &follow_up_id,
-                                None,
-                                "queued",
-                                Some(
-                                    "managed context is above the recommended density threshold; sending density handoff before broad follow-up",
-                                ),
-                            );
-                            let handoff_text = managed_context_density_handoff_text(pressure);
-                            slog(&session_log, |l| {
-                                l.info(&format!(
-                                    "Holding Codex follow-up during managed-context density watch ({}/{} tokens, threshold {}); sending density handoff",
-                                    pressure.used_tokens,
-                                    pressure.rewind_only_limit,
-                                    pressure.recommended_rewind_limit
-                                ))
-                            });
-                            bus.send(AppEvent::LogEntry {
-                                session_id: live_session_id.clone(),
-                                level: "info".to_string(),
-                                source: "Intendant".to_string(),
-                                content: format!(
-                                    "Managed context is above the recommended density threshold ({}/{} tokens, threshold {}). Sending a density handoff before broad follow-up work. Normal tools remain allowed below rewind-only pressure.",
-                                    pressure.used_tokens,
-                                    pressure.rewind_only_limit,
-                                    pressure.recommended_rewind_limit
-                                ),
-                                turn: None,
-                            });
-                            next_turn = Some(
-                                FollowUpMessage::text(handoff_text)
-                                    .managed_context_density_handoff(),
-                            );
-                            continue 'outer;
-                        }
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    slog(&session_log, |l| {
-                        l.debug(&format!(
-                            "Could not read Codex context snapshot before follow-up gate: {}",
-                            e
-                        ))
-                    });
-                }
-            }
-        }
-
         let mut replacement_for_user_turn_index = None;
         // Claude Code in-place edit: transcript-addressed (the supervisor
         // resolved the uuid walk-back list), so it never consults the
@@ -3887,69 +3615,6 @@ pub(crate) async fn run_external_agent_mode(
                 );
                 continue;
             }
-            let active_edit_revision_ok = user_turn_index <= user_turn_revisions.active_count()
-                && user_turn_revisions
-                    .validate_expected_revision(user_turn_index, edit_user_turn_revision)
-                    .is_ok();
-            let mut archived_edit_branch_not_found = false;
-            if !active_edit_revision_ok && codex_managed_context_enabled {
-                match fork_managed_context_edit_branch(
-                    &mut agent,
-                    &thread.thread_id,
-                    user_turn_index,
-                    edit_original_text.as_deref(),
-                    turn_text.clone(),
-                    unresolved_attachment_ids.clone(),
-                    &drain_config,
-                )
-                .await
-                {
-                    Ok(Some(message)) => {
-                        slog(&session_log, |l| l.info(&message));
-                        bus.send(AppEvent::CodexThreadActionResult {
-                            session_id: live_session_id.clone(),
-                            action: "managed-edit-branch".to_string(),
-                            success: true,
-                            message: message.clone(),
-                            record_id: None,
-                        });
-                        emit_follow_up_status(
-                            &bus,
-                            live_session_id.as_deref(),
-                            &follow_up_id,
-                            Some(&turn_text),
-                            "queued",
-                            Some("created managed edit branch from archived context"),
-                        );
-                        bus.send(AppEvent::UserMessageEditStatus {
-                            session_id: live_session_id.clone(),
-                            user_turn_index,
-                            status: "ok".to_string(),
-                            message,
-                        });
-                        continue 'outer;
-                    }
-                    Ok(None) => {
-                        archived_edit_branch_not_found = true;
-                    }
-                    Err(message) => {
-                        bus.send(AppEvent::UserMessageEditStatus {
-                            session_id: live_session_id.clone(),
-                            user_turn_index,
-                            status: "failed".to_string(),
-                            message: message.clone(),
-                        });
-                        emit_external_session_loop_error(
-                            &bus,
-                            &session_log,
-                            live_session_id.as_deref(),
-                            &backend.to_string(),
-                            message,
-                        );
-                        continue;
-                    }
-                }
-            }
             if user_turn_index > user_turn_revisions.active_count() {
                 let message = format!(
                     "Cannot edit user turn {} in {} session {}; current user turn count is {}",
@@ -3979,13 +3644,6 @@ pub(crate) async fn run_external_agent_mode(
             if let Err(message) = user_turn_revisions
                 .validate_expected_revision(user_turn_index, edit_user_turn_revision)
             {
-                let message = if archived_edit_branch_not_found {
-                    format!(
-                        "{message}. No matching managed-context archive was found for the clicked message text; the selected turn is no longer active and cannot be safely edited from this attach wrapper."
-                    )
-                } else {
-                    message
-                };
                 bus.send(AppEvent::UserMessageEditStatus {
                     session_id: live_session_id.clone(),
                     user_turn_index,
@@ -4066,9 +3724,6 @@ pub(crate) async fn run_external_agent_mode(
                         &mut codex_thread_action_dedupe,
                         Some(&mut side_session_state),
                         Some(&mut user_turn_revisions),
-                        false,
-                        false,
-                        false,
                     )
                     .await;
                     // A native id announced mid-turn (Claude Code's first
@@ -4191,38 +3846,6 @@ pub(crate) async fn run_external_agent_mode(
                                 content: line,
                                 turn: None,
                             });
-                        }
-                        DrainOutcome::ContextRewindRequested {
-                            request,
-                            message,
-                            turns_in_round,
-                            ..
-                        } => {
-                            stats.rounds = round;
-                            record_external_done_and_round_inline(
-                                &session_log,
-                                persist_model_responses_inline,
-                                live_session_id.as_deref(),
-                                message.as_deref(),
-                                round,
-                                turns_in_round,
-                            );
-                            bus.send(AppEvent::DoneSignal {
-                                session_id: live_session_id.clone(),
-                                message: message.clone(),
-                            });
-                            bus.send(AppEvent::RoundComplete {
-                                session_id: live_session_id.clone(),
-                                round,
-                                turns_in_round,
-                                native_message_count: None,
-                                project_root: round_session_root.clone(),
-                            });
-                            emit_context_rewind_failure(
-                                &request,
-                                "user edit superseded the pending context rewind".to_string(),
-                                &drain_config,
-                            );
                         }
                         DrainOutcome::Interrupted { reason } => {
                             stats.rounds = round;
@@ -4484,9 +4107,6 @@ pub(crate) async fn run_external_agent_mode(
             &mut codex_thread_action_dedupe,
             Some(&mut side_session_state),
             Some(&mut user_turn_revisions),
-            managed_context_recovery_kickstart,
-            managed_context_density_handoff,
-            managed_context_density_handoff_completed,
         )
         .await;
         // A native id announced mid-turn (Claude Code's first turn) becomes
@@ -4666,335 +4286,6 @@ pub(crate) async fn run_external_agent_mode(
                 // A completed turn proves the provider is serving again.
                 limit_park_streak = 0;
                 error_park_streak = 0;
-                if codex_managed_context_enabled {
-                    match refresh_external_context_usage_snapshot(&mut agent, &drain_config).await {
-                        Ok(Some(snapshot)) => {
-                            if let Some(pressure) = managed_context_rewind_only_pressure(&snapshot)
-                            {
-                                managed_context_recovery_kickstarts_without_rewind =
-                                    managed_context_recovery_kickstarts_without_rewind
-                                        .saturating_add(1);
-                                if managed_context_recovery_kickstarts_without_rewind
-                                    < MANAGED_CONTEXT_RECOVERY_MAX_KICKSTARTS_WITHOUT_REWIND
-                                {
-                                    let held_user_input =
-                                        !pending_managed_context_replays.is_empty();
-                                    let recovery_text = managed_context_recovery_kickstart_text(
-                                        pressure,
-                                        held_user_input,
-                                    );
-                                    let turn_kind = if managed_context_recovery_kickstart {
-                                        "recovery kickstart"
-                                    } else {
-                                        "managed Codex turn"
-                                    };
-                                    slog(&session_log, |l| {
-                                        l.warn(&format!(
-                                            "Managed-context {turn_kind} completed without a context rewind while pressure remains {}/{} tokens; retrying recovery",
-                                            pressure.used_tokens,
-                                            pressure.rewind_only_limit
-                                        ))
-                                    });
-                                    bus.send(AppEvent::LogEntry {
-                                        session_id: live_session_id.clone(),
-                                        level: "warn".to_string(),
-                                        source: "Intendant".to_string(),
-                                        content: format!(
-                                            "Managed-context {turn_kind} did not reduce context below the rewind-only threshold; context still reports {}/{} tokens. Retrying recovery before sending any normal follow-up.",
-                                            pressure.used_tokens,
-                                            pressure.rewind_only_limit
-                                        ),
-                                        turn: None,
-                                    });
-                                    record_external_round_inline(
-                                        &session_log,
-                                        persist_model_responses_inline,
-                                        round,
-                                        turns_in_round,
-                                    );
-                                    bus.send(AppEvent::RoundComplete {
-                                        session_id: live_session_id.clone(),
-                                        round,
-                                        turns_in_round,
-                                        native_message_count: None,
-                                        project_root: round_session_root.clone(),
-                                    });
-                                    next_turn = Some(
-                                        FollowUpMessage::text(recovery_text)
-                                            .managed_context_recovery_kickstart(),
-                                    );
-                                    continue 'outer;
-                                } else {
-                                    // Model-driven recovery exhausted its retry
-                                    // budget (the fork's recovery turn hit its
-                                    // step limit each time without rewinding).
-                                    // Backstop: supervisor-forced surgical
-                                    // rewind instead of session death.
-                                    let mut surgical_failure = None;
-                                    if managed_context_surgical_recovery_available(
-                                        managed_context_surgical_recoveries,
-                                    ) {
-                                        match attempt_supervisor_surgical_context_rewind(
-                                            &mut agent,
-                                            &thread.thread_id,
-                                            &drain_config,
-                                            surgical_task_statement.as_deref(),
-                                            &mut pending_managed_context_replays,
-                                        )
-                                        .await
-                                        {
-                                            Ok(continuation) => {
-                                                managed_context_surgical_recoveries =
-                                                    managed_context_surgical_recoveries
-                                                        .saturating_add(1);
-                                                managed_context_recovery_kickstarts_without_rewind =
-                                                    0;
-                                                let content = format!(
-                                                    "Managed-context recovery exhausted {} kickstarts without a rewind at {}/{} tokens; Intendant performed a surgical rewind ({} of {}) and is resuming the session.",
-                                                    MANAGED_CONTEXT_RECOVERY_MAX_KICKSTARTS_WITHOUT_REWIND,
-                                                    pressure.used_tokens,
-                                                    pressure.rewind_only_limit,
-                                                    managed_context_surgical_recoveries,
-                                                    MANAGED_CONTEXT_MAX_SURGICAL_RECOVERIES,
-                                                );
-                                                slog(&session_log, |l| l.warn(&content));
-                                                bus.send(AppEvent::LogEntry {
-                                                    session_id: live_session_id.clone(),
-                                                    level: "warn".to_string(),
-                                                    source: "Intendant".to_string(),
-                                                    content,
-                                                    turn: None,
-                                                });
-                                                record_external_round_inline(
-                                                    &session_log,
-                                                    persist_model_responses_inline,
-                                                    round,
-                                                    turns_in_round,
-                                                );
-                                                bus.send(AppEvent::RoundComplete {
-                                                    session_id: live_session_id.clone(),
-                                                    round,
-                                                    turns_in_round,
-                                                    native_message_count: None,
-                                                    project_root: round_session_root.clone(),
-                                                });
-                                                next_turn = Some(continuation);
-                                                continue 'outer;
-                                            }
-                                            Err(e) => surgical_failure = Some(e),
-                                        }
-                                    }
-                                    let mut message = format!(
-                                        "Managed-context recovery completed without rewind_context while context remains above the rewind-only threshold ({}/{} tokens); refusing to send normal follow-ups.",
-                                        pressure.used_tokens,
-                                        pressure.rewind_only_limit
-                                    );
-                                    match surgical_failure {
-                                        Some(failure) => {
-                                            message.push_str(&format!(
-                                                " Supervisor surgical rewind also failed: {failure}"
-                                            ));
-                                        }
-                                        None => {
-                                            message.push_str(&format!(
-                                                " Supervisor surgical recovery budget ({} per session) is exhausted.",
-                                                MANAGED_CONTEXT_MAX_SURGICAL_RECOVERIES
-                                            ));
-                                        }
-                                    }
-                                    slog(&session_log, |l| l.warn(&message));
-                                    record_external_round_inline(
-                                        &session_log,
-                                        persist_model_responses_inline,
-                                        round,
-                                        turns_in_round,
-                                    );
-                                    bus.send(AppEvent::RoundComplete {
-                                        session_id: live_session_id.clone(),
-                                        round,
-                                        turns_in_round,
-                                        native_message_count: None,
-                                        project_root: round_session_root.clone(),
-                                    });
-                                    bus.send(AppEvent::LoopError(message));
-                                    stats.terminal_outcome = Some(
-                                        "managed Codex context pressure unresolved".to_string(),
-                                    );
-                                    break;
-                                }
-                            } else {
-                                managed_context_recovery_kickstarts_without_rewind = 0;
-                                managed_context_density_block_handoffs_without_relief = 0;
-                                if managed_context_recovery_without_rewind_blocks_held_replay(
-                                    managed_context_recovery_kickstart,
-                                    &pending_managed_context_replays,
-                                ) {
-                                    let message = "Managed-context recovery turn completed without rewind_context; refusing to replay held normal follow-up until a successful rewind lowers context pressure.".to_string();
-                                    slog(&session_log, |l| l.warn(&message));
-                                    record_external_round_inline(
-                                        &session_log,
-                                        persist_model_responses_inline,
-                                        round,
-                                        turns_in_round,
-                                    );
-                                    bus.send(AppEvent::RoundComplete {
-                                        session_id: live_session_id.clone(),
-                                        round,
-                                        turns_in_round,
-                                        native_message_count: None,
-                                        project_root: round_session_root.clone(),
-                                    });
-                                    bus.send(AppEvent::LoopError(message));
-                                    stats.terminal_outcome =
-                                        Some("managed Codex recovery did not rewind".to_string());
-                                    break;
-                                }
-                                if let Some(mut replay) =
-                                    pending_managed_context_replays.pop_front()
-                                {
-                                    if managed_context_density_handoff {
-                                        slog(&session_log, |l| {
-                                            l.info(
-                                                "Managed-context density handoff completed without a context rewind; replaying held follow-up",
-                                            )
-                                        });
-                                        replay = replay.after_managed_context_density_handoff();
-                                    } else {
-                                        slog(&session_log, |l| {
-                                            l.warn(
-                                                "Managed-context pressure cleared without a context rewind; replaying held follow-up",
-                                            )
-                                        });
-                                    }
-                                    record_external_round_inline(
-                                        &session_log,
-                                        persist_model_responses_inline,
-                                        round,
-                                        turns_in_round,
-                                    );
-                                    bus.send(AppEvent::RoundComplete {
-                                        session_id: live_session_id.clone(),
-                                        round,
-                                        turns_in_round,
-                                        native_message_count: None,
-                                        project_root: round_session_root.clone(),
-                                    });
-                                    next_turn = Some(replay);
-                                    continue 'outer;
-                                }
-                                if managed_context_post_turn_density_handoff_enabled(
-                                    managed_context_recovery_kickstart,
-                                    managed_context_density_handoff,
-                                    managed_context_density_handoff_completed,
-                                ) {
-                                    if let Some(pressure) =
-                                        managed_context_density_pressure(&snapshot)
-                                    {
-                                        let handoff_text =
-                                            managed_context_density_handoff_text(pressure);
-                                        slog(&session_log, |l| {
-                                            l.info(&format!(
-                                                "Managed Codex completed at density-watch pressure ({}/{} tokens); sending one-shot context handoff before waiting for follow-up",
-                                                pressure.used_tokens,
-                                                pressure.rewind_only_limit
-                                            ))
-                                        });
-                                        bus.send(AppEvent::LogEntry {
-                                            session_id: live_session_id.clone(),
-                                            level: "info".to_string(),
-                                            source: "Intendant".to_string(),
-                                            content: format!(
-                                                "Managed context is above the recommended density threshold ({}/{} tokens, threshold {}). Sending a one-shot context handoff before waiting for follow-up.",
-                                                pressure.used_tokens,
-                                                pressure.rewind_only_limit,
-                                                pressure.recommended_rewind_limit
-                                            ),
-                                            turn: None,
-                                        });
-                                        record_external_round_inline(
-                                            &session_log,
-                                            persist_model_responses_inline,
-                                            round,
-                                            turns_in_round,
-                                        );
-                                        bus.send(AppEvent::RoundComplete {
-                                            session_id: live_session_id.clone(),
-                                            round,
-                                            turns_in_round,
-                                            native_message_count: None,
-                                            project_root: round_session_root.clone(),
-                                        });
-                                        next_turn = Some(
-                                            FollowUpMessage::text(handoff_text)
-                                                .managed_context_density_handoff(),
-                                        );
-                                        continue 'outer;
-                                    }
-                                }
-                            }
-                        }
-                        Ok(None) => {
-                            if managed_context_recovery_kickstart
-                                || !pending_managed_context_replays.is_empty()
-                            {
-                                let message = "Managed-context recovery completed without rewind_context, and Codex context pressure could not be re-read; refusing to send normal follow-ups.".to_string();
-                                slog(&session_log, |l| l.warn(&message));
-                                record_external_round_inline(
-                                    &session_log,
-                                    persist_model_responses_inline,
-                                    round,
-                                    turns_in_round,
-                                );
-                                bus.send(AppEvent::RoundComplete {
-                                    session_id: live_session_id.clone(),
-                                    round,
-                                    turns_in_round,
-                                    native_message_count: None,
-                                    project_root: round_session_root.clone(),
-                                });
-                                bus.send(AppEvent::LoopError(message));
-                                stats.terminal_outcome =
-                                    Some("managed Codex context pressure unreadable".to_string());
-                                break;
-                            }
-                        }
-                        Err(e) => {
-                            if managed_context_recovery_kickstart
-                                || !pending_managed_context_replays.is_empty()
-                            {
-                                let message = format!(
-                                    "Managed-context recovery completed without rewind_context, and Codex context pressure could not be re-read: {}; refusing to send normal follow-ups.",
-                                    e
-                                );
-                                slog(&session_log, |l| l.warn(&message));
-                                record_external_round_inline(
-                                    &session_log,
-                                    persist_model_responses_inline,
-                                    round,
-                                    turns_in_round,
-                                );
-                                bus.send(AppEvent::RoundComplete {
-                                    session_id: live_session_id.clone(),
-                                    round,
-                                    turns_in_round,
-                                    native_message_count: None,
-                                    project_root: round_session_root.clone(),
-                                });
-                                bus.send(AppEvent::LoopError(message));
-                                stats.terminal_outcome =
-                                    Some("managed Codex context pressure unreadable".to_string());
-                                break;
-                            } else {
-                                slog(&session_log, |l| {
-                                    l.debug(&format!(
-                                        "Could not re-read Codex context pressure after managed turn: {}",
-                                        e
-                                    ))
-                                });
-                            }
-                        }
-                    }
-                }
 
                 record_external_done_and_round_inline(
                     &session_log,
@@ -5222,247 +4513,12 @@ pub(crate) async fn run_external_agent_mode(
                     }))
                 });
             }
-            DrainOutcome::ContextRewindRequested {
-                request,
-                message,
-                turns_in_round,
-                turn_stop_status,
-            } => {
-                managed_context_recovery_kickstarts_without_rewind = 0;
-                managed_context_density_block_handoffs_without_relief = 0;
-                stats.rounds = round;
-                match apply_external_context_rewind(
-                    &mut agent,
-                    &thread.thread_id,
-                    &request,
-                    &drain_config,
-                )
-                .await
-                {
-                    Ok(automatic_resume) => {
-                        if let Some(mut continuation) = managed_context_rewind_continuation(
-                            &mut pending_managed_context_replays,
-                            &active_followup_for_rewind_replay,
-                            automatic_resume,
-                            &turn_stop_status,
-                        ) {
-                            if managed_context_density_handoff {
-                                continuation = continuation.after_managed_context_density_handoff();
-                            }
-                            slog(&session_log, |l| {
-                                l.info(
-                                    "Managed-context rewind succeeded; continuing queued follow-up",
-                                )
-                            });
-                            next_turn = Some(continuation);
-                            continue 'outer;
-                        }
-                        record_external_done_and_round_inline(
-                            &session_log,
-                            persist_model_responses_inline,
-                            live_session_id.as_deref(),
-                            message.as_deref(),
-                            round,
-                            turns_in_round,
-                        );
-                        bus.send(AppEvent::DoneSignal {
-                            session_id: live_session_id.clone(),
-                            message: message.clone(),
-                        });
-                        bus.send(AppEvent::RoundComplete {
-                            session_id: live_session_id.clone(),
-                            round,
-                            turns_in_round,
-                            native_message_count: None,
-                            project_root: round_session_root.clone(),
-                        });
-                    }
-                    Err(message) => {
-                        emit_context_rewind_failure(&request, message, &drain_config);
-                        record_external_done_and_round_inline(
-                            &session_log,
-                            persist_model_responses_inline,
-                            live_session_id.as_deref(),
-                            None,
-                            round,
-                            turns_in_round,
-                        );
-                        bus.send(AppEvent::DoneSignal {
-                            session_id: live_session_id.clone(),
-                            message: None,
-                        });
-                        bus.send(AppEvent::RoundComplete {
-                            session_id: live_session_id.clone(),
-                            round,
-                            turns_in_round,
-                            native_message_count: None,
-                            project_root: round_session_root.clone(),
-                        });
-                    }
-                }
-            }
             DrainOutcome::RecoveryRequired {
                 message,
                 recovery_hint,
                 turns_in_round,
             } => {
                 stats.rounds = round;
-                if codex_managed_context_enabled {
-                    managed_context_recovery_kickstarts_without_rewind =
-                        managed_context_recovery_kickstarts_without_rewind.saturating_add(1);
-                    if managed_context_recovery_kickstarts_without_rewind
-                        < MANAGED_CONTEXT_RECOVERY_MAX_KICKSTARTS_WITHOUT_REWIND
-                    {
-                        let pressure = match refresh_external_context_usage_snapshot(
-                            &mut agent,
-                            &drain_config,
-                        )
-                        .await
-                        {
-                            Ok(Some(snapshot)) => managed_context_recovery_pressure(&snapshot),
-                            Ok(None) => None,
-                            Err(e) => {
-                                slog(&session_log, |l| {
-                                    l.debug(&format!(
-                                        "Could not read Codex context snapshot after recovery-required outcome: {}",
-                                        e
-                                    ))
-                                });
-                                None
-                            }
-                        };
-                        let recovery_text = pressure
-                            .map(|pressure| {
-                                managed_context_recovery_kickstart_text(pressure, false)
-                            })
-                            .unwrap_or_else(|| {
-                                managed_context_backend_recovery_kickstart_text(
-                                    &message,
-                                    recovery_hint.as_deref(),
-                                )
-                            });
-                        slog(&session_log, |l| {
-                            l.warn("Managed Codex reported recovery required; sending managed-context recovery kickstart instead of ending the session")
-                        });
-                        record_external_round_inline(
-                            &session_log,
-                            persist_model_responses_inline,
-                            round,
-                            turns_in_round,
-                        );
-                        bus.send(AppEvent::RoundComplete {
-                            session_id: live_session_id.clone(),
-                            round,
-                            turns_in_round,
-                            native_message_count: None,
-                            project_root: round_session_root.clone(),
-                        });
-                        bus.send(AppEvent::LogEntry {
-                            session_id: live_session_id.clone(),
-                            level: "warn".to_string(),
-                            source: "Intendant".to_string(),
-                            content: "Managed Codex reported recovery required; sending a managed-context rewind kickstart instead of ending the session.".to_string(),
-                            turn: None,
-                        });
-                        next_turn = Some(
-                            FollowUpMessage::text(recovery_text)
-                                .managed_context_recovery_kickstart(),
-                        );
-                        continue 'outer;
-                    } else {
-                        // Backstop: the model kept reporting recovery required
-                        // without rewinding (step-limit exhaustion ends those
-                        // turns); perform a surgical rewind before giving up.
-                        let mut surgical_failure = None;
-                        if managed_context_surgical_recovery_available(
-                            managed_context_surgical_recoveries,
-                        ) {
-                            match attempt_supervisor_surgical_context_rewind(
-                                &mut agent,
-                                &thread.thread_id,
-                                &drain_config,
-                                surgical_task_statement.as_deref(),
-                                &mut pending_managed_context_replays,
-                            )
-                            .await
-                            {
-                                Ok(continuation) => {
-                                    managed_context_surgical_recoveries =
-                                        managed_context_surgical_recoveries.saturating_add(1);
-                                    managed_context_recovery_kickstarts_without_rewind = 0;
-                                    let content = format!(
-                                        "Managed Codex kept reporting backend recovery required after {} kickstarts without a rewind; Intendant performed a surgical rewind ({} of {}) and is resuming the session.",
-                                        MANAGED_CONTEXT_RECOVERY_MAX_KICKSTARTS_WITHOUT_REWIND,
-                                        managed_context_surgical_recoveries,
-                                        MANAGED_CONTEXT_MAX_SURGICAL_RECOVERIES,
-                                    );
-                                    slog(&session_log, |l| l.warn(&content));
-                                    bus.send(AppEvent::LogEntry {
-                                        session_id: live_session_id.clone(),
-                                        level: "warn".to_string(),
-                                        source: "Intendant".to_string(),
-                                        content,
-                                        turn: None,
-                                    });
-                                    record_external_round_inline(
-                                        &session_log,
-                                        persist_model_responses_inline,
-                                        round,
-                                        turns_in_round,
-                                    );
-                                    bus.send(AppEvent::RoundComplete {
-                                        session_id: live_session_id.clone(),
-                                        round,
-                                        turns_in_round,
-                                        native_message_count: None,
-                                        project_root: round_session_root.clone(),
-                                    });
-                                    next_turn = Some(continuation);
-                                    continue 'outer;
-                                }
-                                Err(e) => surgical_failure = Some(e),
-                            }
-                        }
-                        let mut failure = format!(
-                            "Managed Codex still reports backend recovery required after {} recovery kickstarts without another successful rewind; refusing to mark the session complete.",
-                            managed_context_recovery_kickstarts_without_rewind
-                        );
-                        match surgical_failure {
-                            Some(surgical) => failure.push_str(&format!(
-                                " Supervisor surgical rewind also failed: {surgical}"
-                            )),
-                            None => failure.push_str(&format!(
-                                " Supervisor surgical recovery budget ({} per session) is exhausted.",
-                                MANAGED_CONTEXT_MAX_SURGICAL_RECOVERIES
-                            )),
-                        }
-                        slog(&session_log, |l| l.warn(&failure));
-                        record_external_round_inline(
-                            &session_log,
-                            persist_model_responses_inline,
-                            round,
-                            turns_in_round,
-                        );
-                        bus.send(AppEvent::RoundComplete {
-                            session_id: live_session_id.clone(),
-                            round,
-                            turns_in_round,
-                            native_message_count: None,
-                            project_root: round_session_root.clone(),
-                        });
-                        bus.send(AppEvent::LogEntry {
-                            session_id: live_session_id.clone(),
-                            level: "error".to_string(),
-                            source: "Intendant".to_string(),
-                            content: failure.clone(),
-                            turn: None,
-                        });
-                        bus.send(AppEvent::LoopError(failure));
-                        stats.terminal_outcome =
-                            Some("managed Codex recovery required".to_string());
-                        break;
-                    }
-                }
                 slog(&session_log, |l| {
                     l.warn(&recovery_required_message(
                         &message,
@@ -5494,13 +4550,7 @@ pub(crate) async fn run_external_agent_mode(
             DrainOutcome::Interrupted { reason } => {
                 // Emit RoundComplete so the dashboard updates and log the
                 // interrupt. For a *user-requested* interrupt the round ends
-                // here and the loop waits for the next follow-up. When the
-                // managed-context density tool gate generated the interrupt,
-                // there may be no user at all (headless `--task-file` runs),
-                // so the supervisor must continue the loop itself with the
-                // density maintenance handoff (managed.md: density gating
-                // inserts a maintenance handoff) or a recovery kickstart if
-                // pressure escalated past the rewind-only threshold. A
+                // here and the loop waits for the next follow-up. A
                 // credential-reload interrupt arms the safe-point respawn's
                 // synthesized continuation instead — the reload wants the
                 // interrupted work to continue on the fresh account.
@@ -5524,169 +4574,6 @@ pub(crate) async fn run_external_agent_mode(
                     native_message_count: None,
                     project_root: round_session_root.clone(),
                 });
-                if codex_managed_context_enabled
-                    && reason == MANAGED_CONTEXT_DENSITY_BLOCK_INTERRUPT_REASON
-                {
-                    match refresh_external_context_usage_snapshot(&mut agent, &drain_config).await {
-                        Ok(Some(snapshot)) => {
-                            if let Some(pressure) = managed_context_rewind_only_pressure(&snapshot)
-                            {
-                                managed_context_recovery_kickstarts_without_rewind =
-                                    managed_context_recovery_kickstarts_without_rewind
-                                        .saturating_add(1);
-                                if managed_context_recovery_kickstarts_without_rewind
-                                    < MANAGED_CONTEXT_RECOVERY_MAX_KICKSTARTS_WITHOUT_REWIND
-                                {
-                                    let held_user_input =
-                                        !pending_managed_context_replays.is_empty();
-                                    let recovery_text = managed_context_recovery_kickstart_text(
-                                        pressure,
-                                        held_user_input,
-                                    );
-                                    slog(&session_log, |l| {
-                                        l.warn(&format!(
-                                            "Managed-context density tool gate interrupted the turn while pressure escalated to rewind-only ({}/{} tokens); sending recovery kickstart",
-                                            pressure.used_tokens,
-                                            pressure.rewind_only_limit
-                                        ))
-                                    });
-                                    next_turn = Some(
-                                        FollowUpMessage::text(recovery_text)
-                                            .managed_context_recovery_kickstart(),
-                                    );
-                                    continue 'outer;
-                                }
-                                // Backstop: surgical rewind before giving up
-                                // (same exhaustion as the TurnCompleted arm,
-                                // reached via the density-gate interrupt).
-                                let mut surgical_failure = None;
-                                if managed_context_surgical_recovery_available(
-                                    managed_context_surgical_recoveries,
-                                ) {
-                                    match attempt_supervisor_surgical_context_rewind(
-                                        &mut agent,
-                                        &thread.thread_id,
-                                        &drain_config,
-                                        surgical_task_statement.as_deref(),
-                                        &mut pending_managed_context_replays,
-                                    )
-                                    .await
-                                    {
-                                        Ok(continuation) => {
-                                            managed_context_surgical_recoveries =
-                                                managed_context_surgical_recoveries
-                                                    .saturating_add(1);
-                                            managed_context_recovery_kickstarts_without_rewind = 0;
-                                            let content = format!(
-                                                "Managed-context recovery exhausted its kickstart budget at {}/{} tokens; Intendant performed a surgical rewind ({} of {}) and is resuming the session.",
-                                                pressure.used_tokens,
-                                                pressure.rewind_only_limit,
-                                                managed_context_surgical_recoveries,
-                                                MANAGED_CONTEXT_MAX_SURGICAL_RECOVERIES,
-                                            );
-                                            slog(&session_log, |l| l.warn(&content));
-                                            bus.send(AppEvent::LogEntry {
-                                                session_id: live_session_id.clone(),
-                                                level: "warn".to_string(),
-                                                source: "Intendant".to_string(),
-                                                content,
-                                                turn: None,
-                                            });
-                                            next_turn = Some(continuation);
-                                            continue 'outer;
-                                        }
-                                        Err(e) => surgical_failure = Some(e),
-                                    }
-                                }
-                                let mut message = format!(
-                                    "Managed-context density tool gate kept interrupting while context stayed above the rewind-only threshold ({}/{} tokens); refusing to continue without a rewind.",
-                                    pressure.used_tokens, pressure.rewind_only_limit
-                                );
-                                match surgical_failure {
-                                    Some(failure) => message.push_str(&format!(
-                                        " Supervisor surgical rewind also failed: {failure}"
-                                    )),
-                                    None => message.push_str(&format!(
-                                        " Supervisor surgical recovery budget ({} per session) is exhausted.",
-                                        MANAGED_CONTEXT_MAX_SURGICAL_RECOVERIES
-                                    )),
-                                }
-                                slog(&session_log, |l| l.warn(&message));
-                                bus.send(AppEvent::LoopError(message));
-                                stats.terminal_outcome =
-                                    Some("managed Codex context pressure unresolved".to_string());
-                                break;
-                            }
-                            if let Some(pressure) = managed_context_density_pressure(&snapshot) {
-                                managed_context_density_block_handoffs_without_relief =
-                                    managed_context_density_block_handoffs_without_relief
-                                        .saturating_add(1);
-                                if managed_context_density_block_handoffs_without_relief
-                                    < MANAGED_CONTEXT_DENSITY_BLOCK_MAX_HANDOFFS_WITHOUT_RELIEF
-                                {
-                                    let handoff_text =
-                                        managed_context_density_handoff_text(pressure);
-                                    slog(&session_log, |l| {
-                                        l.info(&format!(
-                                            "Managed-context density tool gate interrupted the turn ({}/{} tokens, threshold {}); sending density maintenance handoff",
-                                            pressure.used_tokens,
-                                            pressure.rewind_only_limit,
-                                            pressure.recommended_rewind_limit
-                                        ))
-                                    });
-                                    next_turn = Some(
-                                        FollowUpMessage::text(handoff_text)
-                                            .managed_context_density_handoff(),
-                                    );
-                                    continue 'outer;
-                                }
-                                let message = format!(
-                                    "Managed-context density maintenance did not converge after {} handoffs ({}/{} tokens, threshold {}); refusing to ping-pong until the task timeout.",
-                                    managed_context_density_block_handoffs_without_relief,
-                                    pressure.used_tokens,
-                                    pressure.rewind_only_limit,
-                                    pressure.recommended_rewind_limit
-                                );
-                                slog(&session_log, |l| l.warn(&message));
-                                bus.send(AppEvent::LoopError(message));
-                                stats.terminal_outcome = Some(
-                                    "managed Codex density maintenance unresolved".to_string(),
-                                );
-                                break;
-                            }
-                            // Pressure dropped below the density threshold
-                            // between the block and this re-read (a fresher
-                            // backend report landed); the steer is stale —
-                            // resume the interrupted task.
-                            managed_context_density_block_handoffs_without_relief = 0;
-                            slog(&session_log, |l| {
-                                l.info(
-                                    "Managed-context density tool gate interrupted the turn, but a fresher backend report is below the density threshold; resuming the task",
-                                )
-                            });
-                            next_turn = Some(FollowUpMessage::text(
-                                "The previous turn was interrupted by a managed-context density gate, but the latest backend report now shows context pressure below the recommended density threshold, so that steer is stale. Continue the task from where it was interrupted."
-                                    .to_string(),
-                            ));
-                            continue 'outer;
-                        }
-                        Ok(None) => {
-                            slog(&session_log, |l| {
-                                l.warn(
-                                    "Managed-context density tool gate interrupted the turn, but no backend context report is available; waiting for a follow-up",
-                                )
-                            });
-                        }
-                        Err(e) => {
-                            slog(&session_log, |l| {
-                                l.warn(&format!(
-                                    "Managed-context density tool gate interrupted the turn, but context pressure could not be re-read: {}; waiting for a follow-up",
-                                    e
-                                ))
-                            });
-                        }
-                    }
-                }
             }
             DrainOutcome::Terminated { reason, exit_code } => {
                 // A pending credential reload deliberately does NOT rescue
@@ -5695,52 +4582,6 @@ pub(crate) async fn run_external_agent_mode(
                 // backend death under a pending interrupt to
                 // `Interrupted`), and the stop wins the reload.
                 stats.rounds = round;
-                let user_requested_stop =
-                    matches!(reason.as_str(), "stopped by user" | "restarting session")
-                        || reason == crate::session_supervisor::CLAUDE_EDIT_INPLACE_STOP_REASON
-                        || reason == crate::session_supervisor::CLAUDE_EDIT_SUPERSEDED_STOP_REASON;
-                if codex_managed_context_enabled && !user_requested_stop {
-                    match refresh_external_context_usage_snapshot(&mut agent, &drain_config).await {
-                        Ok(Some(snapshot)) => {
-                            if let Some(pressure) = managed_context_rewind_only_pressure(&snapshot)
-                            {
-                                let message = format!(
-                                    "Managed Codex terminated as {reason} while backend-reported pressure remains {}/{} tokens; refusing to mark the session complete.",
-                                    pressure.used_tokens,
-                                    pressure.rewind_only_limit
-                                );
-                                slog(&session_log, |l| l.warn(&message));
-                                record_external_round_inline(
-                                    &session_log,
-                                    persist_model_responses_inline,
-                                    round,
-                                    stats.turns,
-                                );
-                                bus.send(AppEvent::RoundComplete {
-                                    session_id: live_session_id.clone(),
-                                    round,
-                                    turns_in_round: stats.turns,
-                                    native_message_count: None,
-                                    project_root: round_session_root.clone(),
-                                });
-                                bus.send(AppEvent::LoopError(message));
-                                stats.terminal_outcome = Some(
-                                    "managed Codex terminated under context pressure".to_string(),
-                                );
-                                break;
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(e) => {
-                            slog(&session_log, |l| {
-                                l.debug(&format!(
-                                    "Could not re-read Codex context pressure after managed termination: {}",
-                                    e
-                                ))
-                            });
-                        }
-                    }
-                }
                 slog(&session_log, |l| {
                     l.info(&format!(
                         "External agent terminated: {} (exit code: {:?})",

@@ -2,8 +2,8 @@
 //! conversation is the parent's prefix through a chosen `seq`. Copy-only —
 //! the parent's log dir is read, never written; the child gets its own
 //! uuid log dir with a truncated `conversation.jsonl`, a rewritten
-//! `session_meta.json`, and a durable `session_relationship` line so the
-//! lineage ledger sees the `anchor-fork` edge before the child ever runs.
+//! `session_meta.json`, and a durable `session_relationship` line recording
+//! the `anchor-fork` edge before the child ever runs.
 
 use super::ForkAnchorSpec;
 use std::io::Write;
@@ -70,9 +70,7 @@ pub(crate) fn fork_native_session_at_seq(
     crate::session_log::write_session_meta_atomic(&child_log_dir, &meta.to_string())
         .map_err(|err| format!("failed to write the child session meta: {err}"))?;
 
-    // Durable lineage edge in the child's own spine, in the exact
-    // `session_relationship` shape the lineage ledger folds (the test
-    // below pins that via `read_lineage_ledger`).
+    // Durable `session_relationship` edge in the child's own spine.
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)

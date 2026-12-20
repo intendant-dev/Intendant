@@ -119,12 +119,10 @@ pub(crate) fn spawn_debug_handler(
     }
 }
 
-/// The two log sinks every mode wires after its outbound broadcaster:
-/// the session-log writer (persists bus events that aren't logged
-/// inline) and the fission-lifecycle watcher.
+/// The log sink every mode wires after its outbound broadcaster:
+/// the session-log writer (persists bus events that aren't logged inline).
 pub(crate) struct LogSinks {
     pub(crate) _session_log_writer: tokio::task::JoinHandle<()>,
-    pub(crate) _fission_lifecycle_watcher: tokio::task::JoinHandle<()>,
 }
 
 pub(crate) fn spawn_log_sinks(bus: &EventBus, session_log: &SharedSessionLog) -> LogSinks {
@@ -133,7 +131,6 @@ pub(crate) fn spawn_log_sinks(bus: &EventBus, session_log: &SharedSessionLog) ->
             bus.subscribe_session_log(),
             session_log.clone(),
         ),
-        _fission_lifecycle_watcher: start_fission_lifecycle(bus, session_log),
     }
 }
 
@@ -353,16 +350,6 @@ pub(crate) fn spawn_mode_web_gateway(
     // "daemon updated — reload" (HS6; the same chokepoint as the
     // bundle-stamp nudge).
     config.boot_id = handover.boot_id().to_string();
-    // HS6: the update-available surface — stat the running image on a
-    // slow cadence, probe changes with a bounded `--version`, chip on
-    // the handover status payload + ONE deduped notification per
-    // distinct on-disk sha.
-    crate::handover::spawn_update_watch(handover.clone());
-    // The self-update lane (the PRODUCE half): bounded behind-main /
-    // behind-latest-release checks, and the owner-click produce job
-    // (supervised children; fail-closed verify) that lands a newer
-    // binary at the watched path for the chip/one-click swap above.
-    crate::handover::spawn_update_lane(&handover);
     // The successor-exec lane (ruled 2026-07-31): on a CLI-launched,
     // UNSUPERVISED daemon the owner's explicit panel click may spawn
     // the verified on-disk build as a successor secondary, confirm its
@@ -524,24 +511,6 @@ pub(crate) fn spawn_mode_web_gateway(
         bus.clone(),
     )));
     let advertise_urls = resolve_advertise_urls_from_flags_and_config(flags, project);
-    // The ChatGPT-lane voice broker: constructed for every daemon (cheap;
-    // the app-server child spawns on demand per call), selected as the
-    // live voice lane only when `[presence] live_provider = "chatgpt"`.
-    let voice_broker = {
-        let presence_cfg = &project.config.presence;
-        let settings = crate::voice_broker::VoiceBrokerSettings {
-            provider_selected: presence_cfg.live_provider.as_deref()
-                == Some(presence_core::voice::CHATGPT_VOICE_PROVIDER),
-            app_server_command: crate::voice_broker::resolve_app_server_command(
-                presence_cfg.voice.app_server_command.as_deref(),
-                &project.config.agent.codex.command,
-            ),
-            codex_home: None,
-            state_root: crate::platform::intendant_home(),
-            voice: presence_cfg.voice.clone(),
-        };
-        Some(crate::voice_broker::VoiceBroker::new(settings, bus.clone()))
-    };
     let handle = web_gateway::spawn_web_gateway(
         web_listener
             .take()
@@ -563,7 +532,6 @@ pub(crate) fn spawn_mode_web_gateway(
         )?,
         web_tls_client_cert_required,
         web_tls_acceptor.clone(),
-        voice_broker,
     );
     // The runtime sandbox walls this port off from model-driven shells
     // (see sandbox::seatbelt_loopback_guard_clause) — recorded here, the

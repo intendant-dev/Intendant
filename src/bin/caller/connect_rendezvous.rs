@@ -402,8 +402,7 @@ struct ClientState {
     hosted_control: Option<Arc<crate::access::hosted_control::HostedControlRuntime>>,
     /// Last effective config supplied by boot or the live settings surface.
     /// Kept private: daemon-signed side channels need the configured bearer
-    /// token and custom-domain registration, but neither belongs in the
-    /// dashboard status snapshot.
+    /// token, which does not belong in the dashboard status snapshot.
     effective_config: Option<ConnectConfig>,
     /// The web gateway's TCP port — combined with the rendezvous-observed
     /// IP to advertise an ICE-TCP candidate on Connect offers.
@@ -504,7 +503,7 @@ fn rendezvous_origin_changed(current: Option<&str>, requested: Option<&str>) -> 
 }
 
 /// Only enablement, destination, and explicit daemon identity are live
-/// settings. The relay/custom-domain/auth fields belong to the boot-wired
+/// settings. The relay and auth fields belong to the boot-wired
 /// runtime and take effect together on restart. A boot bearer remains usable
 /// only while the live destination stays on the same normalized origin.
 fn live_reconfigured_connect_config(
@@ -609,7 +608,6 @@ fn apply_config_locked(config: ConnectConfig) -> Result<bool, String> {
             .expect("connect client state poisoned");
         live_reconfigured_connect_config(state.effective_config.as_ref(), config)
     };
-    crate::credential_leases::configure_dns_credential_child_scrub(&config.custom_domain);
     stop_client();
     if !config.enabled {
         let fleet_zone_observed = {
@@ -700,7 +698,6 @@ fn start_client(
     hosted_control: Arc<crate::access::hosted_control::HostedControlRuntime>,
     fleet_zone_observed: Arc<std::sync::atomic::AtomicBool>,
 ) {
-    crate::credential_leases::configure_dns_credential_child_scrub(&config.custom_domain);
     let generation = {
         let mut state = client_state()
             .lock()
@@ -1952,8 +1949,7 @@ fn signed_daemon_config(stored: Option<ConnectConfig>, status: &ConnectStatus) -
         stored.unwrap_or_else(|| crate::project::ConnectConfig::default().effective_with_env());
     // URL and daemon id are the two settings that can change live. Preserve
     // every other startup field while following the running client's current
-    // destination and identity. A bearer is scoped to its configured origin;
-    // custom-domain wiring remains boot-pinned.
+    // destination and identity. A bearer is scoped to its configured origin.
     if status.rendezvous_url.is_some() {
         if rendezvous_origin_changed(
             config.rendezvous_url.as_deref(),
@@ -1967,22 +1963,6 @@ fn signed_daemon_config(stored: Option<ConnectConfig>, status: &ConnectStatus) -
         config.daemon_id.clone_from(&status.daemon_id);
     }
     config
-}
-
-/// Exact environment fallback belonging to the currently active, validated
-/// custom-domain configuration. The name is authority metadata, never the
-/// credential value.
-pub(crate) fn active_custom_domain_dns_fallback() -> Option<(&'static str, String)> {
-    let config = client_state()
-        .lock()
-        .expect("connect client state poisoned")
-        .effective_config
-        .clone()?;
-    config
-        .custom_domain
-        .validated_dns_credential_fallback()
-        .ok()
-        .flatten()
 }
 
 /// A failed signed DNS mutation. `status` is present only when the rendezvous
@@ -2339,30 +2319,4 @@ fn daemon_authenticated(config: &ConnectConfig, builder: RequestBuilder) -> Requ
     }
 }
 
-pub(crate) fn join_url(base_url: &Url, path: &str) -> Result<Url, String> {
-    let mut url = base_url.clone();
-    {
-        let mut segments = url
-            .path_segments_mut()
-            .map_err(|_| "rendezvous_url cannot be a base URL".to_string())?;
-        let base_segments: Vec<String> = base_url
-            .path_segments()
-            .map(|segments| {
-                segments
-                    .filter(|segment| !segment.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
-        segments.clear();
-        for segment in base_segments {
-            segments.push(&segment);
-        }
-        for segment in path.split('/').filter(|segment| !segment.is_empty()) {
-            segments.push(segment);
-        }
-    }
-    url.set_query(None);
-    url.set_fragment(None);
-    Ok(url)
-}
+pub(crate) use intendant_core::fs_util::join_url;

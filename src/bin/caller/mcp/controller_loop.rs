@@ -2219,3 +2219,346 @@ pub(crate) fn schedule_error_response(
     }
     serde_json::to_string_pretty(&output).unwrap_or_else(|_| "{}".to_string())
 }
+
+impl IntendantServer {
+    #[tool(
+        description = "Schedule a controller restart workflow. Returns a restart ID and a completion token that must be passed to controller_turn_complete as the final controller action."
+    )]
+    pub(crate) async fn schedule_controller_restart(
+        &self,
+        Parameters(params): Parameters<ScheduleControllerRestartParams>,
+    ) -> String {
+        // Stdio MCP transport: owner surface (the owner's own client config).
+        self.schedule_controller_restart_scoped(params, McpToolScope::Unrestricted)
+            .await
+    }
+
+    pub(crate) async fn schedule_controller_restart_scoped(
+        &self,
+        mut params: ScheduleControllerRestartParams,
+        scope: McpToolScope<'_>,
+    ) -> String {
+        if let Some(reason) = scope_denies_daemon_lifecycle(scope, "schedule_controller_restart") {
+            return schedule_error_response(format!("Denied: {reason}"), None, None);
+        }
+        normalize_schedule_controller_restart_params(&mut params);
+        if let Err(e) = validate_schedule_controller_restart_params(&params) {
+            return schedule_error_response(e, None, None);
+        }
+
+        let restart = {
+            let mut s = self.state.write().await;
+            if let Some(active) = s.controller_restart.as_ref() {
+                if matches!(
+                    active.phase,
+                    RestartPhase::AwaitingTurnComplete
+                        | RestartPhase::Ready
+                        | RestartPhase::Restarting
+                ) {
+                    return schedule_error_response(
+                        format!(
+                            "A restart is already active (id={}, phase={:?})",
+                            active.restart_id, active.phase
+                        ),
+                        Some(active.restart_id.as_str()),
+                        Some(active.phase),
+                    );
+                }
+            }
+
+            let restart = ControllerRestartState::new(&params);
+            s.push_log(
+                LogLevel::Info,
+                format!(
+                    "Controller restart scheduled for '{}' (id={})",
+                    restart.controller_id, restart.restart_id
+                ),
+            );
+            s.controller_restart = Some(restart.clone());
+            persist_restart_state(&s.log_dir, &s.controller_restart);
+            restart
+        };
+
+        let mut output = serde_json::json!({
+            "status": "scheduled",
+            "restart_id": restart.restart_id,
+            "turn_complete_token": restart.turn_complete_token,
+            "ok": true,
+        });
+        let mut command_ok = true;
+
+        if matches!(restart.restart_after, RestartAfter::Now) {
+            match self.run_scheduled_controller_restart().await {
+                Ok(result) => {
+                    output["execution"] = serde_json::Value::String(if result.is_empty() {
+                        "ok".to_string()
+                    } else {
+                        result
+                    });
+                }
+                Err(e) => {
+                    command_ok = false;
+                    output["execution_error"] = serde_json::Value::String(e);
+                }
+            }
+        }
+        output["ok"] = serde_json::Value::Bool(command_ok);
+        let phase = {
+            let s = self.state.read().await;
+            s.controller_restart
+                .as_ref()
+                .map(restart_phase_value)
+                .unwrap_or_else(|| {
+                    serde_json::to_value(restart.phase).unwrap_or(serde_json::Value::Null)
+                })
+        };
+        output["phase"] = phase;
+
+        serde_json::to_string_pretty(&output).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    #[tool(
+        description = "Final handshake call from the controlling agent before ending its turn. Validates token and executes any pending scheduled restart."
+    )]
+    pub(crate) async fn controller_turn_complete(
+        &self,
+        Parameters(mut params): Parameters<ControllerTurnCompleteParams>,
+    ) -> String {
+        normalize_controller_turn_complete_params(&mut params);
+        {
+            let mut s = self.state.write().await;
+            let log_dir = s.log_dir.clone();
+            let Some(active) = s.controller_restart.as_mut() else {
+                return restart_error_response(
+                    "rejected",
+                    &params.restart_id,
+                    None,
+                    "No controller restart is scheduled".to_string(),
+                );
+            };
+
+            if active.restart_id != params.restart_id {
+                return restart_error_response(
+                    "rejected",
+                    &params.restart_id,
+                    Some(active.phase),
+                    "restart_id does not match the active restart".to_string(),
+                );
+            }
+            if active.turn_complete_token != params.turn_complete_token {
+                return restart_error_response(
+                    "rejected",
+                    &params.restart_id,
+                    Some(active.phase),
+                    "turn_complete_token is invalid".to_string(),
+                );
+            }
+            if !matches!(active.phase, RestartPhase::AwaitingTurnComplete) {
+                return restart_error_response(
+                    "rejected",
+                    &params.restart_id,
+                    Some(active.phase),
+                    format!(
+                        "Restart is not awaiting completion (phase={:?})",
+                        active.phase
+                    ),
+                );
+            }
+
+            active.handoff_summary = params.handoff_summary.clone();
+            active.completion_status = params.status.clone();
+            active.phase = RestartPhase::Ready;
+            active.updated_at = ControllerRestartState::now_string();
+            let restart_id = active.restart_id.clone();
+            let snapshot = s.controller_restart.clone();
+            persist_restart_state(&log_dir, &snapshot);
+            s.push_log(
+                LogLevel::Info,
+                format!("Controller turn complete acknowledged (id={})", restart_id),
+            );
+        }
+
+        match self.run_scheduled_controller_restart().await {
+            Ok(result) => {
+                let mut output = serde_json::json!({
+                    "status": "completed",
+                    "restart_id": params.restart_id,
+                    "ok": true,
+                });
+                output["execution"] = serde_json::Value::String(if result.is_empty() {
+                    "ok".to_string()
+                } else {
+                    result
+                });
+                let phase = {
+                    let s = self.state.read().await;
+                    s.controller_restart
+                        .as_ref()
+                        .map(restart_phase_value)
+                        .unwrap_or(serde_json::Value::Null)
+                };
+                output["phase"] = phase;
+                serde_json::to_string_pretty(&output).unwrap_or_else(|_| "{}".to_string())
+            }
+            Err(e) => {
+                let phase = {
+                    let s = self.state.read().await;
+                    s.controller_restart.as_ref().map(|r| r.phase)
+                };
+                restart_error_response("restart_pending", &params.restart_id, phase, e)
+            }
+        }
+    }
+
+    #[tool(
+        description = "Get the current controller restart state, if any. Returns null when no restart is tracked."
+    )]
+    pub(crate) async fn get_restart_status(&self) -> String {
+        let s = self.state.read().await;
+        let value = restart_state_public_value(s.controller_restart.as_ref());
+        serde_json::to_string_pretty(&value).unwrap_or_else(|_| "null".to_string())
+    }
+
+    #[tool(description = "Cancel a scheduled controller restart.")]
+    pub(crate) async fn cancel_controller_restart(
+        &self,
+        Parameters(params): Parameters<CancelControllerRestartParams>,
+    ) -> String {
+        // Stdio MCP transport: owner surface (the owner's own client config).
+        self.cancel_controller_restart_scoped(params, McpToolScope::Unrestricted)
+            .await
+    }
+
+    pub(crate) async fn cancel_controller_restart_scoped(
+        &self,
+        mut params: CancelControllerRestartParams,
+        scope: McpToolScope<'_>,
+    ) -> String {
+        if let Some(reason) = scope_denies_daemon_lifecycle(scope, "cancel_controller_restart") {
+            return schedule_error_response(format!("Denied: {reason}"), None, None);
+        }
+        normalize_cancel_controller_restart_params(&mut params);
+        let mut s = self.state.write().await;
+        let log_dir = s.log_dir.clone();
+        let requested_restart_id = params.restart_id.as_deref();
+        let Some(active) = s.controller_restart.as_mut() else {
+            return schedule_error_response(
+                "No controller restart is scheduled".to_string(),
+                requested_restart_id,
+                None,
+            );
+        };
+
+        if let Some(expected_id) = requested_restart_id {
+            if expected_id != active.restart_id {
+                return schedule_error_response(
+                    format!(
+                        "restart_id '{}' does not match active '{}'",
+                        expected_id, active.restart_id
+                    ),
+                    Some(active.restart_id.as_str()),
+                    Some(active.phase),
+                );
+            }
+        }
+
+        active.phase = RestartPhase::Cancelled;
+        active.updated_at = ControllerRestartState::now_string();
+        active.last_result = Some("Cancelled by operator".to_string());
+        let restart_id = active.restart_id.clone();
+        let snapshot = s.controller_restart.clone();
+        persist_restart_state(&log_dir, &snapshot);
+        s.push_log(
+            LogLevel::Info,
+            format!("Controller restart cancelled (id={})", restart_id),
+        );
+        serde_json::json!({
+            "status": "cancelled",
+            "ok": true,
+            "restart_id": restart_id,
+            "phase": RestartPhase::Cancelled,
+        })
+        .to_string()
+    }
+
+    #[tool(
+        description = "Request graceful controller-loop halt. By default this blocks all future cycles until cleared; set persistent=false for one-shot halt-after-cycle behavior."
+    )]
+    pub(crate) async fn request_controller_loop_halt(
+        &self,
+        Parameters(params): Parameters<RequestControllerLoopHaltParams>,
+    ) -> String {
+        let loop_dir = controller_loop_dir();
+        let persistent = params.persistent.unwrap_or(true);
+        if let Err(e) = request_loop_halt_marker(&loop_dir, persistent) {
+            return serde_json::json!({
+                "ok": false,
+                "error": e,
+            })
+            .to_string();
+        }
+        self.state
+            .read()
+            .await
+            .invalidate_controller_loop_raw_status_cache();
+        collect_controller_loop_status(&loop_dir).to_string()
+    }
+
+    #[tool(description = "Clear controller-loop halt flags so future cycles may start again.")]
+    pub(crate) async fn clear_controller_loop_halt(&self) -> String {
+        let loop_dir = controller_loop_dir();
+        if let Err(e) = clear_loop_halt_markers(&loop_dir) {
+            return serde_json::json!({
+                "ok": false,
+                "error": e,
+            })
+            .to_string();
+        }
+        self.state
+            .read()
+            .await
+            .invalidate_controller_loop_raw_status_cache();
+        collect_controller_loop_status(&loop_dir).to_string()
+    }
+
+    #[tool(
+        description = "Intervene in the active controller loop: mode='stop' requests graceful stop; mode='abort' requests immediate kill."
+    )]
+    pub(crate) async fn intervene_controller_loop(
+        &self,
+        Parameters(params): Parameters<InterveneControllerLoopParams>,
+    ) -> String {
+        let loop_dir = controller_loop_dir();
+        match request_loop_intervention_marker(&loop_dir, &params.mode) {
+            Ok(intervention) => {
+                self.state
+                    .read()
+                    .await
+                    .invalidate_controller_loop_raw_status_cache();
+                let mut status = collect_controller_loop_status(&loop_dir);
+                add_controller_loop_intervention_report(&mut status, &intervention);
+                serde_json::json!({
+                    "ok": true,
+                    "mode": intervention.mode.as_str(),
+                    "intervention": controller_loop_intervention_report(&intervention),
+                    "status": status,
+                })
+                .to_string()
+            }
+            Err(e) => serde_json::json!({
+                "ok": false,
+                "error": e,
+            })
+            .to_string(),
+        }
+    }
+
+    #[tool(
+        description = "Get normalized controller-loop health: latest run pointers, halt/intervention flags, lock owner, and active wrapper/codex PID counts."
+    )]
+    pub(crate) async fn get_controller_loop_status(&self) -> String {
+        collect_controller_loop_status_with_state(&controller_loop_dir(), &self.state)
+            .await
+            .to_string()
+    }
+}

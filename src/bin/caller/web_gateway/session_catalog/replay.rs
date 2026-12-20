@@ -1158,13 +1158,26 @@ pub(crate) fn compact_context_snapshot_raw_for_replay(entry: &mut serde_json::Va
     }
 
     let raw_payload = std::mem::take(raw);
-    *raw = crate::external_agent::codex::codex_context_archive_payload(
-        raw_payload,
-        &request_id,
-        request_index,
-        &format,
-        false,
-    );
+    let raw_bytes_len = serde_json::to_vec(&raw_payload)
+        .map(|b| b.len())
+        .unwrap_or(0);
+    *raw = serde_json::json!({
+        "_intendant_context": {
+            "archive_mode": "summary",
+            "raw_archived": false,
+            "raw_bytes": raw_bytes_len,
+            "request_id": request_id,
+            "request_index": request_index,
+            "format": format,
+        },
+        "summary": {
+            "kind": "compact_context_snapshot",
+            "raw_bytes": raw_bytes_len,
+            "part_count": 0,
+            "exact_replay_available": false,
+        },
+        "summary_parts": [],
+    });
     if let Some(snapshot_file) = snapshot_file.as_deref() {
         // Same fact as above: this arm summarized a raw that was loaded
         // from the sidecar in this pass, so the file exists right now.

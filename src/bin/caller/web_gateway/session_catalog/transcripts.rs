@@ -2019,14 +2019,6 @@ pub(crate) fn append_external_context_snapshot_replay_entries(
     let mut snapshot_entries = Vec::new();
     for dir in external_context_snapshot_replay_log_dirs(home, source, session_id) {
         let Ok(contents) = std::fs::read_to_string(dir.join("session.jsonl")) else {
-            if seen.is_empty() {
-                append_external_context_trace_replay_entries(
-                    &dir,
-                    session_id,
-                    &mut seen,
-                    &mut snapshot_entries,
-                );
-            }
             continue;
         };
         let external_replay_session_id = external_backend_session_id_from_replay(&contents);
@@ -2064,14 +2056,6 @@ pub(crate) fn append_external_context_snapshot_replay_entries(
             if seen.insert(key) {
                 snapshot_entries.push(entry);
             }
-        }
-        if seen.is_empty() {
-            append_external_context_trace_replay_entries(
-                &dir,
-                session_id,
-                &mut seen,
-                &mut snapshot_entries,
-            );
         }
     }
     snapshot_entries.sort_by_key(context_snapshot_replay_entry_sort_key);
@@ -2147,65 +2131,6 @@ pub(crate) fn recent_intendant_log_dirs(home: &Path, limit: usize) -> Vec<PathBu
     dirs.sort_by_key(|d| std::cmp::Reverse(d.0));
     dirs.truncate(limit);
     dirs.into_iter().map(|(_, path)| path).collect()
-}
-
-pub(crate) fn append_external_context_trace_replay_entries(
-    log_dir: &Path,
-    session_id: &str,
-    seen: &mut HashSet<String>,
-    entries: &mut Vec<serde_json::Value>,
-) {
-    let trace_root = log_dir.join("model-request-traces");
-    if !trace_root.is_dir() {
-        return;
-    }
-    let Ok(snapshots) = crate::external_agent::codex::context_snapshots_from_trace_archive(
-        &trace_root,
-        session_id,
-        false,
-    ) else {
-        return;
-    };
-    for snapshot in snapshots {
-        let entry = external_context_snapshot_replay_entry_from_trace(session_id, snapshot);
-        let key = context_snapshot_replay_entry_key(&entry);
-        if seen.insert(key) {
-            entries.push(entry);
-        }
-    }
-}
-
-pub(crate) fn external_context_snapshot_replay_entry_from_trace(
-    session_id: &str,
-    snapshot: crate::external_agent::AgentContextSnapshot,
-) -> serde_json::Value {
-    serde_json::to_value(crate::types::OutboundEvent::ContextSnapshot {
-        session_id: Some(session_id.to_string()),
-        source: snapshot.source,
-        label: snapshot.label,
-        request_id: snapshot.request_id,
-        request_index: snapshot.request_index,
-        turn: None,
-        format: snapshot.format,
-        token_count: snapshot.token_count,
-        token_count_kind: snapshot
-            .token_count_kind
-            .map(|kind| kind.as_str().to_string()),
-        context_window: snapshot.context_window,
-        hard_context_window: snapshot.hard_context_window,
-        item_count: snapshot.item_count,
-        raw: snapshot.raw,
-    })
-    .unwrap_or_else(|_| {
-        serde_json::json!({
-            "event": "context_snapshot",
-            "session_id": session_id,
-            "source": "codex",
-            "label": "Codex request payload",
-            "format": "codex.inference_request_payload.v1",
-            "raw": serde_json::json!({}),
-        })
-    })
 }
 
 pub(crate) fn context_snapshot_replay_entry_matches_session(

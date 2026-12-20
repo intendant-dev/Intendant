@@ -4,9 +4,94 @@
 //! swept after a retention window.
 
 use super::ForkAnchorSpec;
-use crate::managed_context_ops::{rollout_user_turns, shared_context_rewind_anchor_scan};
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use crate::codex_history::{codex_payload_user_text, is_codex_injected_user_text_for_main};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RolloutUserTurn {
+    pub(crate) index: u32,
+    pub(crate) line: usize,
+    pub(crate) text: String,
+}
+
+pub(crate) fn rollout_user_turns(rollout_path: &Path) -> io::Result<Vec<RolloutUserTurn>> {
+    let file = std::fs::File::open(rollout_path)?;
+    let reader = io::BufReader::new(file);
+    let mut saw_user_message_event = false;
+    let mut event_turns = Vec::new();
+    let mut fallback_turns = Vec::new();
+
+    for (line_index, line) in reader.lines().enumerate() {
+        let line = line?;
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        match entry.get("type").and_then(|value| value.as_str()) {
+            Some("event_msg") => {
+                let Some(payload) = entry.get("payload") else {
+                    continue;
+                };
+                match payload.get("type").and_then(|value| value.as_str()) {
+                    Some("user_message") => {
+                        saw_user_message_event = true;
+                        if let Some(text) = payload
+                            .get("message")
+                            .and_then(|value| value.as_str())
+                            .filter(|text| !is_codex_injected_user_text_for_main(text))
+                        {
+                            push_rollout_user_turn(
+                                &mut event_turns,
+                                line_index.saturating_add(1),
+                                text.to_string(),
+                            );
+                        }
+                    }
+                    Some("thread_rolled_back") => {
+                        let turns_to_drop = payload
+                            .get("num_turns")
+                            .and_then(|value| value.as_u64())
+                            .unwrap_or(0) as u32;
+                        truncate_rollout_user_turns(&mut event_turns, turns_to_drop);
+                        truncate_rollout_user_turns(&mut fallback_turns, turns_to_drop);
+                    }
+                    _ => {}
+                }
+            }
+            Some("response_item") => {
+                let Some(payload) = entry.get("payload") else {
+                    continue;
+                };
+                if let Some(text) = codex_payload_user_text(payload) {
+                    push_rollout_user_turn(&mut fallback_turns, line_index.saturating_add(1), text);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Ok(if saw_user_message_event {
+        event_turns
+    } else {
+        fallback_turns
+    })
+}
+
+fn push_rollout_user_turn(turns: &mut Vec<RolloutUserTurn>, line: usize, text: String) {
+    turns.push(RolloutUserTurn {
+        index: turns.len().saturating_add(1) as u32,
+        line,
+        text,
+    });
+}
+
+fn truncate_rollout_user_turns(turns: &mut Vec<RolloutUserTurn>, turns_to_drop: u32) {
+    if turns_to_drop == 0 || turns.is_empty() {
+        return;
+    }
+    let keep = turns.len().saturating_sub(turns_to_drop as usize);
+    turns.truncate(keep);
+}
 
 /// How the fresh forked child gets trimmed to the anchor before its first
 /// turn.
@@ -212,7 +297,7 @@ fn sweep_stale_stagings(staging_root: &Path) {
 pub(crate) fn codex_anchor_turn_cut(
     staged: &Path,
     anchor: &ForkAnchorSpec,
-    managed_binary: bool,
+    _managed_binary: bool,
 ) -> Result<CodexForkCut, String> {
     let turns = rollout_user_turns(staged)
         .map_err(|err| format!("failed to scan the staged rollout: {err}"))?;
@@ -240,51 +325,7 @@ pub(crate) fn codex_anchor_turn_cut(
             }
         }
         "item-anchor" => {
-            let item_id = anchor
-                .item_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| "an item anchor needs an `item_id`".to_string())?;
-            let scan = shared_context_rewind_anchor_scan(staged)
-                .map_err(|err| format!("failed to scan the staged rollout: {err}"))?;
-            let entry = scan
-                .catalog
-                .iter()
-                .find(|entry| entry.item_id == item_id)
-                .ok_or_else(|| {
-                    format!(
-                        "item anchor {item_id} not found in the staged rollout \
-                         (history may have moved since the fork points were read)"
-                    )
-                })?;
-            if managed_binary {
-                let position = anchor
-                    .position
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|position| matches!(*position, "before" | "after"))
-                    .unwrap_or("after");
-                return Ok(CodexForkCut::ItemAnchor {
-                    item_id: item_id.to_string(),
-                    position: position.to_string(),
-                });
-            }
-            // Vanilla rounding: the cut lands at the boundary before the
-            // anchor's containing turn (the catalog's `effective_cut`).
-            let containing_turn = turns
-                .iter()
-                .take_while(|turn| turn.line <= entry.first_line)
-                .count() as u32;
-            let keep = containing_turn.saturating_sub(1);
-            if keep == 0 {
-                return Err(
-                    "this item anchor precedes the first turn: a vanilla-binary fork would \
-                     keep nothing (the managed codex binary can cut it exactly)"
-                        .to_string(),
-                );
-            }
-            Ok(CodexForkCut::Turns(total - keep))
+            Err("item-anchor forks are not supported; fork at a turn boundary instead".to_string())
         }
         other => Err(format!("unsupported codex fork anchor kind: {other}")),
     }

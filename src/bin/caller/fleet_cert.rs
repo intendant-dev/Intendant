@@ -474,6 +474,7 @@ pub(crate) fn current_fleet_name_in(cert_dir: &Path) -> Result<Option<String>, S
     load_fleet_origin_provenance_in(cert_dir).map(|provenance| provenance.name)
 }
 
+#[cfg(test)]
 fn provenance_controls_name(
     provenance: &FleetOriginProvenance,
     name: &str,
@@ -496,24 +497,9 @@ fn provenance_controls_name(
         }))
 }
 
+#[cfg(test)]
 pub(crate) fn is_service_controlled_name_in(cert_dir: &Path, name: &str) -> Result<bool, String> {
     let provenance = load_fleet_origin_provenance_cached_arc_in(cert_dir)?;
-    provenance_controls_name(&provenance, name)
-}
-
-/// Classify a synchronous request-serving path without waiting for the target
-/// authority-store lock. Lock contention rejects the custom-domain lane
-/// closed; a successful immediate lock fences both present and absent
-/// provenance generations against cross-process replacement.
-pub(crate) fn is_service_controlled_name_live_in(
-    cert_dir: &Path,
-    name: &str,
-) -> Result<bool, String> {
-    let provenance = crate::access::authority_store::try_with_lock(cert_dir, || {
-        load_fleet_origin_provenance_cached_arc_with_absence_fence_in(cert_dir, true)
-            .map_err(crate::access::AccessError)
-    })
-    .map_err(|error| error.to_string())?;
     provenance_controls_name(&provenance, name)
 }
 

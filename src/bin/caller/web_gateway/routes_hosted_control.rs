@@ -9,20 +9,6 @@ pub(crate) fn is_public_hosted_control_path(method: &str, path: &str) -> bool {
             | ("POST", "/api/hosted-control/anchor-decisions")
             | ("GET", "/api/hosted-control/certificate-ledger")
             | ("POST", "/api/hosted-control/witness-reports")
-            | ("POST", "/api/hosted-control/passkey/start")
-            | ("POST", "/api/hosted-control/passkey/finish")
-            | ("POST", "/api/hosted-control/passkey/register/start")
-            | ("POST", "/api/hosted-control/passkey/register/finish")
-    )
-}
-
-pub(crate) fn is_custom_domain_only_hosted_control_path(method: &str, path: &str) -> bool {
-    matches!(
-        (method, path),
-        ("POST", "/api/hosted-control/passkey/start")
-            | ("POST", "/api/hosted-control/passkey/finish")
-            | ("POST", "/api/hosted-control/passkey/register/start")
-            | ("POST", "/api/hosted-control/passkey/register/finish")
     )
 }
 
@@ -32,68 +18,6 @@ pub(crate) fn is_fleet_only_hosted_control_path(method: &str, path: &str) -> boo
             (method, path),
             ("GET", "/api/hosted-control/certificate-ledger")
         )
-}
-
-pub(crate) fn is_public_lease_ingress(discovery_only: bool, custom_domain_sni: bool) -> bool {
-    discovery_only || custom_domain_sni
-}
-
-pub(crate) fn is_public_control_lane_configured(
-    discovery_only: bool,
-    custom_domain_sni: bool,
-    fleet_lane_enabled: bool,
-) -> bool {
-    custom_domain_sni || (discovery_only && fleet_lane_enabled)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PublicControlLane<'a> {
-    pub(crate) discovery_only: bool,
-    pub(crate) public_lease_ingress: bool,
-    pub(crate) configured: bool,
-    pub(crate) live_custom_domain: Option<&'a str>,
-    pub(crate) custom_domain_revoked: bool,
-}
-
-/// Derive the public-lane classification from live custom-name eligibility.
-/// Retaining the selected custom SNI separately from its current eligibility
-/// prevents a revoked owner-name lane from falling through to the fleet-lane
-/// switch on an already-open TLS connection.
-pub(crate) fn classify_public_control_lane<'a>(
-    base_discovery_only: bool,
-    selected_custom_domain: Option<&'a str>,
-    custom_domain_enabled: bool,
-    fleet_lane_enabled: bool,
-) -> PublicControlLane<'a> {
-    let live_custom_domain = selected_custom_domain.filter(|_| custom_domain_enabled);
-    let custom_domain_revoked = selected_custom_domain.is_some() && live_custom_domain.is_none();
-    let discovery_only = base_discovery_only || custom_domain_revoked;
-    let public_lease_ingress =
-        is_public_lease_ingress(discovery_only, live_custom_domain.is_some());
-    let configured = !custom_domain_revoked
-        && is_public_control_lane_configured(
-            discovery_only,
-            live_custom_domain.is_some(),
-            fleet_lane_enabled,
-        );
-    PublicControlLane {
-        discovery_only,
-        public_lease_ingress,
-        configured,
-        live_custom_domain,
-        custom_domain_revoked,
-    }
-}
-
-/// A proof or ticket can cross an authority-store await after the TLS lane was
-/// classified. Recheck the mutable owner-name gate before converting that
-/// result into HTTP or WebSocket authority.
-pub(crate) fn custom_domain_hosted_authority_revoked(
-    custom_domain_selected: bool,
-    hosted_authority_present: bool,
-    custom_domain_enabled: impl FnOnce() -> bool,
-) -> bool {
-    custom_domain_selected && hosted_authority_present && !custom_domain_enabled()
 }
 
 fn json_value<T: serde::Serialize>(value: T) -> ApiResponse {
@@ -111,13 +35,12 @@ static HOSTED_AUTHORITY_WORKERS: tokio::sync::Semaphore = tokio::sync::Semaphore
 
 /// Live authority carried across an HTTP request after its proof nonce has
 /// been consumed. Request-body reads can be long enough for the lease, IAM
-/// snapshot, certificate guard, or owner-name eligibility to change, so
-/// handlers refresh this value immediately before dispatching effects and
-/// response streams retain its cheap opening-grant predicate until teardown.
+/// snapshot, or certificate guard to change, so handlers refresh this value
+/// immediately before dispatching effects and response streams retain its
+/// cheap opening-grant predicate until teardown.
 #[derive(Clone)]
 pub(crate) struct HostedHttpAuthority {
     runtime: Arc<crate::access::hosted_control::HostedControlRuntime>,
-    custom_domain: Option<Arc<crate::custom_domain::CustomDomainRuntime>>,
     live_grant: crate::dashboard_control::DashboardControlGrant,
     iam_cert_dir: PathBuf,
     verified: crate::access::hosted_control::VerifiedHostedLease,
@@ -126,7 +49,6 @@ pub(crate) struct HostedHttpAuthority {
 impl HostedHttpAuthority {
     pub(crate) fn new(
         runtime: Arc<crate::access::hosted_control::HostedControlRuntime>,
-        custom_domain: Option<Arc<crate::custom_domain::CustomDomainRuntime>>,
         iam_cert_dir: PathBuf,
         verified: crate::access::hosted_control::VerifiedHostedLease,
     ) -> Self {
@@ -138,7 +60,6 @@ impl HostedHttpAuthority {
         };
         Self {
             runtime,
-            custom_domain,
             live_grant,
             iam_cert_dir,
             verified,
@@ -157,35 +78,20 @@ impl HostedHttpAuthority {
         }
     }
 
-    pub(crate) fn ensure_custom_domain_live(&self) -> Result<(), String> {
-        if self
-            .custom_domain
-            .as_ref()
-            .is_some_and(|runtime| !runtime.enabled())
-        {
-            return Err("custom-domain control became unavailable during the request".to_string());
-        }
-        Ok(())
-    }
-
     /// Cheap recurring predicate for an already-admitted response pump.
     /// Mirrors the WebSocket guard: the exact opening grant remains live,
-    /// including hosted lease status/expiry, ceiling, and certificate guard,
-    /// while a custom-domain request also retains owner-name eligibility.
+    /// including hosted lease status/expiry, ceiling, and certificate guard.
     pub(crate) fn opening_authority_is_current(&self) -> bool {
-        self.ensure_custom_domain_live().is_ok() && self.live_grant.opening_authority_is_current()
+        self.live_grant.opening_authority_is_current()
     }
 
     pub(crate) async fn revalidate(&self) -> Result<Self, String> {
-        self.ensure_custom_domain_live()?;
         let runtime = Arc::clone(&self.runtime);
         let opening = self.verified.clone();
         let verified =
             run_hosted_authority_io(move || runtime.revalidate_verified_lease(&opening)).await?;
-        self.ensure_custom_domain_live()?;
         Ok(Self::new(
             Arc::clone(&self.runtime),
-            self.custom_domain.clone(),
             self.iam_cert_dir.clone(),
             verified,
         ))
@@ -250,19 +156,11 @@ pub(crate) fn public_origin_from_request(
     is_tls: bool,
     tls_server_name: Option<&str>,
     tls_fleet_domain: Option<&str>,
-    tls_custom_domain: Option<&str>,
 ) -> Result<String, String> {
     let origin = fleet_origin_from_request(header_text, is_tls)?;
-    let classified_name = match (tls_fleet_domain, tls_custom_domain) {
-        (Some(name), None) | (None, Some(name)) => Some(name),
-        (Some(_), Some(_)) => {
-            return Err("public TLS server-name provenance is ambiguous".to_string())
-        }
-        (None, None) => None,
-    };
     let selected_name = tls_server_name
         .ok_or_else(|| "hosted control requires an exact public TLS server name".to_string())?;
-    if classified_name.is_some_and(|classified| classified != selected_name) {
+    if tls_fleet_domain.is_some_and(|classified| classified != selected_name) {
         return Err("public TLS server-name provenance does not match its lane".to_string());
     }
     let request_name = url::Url::parse(&origin)
@@ -299,38 +197,20 @@ pub(crate) fn hosted_request_proof_from_headers(
 pub(crate) async fn handle_hosted_control_bootstrap(
     stream: DemuxStream,
     runtime: Arc<crate::access::hosted_control::HostedControlRuntime>,
-    custom_domain: Arc<crate::custom_domain::CustomDomainRuntime>,
     header_text: &str,
     is_tls: bool,
     tls_server_name: Option<&str>,
     tls_fleet_domain: Option<&str>,
-    tls_custom_domain: Option<&str>,
     cors: crate::gateway_routes::CorsPosture,
 ) {
-    let result = match public_origin_from_request(
-        header_text,
-        is_tls,
-        tls_server_name,
-        tls_fleet_domain,
-        tls_custom_domain,
-    ) {
-        Ok(origin) => {
-            let runtime = Arc::clone(&runtime);
-            let custom_domain = Arc::clone(&custom_domain);
-            run_hosted_authority_io(move || {
-                let mut bootstrap = runtime.bootstrap(&origin)?;
-                if custom_domain.matches_origin(&origin) {
-                    let snapshot = custom_domain.snapshot();
-                    bootstrap.custom_domain = true;
-                    bootstrap.rp_id = snapshot.rp_id;
-                    bootstrap.passkey_available = !snapshot.passkeys.is_empty();
-                }
-                Ok(bootstrap)
-            })
-            .await
-        }
-        Err(error) => Err(error),
-    };
+    let result =
+        match public_origin_from_request(header_text, is_tls, tls_server_name, tls_fleet_domain) {
+            Ok(origin) => {
+                let runtime = Arc::clone(&runtime);
+                run_hosted_authority_io(move || runtime.bootstrap(&origin)).await
+            }
+            Err(error) => Err(error),
+        };
     let response = match result {
         Ok(bootstrap) => json_value(bootstrap),
         Err(error) if !runtime.configured() => ApiResponse::json_error(404, error),
@@ -379,126 +259,6 @@ pub(crate) async fn handle_hosted_control_request_create(
         Err(error) if !runtime.enabled() => ApiResponse::json_error(503, error),
         Err(error) if error == HOSTED_AUTHORITY_BUSY_ERROR => ApiResponse::json_error(429, error),
         Err(error) => ApiResponse::json_error(400, error),
-    };
-    write_api_response(stream, response, cors, None).await;
-}
-
-#[allow(clippy::too_many_arguments)] // request-edge dependencies and distinct TLS provenance, not one mutable bundle
-pub(crate) async fn handle_custom_domain_passkey(
-    stream: DemuxStream,
-    path: &str,
-    body: String,
-    custom_domain: Arc<crate::custom_domain::CustomDomainRuntime>,
-    header_text: &str,
-    is_tls: bool,
-    tls_server_name: Option<&str>,
-    tls_fleet_domain: Option<&str>,
-    tls_custom_domain: Option<&str>,
-    source_bucket: Option<&str>,
-    cors: crate::gateway_routes::CorsPosture,
-) {
-    let result = match public_origin_from_request(
-        header_text,
-        is_tls,
-        tls_server_name,
-        tls_fleet_domain,
-        tls_custom_domain,
-    ) {
-        Ok(origin) => {
-            let custom_domain = Arc::clone(&custom_domain);
-            let path = path.to_string();
-            let source_bucket = source_bucket.map(str::to_string);
-            run_hosted_authority_io(move || {
-                let configured = custom_domain.configured();
-                let enabled = custom_domain.enabled();
-                let result = if !enabled || custom_domain.origin() != Some(origin.as_str()) {
-                    Err("custom-domain passkey endpoint is unavailable on this origin".into())
-                } else {
-                    (|| -> Result<serde_json::Value, String> {
-                        match path.as_str() {
-                            "/api/hosted-control/passkey/register/start" => {
-                                let input = serde_json::from_str::<
-                                    crate::custom_domain::RegistrationStartInput,
-                                >(&body)
-                                .map_err(|error| {
-                                    format!("invalid passkey registration start: {error}")
-                                })?;
-                                custom_domain
-                                    .registration_start(input, &origin)
-                                    .and_then(|value| {
-                                        serde_json::to_value(value)
-                                            .map_err(|error| error.to_string())
-                                    })
-                            }
-                            "/api/hosted-control/passkey/register/finish" => {
-                                let input = serde_json::from_str::<
-                                    crate::custom_domain::RegistrationFinishInput,
-                                >(&body)
-                                .map_err(|error| {
-                                    format!("invalid passkey registration finish: {error}")
-                                })?;
-                                custom_domain.registration_finish(input).map(|value| {
-                                    serde_json::json!({
-                                        "ok": true,
-                                        "passkey": value,
-                                    })
-                                })
-                            }
-                            "/api/hosted-control/passkey/start" => {
-                                let input = serde_json::from_str::<
-                                    crate::custom_domain::AuthenticationStartInput,
-                                >(&body)
-                                .map_err(|error| {
-                                    format!("invalid passkey start request: {error}")
-                                })?;
-                                custom_domain
-                                    .authentication_start(input, &origin, source_bucket.as_deref())
-                                    .and_then(|value| {
-                                        serde_json::to_value(value)
-                                            .map_err(|error| error.to_string())
-                                    })
-                            }
-                            "/api/hosted-control/passkey/finish" => {
-                                let input = serde_json::from_str::<
-                                    crate::custom_domain::AuthenticationFinishInput,
-                                >(&body)
-                                .map_err(|error| {
-                                    format!("invalid passkey finish request: {error}")
-                                })?;
-                                custom_domain
-                                    .authentication_finish(input, &origin)
-                                    .and_then(|value| {
-                                        serde_json::to_value(value)
-                                            .map_err(|error| error.to_string())
-                                    })
-                            }
-                            _ => Err("custom-domain passkey endpoint was not found".to_string()),
-                        }
-                    })()
-                };
-                Ok((result, configured, enabled))
-            })
-            .await
-        }
-        Err(error) => {
-            let custom_domain = Arc::clone(&custom_domain);
-            run_hosted_authority_io(move || {
-                Ok((
-                    Err(error),
-                    custom_domain.configured(),
-                    custom_domain.enabled(),
-                ))
-            })
-            .await
-        }
-    };
-    let response = match result {
-        Ok((Ok(value), _, _)) => ApiResponse::json(200, JsonBody::Value(value)),
-        Ok((Err(error), false, _)) => ApiResponse::json_error(404, error),
-        Ok((Err(error), _, false)) => ApiResponse::json_error(503, error),
-        Ok((Err(error), _, _)) => ApiResponse::json_error(400, error),
-        Err(error) if error == HOSTED_AUTHORITY_BUSY_ERROR => ApiResponse::json_error(429, error),
-        Err(error) => ApiResponse::json_error(500, error),
     };
     write_api_response(stream, response, cors, None).await;
 }
@@ -724,12 +484,11 @@ pub(crate) async fn handle_hosted_control_management(
     path: &str,
     body: String,
     runtime: Arc<crate::access::hosted_control::HostedControlRuntime>,
-    custom_domain: Arc<crate::custom_domain::CustomDomainRuntime>,
     authority: HttpAccessContext,
     cors: crate::gateway_routes::CorsPosture,
     fleet_origin: Option<&str>,
 ) {
-    if !runtime.configured() && !custom_domain.configured() {
+    if !runtime.configured() {
         write_api_response(
             stream,
             ApiResponse::json_error(404, "hosted control is disabled"),
@@ -754,44 +513,10 @@ pub(crate) async fn handle_hosted_control_management(
     }
     let actor = &authority.principal;
     let response = match (method, path) {
-        ("GET", "/api/access/hosted-control") => {
-            let value = if runtime.configured() {
-                runtime
-                    .management_snapshot()
-                    .map_err(|error| error.to_string())
-                    .and_then(|snapshot| {
-                        serde_json::to_value(snapshot).map_err(|error| error.to_string())
-                    })
-            } else {
-                Ok(serde_json::json!({"configured": false, "enabled": false}))
-            };
-            match value {
-                Ok(mut value) => {
-                    value["custom_domain"] = serde_json::to_value(custom_domain.snapshot())
-                        .unwrap_or(serde_json::Value::Null);
-                    ApiResponse::json(200, JsonBody::Value(value))
-                }
-                Err(error) => ApiResponse::json_error(500, error),
-            }
-        }
-        ("POST", "/api/access/hosted-control/passkeys/enrollment") => {
-            match serde_json::from_str::<crate::custom_domain::RegistrationInviteInput>(&body)
-                .map_err(|error| format!("invalid passkey enrollment invitation: {error}"))
-                .and_then(|input| custom_domain.registration_invite(input))
-            {
-                Ok(invitation) => json_value(invitation),
-                Err(error) => ApiResponse::json_error(400, error),
-            }
-        }
-        ("POST", "/api/access/hosted-control/passkeys/revoke") => {
-            match serde_json::from_str::<crate::custom_domain::RevokeInput>(&body)
-                .map_err(|error| format!("invalid passkey revocation: {error}"))
-                .and_then(|input| custom_domain.revoke(input))
-            {
-                Ok(revoked) => json_value(serde_json::json!({"ok": true, "revoked": revoked})),
-                Err(error) => ApiResponse::json_error(400, error),
-            }
-        }
+        ("GET", "/api/access/hosted-control") => match runtime.management_snapshot() {
+            Ok(snapshot) => json_value(snapshot),
+            Err(error) => ApiResponse::json_error(500, error.to_string()),
+        },
         ("POST", "/api/access/hosted-control/requests/decide") => match serde_json::from_str::<
             crate::access::hosted_control::HostedLeaseDecisionInput,
         >(&body)

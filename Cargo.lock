@@ -2038,7 +2038,6 @@ version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0bab31817bfb44672a252e97fe81cd0c18d1b2cf892108922f6818820df8c643"
 dependencies = [
- "bitflags 2.11.0",
  "data-encoding",
  "idna",
  "ipnet",
@@ -2046,10 +2045,8 @@ dependencies = [
  "once_cell",
  "rand 0.10.1",
  "ring",
- "rustls-pki-types",
  "serde",
  "thiserror 2.0.18",
- "time",
  "tinyvec",
  "tracing",
  "url",
@@ -2490,7 +2487,6 @@ dependencies = [
  "env_logger",
  "flate2",
  "futures-util",
- "hickory-proto",
  "image",
  "instant-acme",
  "intendant-assets",
@@ -2504,7 +2500,6 @@ dependencies = [
  "nix 0.28.0",
  "notify",
  "p12-keystore",
- "passkey-auth",
  "pem",
  "portable-pty",
  "presence-core",
@@ -2597,10 +2592,12 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
  "socket2",
  "tempfile",
  "tokio",
  "toml",
+ "url",
 ]
 
 [[package]]
@@ -6968,20 +6965,6 @@ name = "xml-rs"
 version = "0.8.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ae8337f8a065cfc972643663ea4279e04e7256de865aa66fe25cec5fb912d3f"
-
-[[package]]
-name = "xr-web"
-version = "0.1.0"
-dependencies = [
- "console_error_panic_hook",
- "js-sys",
- "serde",
- "serde-wasm-bindgen",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
 
 [[package]]
 name = "yansi-term"

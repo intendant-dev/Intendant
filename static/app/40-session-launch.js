@@ -123,7 +123,29 @@ function sessionConfigMetadata(sessionOrId) {
     intendantSessionId: intendantId || live.intendantSessionId || backendLive.intendantSessionId || '',
     capabilities: live.capabilities || backendLive.capabilities || raw?.capabilities || cached.capabilities || null,
   };
-  return managedContextNormalizeSessionMeta(merged, sid || backendId);
+  const ownSessionId = String(merged.session_id || merged.sessionId || sid || backendId || '').trim();
+  const normalizedBackendId = String(merged.backend_session_id || merged.backendSessionId || '').trim();
+  const normalizedIntendantId =
+    String(merged.intendant_session_id || merged.intendantSessionId || '').trim() ||
+    (normalizedBackendId && ownSessionId && ownSessionId !== normalizedBackendId ? ownSessionId : '');
+  const backendSource = String(merged.backend_source || merged.backendSource || '').trim();
+  const sourceLabel = String(
+    merged.backend_source_label ||
+    merged.backendSourceLabel ||
+    merged.source_label ||
+    merged.sourceLabel ||
+    merged.backend_source ||
+    merged.backendSource ||
+    merged.source ||
+    ''
+  ).trim();
+  return {
+    ...merged,
+    ...(normalizedBackendId ? { backendSessionId: normalizedBackendId } : {}),
+    ...(normalizedIntendantId ? { intendantSessionId: normalizedIntendantId } : {}),
+    ...(backendSource ? { backendSource, source: backendSource } : {}),
+    ...(sourceLabel ? { sourceLabel } : {}),
+  };
 }
 
 // (There is deliberately no "launch overrides from session metadata"

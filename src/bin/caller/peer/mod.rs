@@ -1,14 +1,14 @@
 //! Peer agent federation layer.
 //!
 //! Intendant federates with other autonomous agent daemons — other
-//! Intendants, OpenClaw gateways, A2A-speaking peers, MCP-server-shaped
-//! peers — as equals. Federation is distinct from [`crate::external_agent`],
+//! Intendants, A2A-speaking peers, and MCP-server-shaped peers — as
+//! equals. Federation is distinct from [`crate::external_agent`],
 //! which models subordinate coding-CLI processes that Intendant supervises:
 //!
 //! - `external_agent` = "I spawn a process and give it a task." Master/worker.
 //!   harness-shaped. Right for Codex / Claude Code / Kimi Code / Pi / Aider / goose.
 //! - `peer`           = "I federate with a peer daemon." Peer/peer.
-//!   A2A-shaped. Right for OpenClaw / Hermes / Letta / another Intendant.
+//!   A2A-shaped. Right for Hermes / Letta / another Intendant.
 //!
 //! The two are orthogonal and compose: a peer Intendant can itself
 //! supervise a Codex subprocess via its local `external_agent` layer
@@ -36,17 +36,16 @@
 //!   `Deserialize` impls plus an `as_str` / `from_wire` pair. The
 //!   `from_wire` helper returns the `Unknown` variant for unrecognized
 //!   strings rather than failing. Examples: `PeerKind`,
-//!   `McpTransportKind`, `OpenClawRole`, `PeerStatus`, `ActivityKind`.
+//!   `McpTransportKind`, `PeerStatus`, `ActivityKind`.
 //!   These also all have an `as_str_matches_serde_wire_format`
 //!   invariant test so the string vocabulary stays in exactly one
 //!   place.
 //!
-//! - **Acronym variants** (`A2A`, `OpenClaw`, etc) must use explicit
+//! - **Acronym variants** (`A2A`, etc) must use explicit
 //!   `#[serde(rename = "...")]` to the canonical ecosystem spelling.
 //!   serde's `rename_all = "snake_case"` / `"kebab-case"` mangles
-//!   acronyms (`A2A → a2_a`, `OpenClaw → open_claw`) in ways that
-//!   don't match how the projects name themselves. Canonical wire
-//!   string tests (`canonical_wire_strings`,
+//!   acronyms (`A2A → a2_a`) in ways that don't match how the projects
+//!   name themselves. Canonical wire string tests (`canonical_wire_strings`,
 //!   `transport_spec_canonical_wire_strings`) are the invariant guard.
 //!
 //! - **Deliberately closed** enums: `MessageRole`, `LogLevel`,
@@ -86,8 +85,8 @@
 //!
 //! Transport implementations and the registry/coordinator land in
 //! follow-up modules (`transport::intendant`, `transport::a2a`,
-//! `transport::openclaw`, `transport::mcp_client`, `registry`,
-//! `coordinator`) once the abstractions here are settled.
+//! `transport::mcp_client`, `registry`, `coordinator`) once the
+//! abstractions here are settled.
 
 pub use crate::access::access_policy;
 pub mod access_request;

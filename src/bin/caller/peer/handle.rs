@@ -179,7 +179,6 @@ impl PeerLinkInfo {
             ),
             TransportSpec::A2A { url } => (url.clone(), PeerTransportClass::Direct),
             TransportSpec::Mcp { url, .. } => (url.clone(), PeerTransportClass::Direct),
-            TransportSpec::OpenClawWs { url, .. } => (url.clone(), PeerTransportClass::Direct),
             TransportSpec::Unknown => return None,
         };
         Some(Self {
@@ -1050,10 +1049,9 @@ pub struct PeerSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<PeerGrantInfo>,
     /// The peer-side enrollment gate blocking this daemon's connects,
-    /// when one is pending (see [`PeerPairingInfo`] — OpenClaw Gateway
-    /// pairing is the canonical producer). The dashboard renders it as
-    /// a "pairing pending" pill carrying the request id the operator
-    /// approves on the peer's side (`openclaw devices approve <id>`).
+    /// when one is pending (see [`PeerPairingInfo`]). The dashboard
+    /// renders it as a "pairing pending" pill carrying the request id
+    /// the operator approves on the peer's side.
     /// `None` = no known gate. Survives disconnects (it explains the
     /// failing reconnect loop); cleared by the next successful
     /// connect. `serde(default)` keeps older producers parseable.

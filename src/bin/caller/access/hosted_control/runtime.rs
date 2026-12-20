@@ -79,7 +79,7 @@ pub(super) fn find_accepted_signed_app_anchor<'a>(
 
 /// Where enrollment re-verifies a receipt's release: the same rendezvous
 /// ladder, GitHub API base, compiled repo, and per-host append-only pin
-/// store the consumer update lane uses — one log, one pin per host.
+/// store `intendant hosted-verify` uses — one log, one pin per host.
 pub(crate) struct ReleaseEvidenceEndpoints {
     pub(crate) log_base: url::Url,
     pub(crate) github_api: url::Url,
@@ -87,10 +87,32 @@ pub(crate) struct ReleaseEvidenceEndpoints {
     pub(crate) state_root: PathBuf,
 }
 
+fn resolve_log_base_url() -> Result<url::Url, String> {
+    let status = crate::connect_rendezvous::status_snapshot();
+    if status.phone_service() {
+        // Native phone routing never selects the trust origin for releases.
+        return url::Url::parse(crate::project::DEFAULT_CONNECT_RENDEZVOUS_URL)
+            .map_err(|err| err.to_string());
+    }
+    let configured = status
+        .rendezvous_url
+        .map(|url| url.trim().to_string())
+        .filter(|url| !url.is_empty());
+    let raw = configured
+        .or_else(|| {
+            std::env::var("INTENDANT_CONNECT_RENDEZVOUS_URL")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_else(|| crate::project::DEFAULT_CONNECT_RENDEZVOUS_URL.to_string());
+    url::Url::parse(&raw).map_err(|err| format!("rendezvous URL {raw:?}: {err}"))
+}
+
 impl ReleaseEvidenceEndpoints {
     fn resolve() -> Result<Self, String> {
         Ok(Self {
-            log_base: crate::handover::update_rendezvous_url()?,
+            log_base: resolve_log_base_url()?,
             github_api: url::Url::parse(crate::hosted_verify::GITHUB_API_BASE)
                 .map_err(|error| format!("GitHub API base: {error}"))?,
             repo: crate::hosted_verify::DEFAULT_RELEASE_REPO.to_string(),
@@ -418,9 +440,6 @@ impl HostedControlRuntime {
             request_ttl_ms: PENDING_REQUEST_TTL_MS,
             display_media_relay_configured: self.display_media_relay_configured,
             lane_guard,
-            custom_domain: false,
-            rp_id: None,
-            passkey_available: false,
         })
     }
 
@@ -730,103 +749,6 @@ impl HostedControlRuntime {
             Ok((Some(document), true))
         })
         .map_err(|error| format!("decide hosted lease request: {error}"))
-    }
-
-    /// Issue a lease after a successful custom-domain passkey ceremony.
-    ///
-    /// This path validates the browser-key proof and the exact same daemon
-    /// ceiling/TTL/guard invariants as a doorbell approval, but deliberately
-    /// does not consume anonymous doorbell rate or pending-request capacity.
-    pub(crate) fn issue_passkey_lease(
-        &self,
-        mut input: HostedLeaseRequestInput,
-        fleet_origin: &str,
-        actor: &AccessPrincipal,
-    ) -> Result<HostedLeaseDocument, String> {
-        self.ensure_enabled()?;
-        self.ensure_lane_available()?;
-        let identity = self.identity()?;
-        let fleet_origin = validate_fleet_origin(fleet_origin)?;
-        let (public_key, fingerprint) = validate_browser_public_key(&input.browser_public_key)?;
-        let label = input.requester_label.trim().to_string();
-        if label.is_empty() || label.len() > 96 || label.chars().any(char::is_control) {
-            return Err("requester_label must contain 1 to 96 printable characters".to_string());
-        }
-        if !valid_id_component(&input.nonce) {
-            return Err("doorbell proof nonce is invalid".to_string());
-        }
-        verify_timestamp(input.timestamp_unix_ms)?;
-        if !(MIN_LEASE_TTL_SECS..=HARD_MAX_LEASE_TTL_SECS).contains(&input.requested_ttl_secs) {
-            return Err(format!(
-                "requested_ttl_secs must be between {MIN_LEASE_TTL_SECS} and {HARD_MAX_LEASE_TTL_SECS}"
-            ));
-        }
-        input.browser_public_key = public_key.clone();
-        input.requester_label = label.clone();
-        verify_p256_signature(
-            &public_key,
-            input
-                .proof_payload(&self.daemon_id, &fleet_origin)
-                .as_bytes(),
-            &input.signature,
-        )?;
-        self.record_nonce(
-            &format!("passkey:{}:{fingerprint}", actor.id),
-            &input.nonce,
-            input.timestamp_unix_ms,
-        )?;
-        let now = now_ms().max(0) as u64;
-        let mut request = HostedLeaseRequest {
-            protocol: DOORBELL_PROTOCOL.to_string(),
-            request_id: format!("passkey-request:{}", uuid::Uuid::new_v4().simple()),
-            request_nonce: random_b64u(32)?,
-            browser_public_key: public_key,
-            browser_key_fingerprint: fingerprint,
-            requested_preset: input.requested_preset,
-            requested_ttl_secs: input.requested_ttl_secs,
-            requester_label: label,
-            fleet_origin,
-            daemon_id: self.daemon_id.clone(),
-            daemon_label: self.daemon_label.clone(),
-            daemon_public_key: identity.public_key_b64u(),
-            created_unix_ms: now,
-            expires_unix_ms: now.saturating_add(PENDING_REQUEST_TTL_MS),
-            status: HostedLeaseRequestStatus::Pending,
-            approved_lease_id: None,
-            doorbell_signature: String::new(),
-        };
-        request.doorbell_signature = identity.sign_b64u(request.signing_payload().as_bytes());
-        iam::transact_state(&self.cert_dir, |state, _| {
-            if compute_current_lane_guard(state).status == HostedLaneGuardStatus::Suspended {
-                return Err(AccessError(
-                    "hosted control is suspended by the certificate guard".to_string(),
-                ));
-            }
-            if request.requested_preset > state.hosted_control.policy.ceiling {
-                return Err(AccessError(
-                    "requested preset exceeds the daemon ceiling".to_string(),
-                ));
-            }
-            if !(MIN_LEASE_TTL_SECS..=state.hosted_control.policy.max_ttl_secs)
-                .contains(&request.requested_ttl_secs)
-            {
-                return Err(AccessError(format!(
-                    "requested_ttl_secs must be between {MIN_LEASE_TTL_SECS} and {}",
-                    state.hosted_control.policy.max_ttl_secs
-                )));
-            }
-            let document = issue_lease_record(
-                state,
-                &request,
-                request.requested_preset,
-                request.requested_ttl_secs,
-                &actor.id,
-                identity,
-                &self.daemon_id,
-            )?;
-            Ok((document, true))
-        })
-        .map_err(|error| format!("issue passkey-authorized hosted lease: {error}"))
     }
 
     pub fn verify_request_proof(
@@ -2532,69 +2454,6 @@ mod tests {
             shared_transient(&runtime).public_replay.is_empty(),
             "rate-limited doorbells must not consume the shared proof nonce window"
         );
-    }
-
-    #[test]
-    fn passkey_authorized_issuance_ignores_anonymous_queue_and_rate_capacity() {
-        let temp = tempfile::tempdir().unwrap();
-        let runtime = runtime(&temp);
-        let seed_key = browser_key();
-        let seed = runtime
-            .create_request(
-                doorbell_input(&seed_key, HostedPreset::Tasks, 3600),
-                "https://laptop.example.test",
-                None,
-            )
-            .unwrap();
-        iam::transact_state(&runtime.cert_dir, |state, _| {
-            state.hosted_control.requests = (0..HOSTED_REQUESTS_CAP)
-                .map(|index| {
-                    let mut request = seed.clone();
-                    request.request_id = format!("request:anonymous-capacity-{index}");
-                    request.request_nonce = format!("pending-{index}");
-                    request.created_unix_ms = now_ms().max(0) as u64;
-                    request.expires_unix_ms = request
-                        .created_unix_ms
-                        .saturating_add(PENDING_REQUEST_TTL_MS);
-                    request.status = HostedLeaseRequestStatus::Pending;
-                    request.approved_lease_id = None;
-                    request.doorbell_signature = runtime
-                        .identity()
-                        .unwrap()
-                        .sign_b64u(request.signing_payload().as_bytes());
-                    request
-                })
-                .collect();
-            Ok(((), true))
-        })
-        .unwrap();
-        replace_shared_transient(&runtime, |state| {
-            state.doorbell_rate.global =
-                std::iter::repeat_n(now_ms(), DOORBELL_GLOBAL_PER_MINUTE).collect();
-            state.doorbell_rate.by_key.clear();
-            state.doorbell_rate.by_source.clear();
-        });
-
-        let passkey_browser = browser_key();
-        let lease = runtime
-            .issue_passkey_lease(
-                doorbell_input(&passkey_browser, HostedPreset::Tasks, 3600),
-                "https://laptop.example.test",
-                &owner(),
-            )
-            .unwrap();
-        assert_eq!(lease.preset, HostedPreset::Tasks);
-        let state = iam::load_state_cached_arc(&runtime.cert_dir).unwrap();
-        assert_eq!(
-            state.hosted_control.requests.len(),
-            HOSTED_REQUESTS_CAP,
-            "passkey issuance must not enqueue an anonymous request"
-        );
-        assert!(state
-            .hosted_control
-            .leases
-            .iter()
-            .any(|record| record.document.lease_id == lease.lease_id));
     }
 
     #[test]

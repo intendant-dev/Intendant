@@ -263,12 +263,6 @@ pub enum ProfileClass {
     TaskRunner,
     Operator,
     AdminPeer,
-    /// Authenticate-only ceiling for enrolled ephemeral cloud workers:
-    /// grants no operation at all — strictly less than `PresenceOnly`.
-    /// The identity exists so the gateway can recognize the connection
-    /// and route it to the attachment lane; authority over the worker
-    /// flows the other way (home drives the worker), never inbound.
-    CloudWorker,
     /// The R1 agent-client ceiling (the MCP sidecar lane): everything a
     /// machine principal may hold — approvals included — short of
     /// access administration and credential custody, the same lane rule
@@ -428,18 +422,6 @@ pub(crate) const PROFILES: &[(&str, ProfileClass)] = &[
     ("peer-root", ProfileClass::AdminPeer),
 ];
 
-/// The Codex Cloud attachment broker's system profile name — the single
-/// declaration every mint, enforcement, and routing site derives from.
-pub(crate) const CLOUD_WORKER_PROFILE: &str = "cloud-worker";
-
-/// System-issued profiles: recognized by every enforcement path but never
-/// operator-assignable — [`require_known_profile`] rejects them, and the
-/// dashboard picker (whose parity test mirrors [`PROFILES`] alone) never
-/// lists them. Minted only by dedicated ceremonies; today that is the
-/// Codex Cloud enrollment broker's `cloud-worker` identity.
-pub(crate) const SYSTEM_PROFILES: &[(&str, ProfileClass)] =
-    &[(CLOUD_WORKER_PROFILE, ProfileClass::CloudWorker)];
-
 /// The R1 agent-operator profile name — the ceiling class for enrolled
 /// agent clients (the MCP sidecar lane).
 pub(crate) const AGENT_OPERATOR_PROFILE: &str = "agent-operator";
@@ -494,9 +476,8 @@ pub fn profile_class(profile: &str) -> ProfileClass {
     canonical_profile_entry(&normalized)
         .map(|(_, class)| class)
         .or_else(|| {
-            SYSTEM_PROFILES
+            AGENT_PROFILES
                 .iter()
-                .chain(AGENT_PROFILES)
                 .find(|(name, _)| *name == normalized)
                 .map(|(_, class)| *class)
         })
@@ -568,10 +549,6 @@ pub fn profile_allows_operation(profile: &str, op: PeerOperation) -> bool {
     use ProfileClass::*;
 
     match profile_class(profile) {
-        // Authenticate-only: an enrolled cloud worker may hold its
-        // attachment socket and nothing else — strictly below
-        // PresenceOnly.
-        CloudWorker => false,
         PresenceOnly => matches!(op, PresenceRead),
         Stats => matches!(op, PresenceRead | StatsRead),
         SessionReader => matches!(op, PresenceRead | StatsRead | SessionInspect),
@@ -759,25 +736,6 @@ pub const FRAME_LANES: &[FrameLaneSpec] = &[
         ws: true,
         tunnel: true,
         note: "pointer/keyboard injection into a display",
-    },
-    // ---- tunnel only: cloud-worker display viewer ----
-    FrameLaneSpec {
-        frame: "display_open",
-        op: Some(PeerOperation::DisplayView),
-        ws: false,
-        tunnel: true,
-        note: "opens a cloud worker's virtual display over the task's attachment and \
-               subscribes this connection to its tile stream; local displays bootstrap \
-               via api_display_bootstrap + WebRTC instead, and cloud frames ride the \
-               tunnel only (slice-2 precedent: /ws stays local-only)",
-    },
-    FrameLaneSpec {
-        frame: "display_close",
-        op: Some(PeerOperation::DisplayView),
-        ws: false,
-        tunnel: true,
-        note: "tears down this connection's cloud-worker tile subscription — closing a \
-               viewer is view-scoped, not a display mutation",
     },
     // ---- /ws only: display signaling + diagnostics marker ----
     FrameLaneSpec {
@@ -1411,9 +1369,8 @@ pub fn write_approved_identity(
 
 /// [`write_approved_identity`] with an expiry: past `expires_at_unix` the
 /// record fails [`PeerIdentityRecord::is_active`] and the gateway refuses
-/// the certificate — the enforcement lane for short-lived identities
-/// (cloud-worker enrollments), independent of the certificate's own
-/// validity window.
+/// the certificate — the enforcement lane for short-lived identities,
+/// independent of the certificate's own validity window.
 pub fn write_approved_identity_expiring(
     cert_dir: &Path,
     fingerprint: &str,
@@ -1907,9 +1864,6 @@ mod tests {
             ("terminal_close",                 Some(TerminalWrite),  Some(TerminalWrite)),
             ("terminal_share",                 Some(TerminalWrite),  Some(TerminalWrite)),
             ("display_input",                  Some(DisplayInput),   Some(DisplayInput)),
-            // -- tunnel only: cloud-worker display viewer --
-            ("display_open",                   None,                 Some(DisplayView)),
-            ("display_close",                  None,                 Some(DisplayView)),
             // -- /ws only: display signaling + diagnostics marker --
             ("set_diagnostics_visual_marker",  Some(DisplayInput),   None),
             ("display_offer",                  Some(DisplayView),    None),

@@ -9,12 +9,8 @@
 //! (later phases) only ever *copy* parent artifacts.
 //!
 //! Backend vocabulary mapping:
-//! - **codex**: managed-context rewind anchors (item ids from the rollout
-//!   scan, `managed_context_ops::anchors`) plus whole-turn boundaries. On a
-//!   vanilla binary a fork lands on turn boundaries (`thread/fork{path}` +
-//!   `thread/rollback{numTurns}`), so item anchors are annotated with the
-//!   turn boundary they round down to; the managed fork binary keeps exact
-//!   item-anchor cuts.
+//! - **codex**: whole-turn boundaries derived from the rollout file. A fork
+//!   lands on turn boundaries (`thread/fork{path}` + `thread/rollback{numTurns}`).
 //! - **intendant** (native): round boundaries of the persisted
 //!   `conversation.jsonl`, keyed by the `seq` of the last kept message.
 //! - **claude-code**: message-boundary anchors on the transcript's uuid

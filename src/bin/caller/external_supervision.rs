@@ -1364,15 +1364,6 @@ pub(crate) enum DrainOutcome {
     /// outer loop the same way it would for `TurnCompleted`, but MUST NOT
     /// wait for a follow-up message — the interrupt *is* the follow-up.
     Interrupted { reason: String },
-    /// A model/tool requested context rewind during the active turn. The drain
-    /// waits until the backend reports the turn complete, then returns this so
-    /// the caller can apply the rollback while the thread is idle.
-    ContextRewindRequested {
-        request: Box<ExternalContextRewindRequest>,
-        message: Option<String>,
-        turns_in_round: usize,
-        turn_stop_status: ManagedContextRewindTurnStopStatus,
-    },
     /// The turn ended rejected at a provider usage limit
     /// ([`external_agent::AgentEvent::TurnLimitRejected`]). The backend
     /// process stays usable; the caller must consume no round budget and

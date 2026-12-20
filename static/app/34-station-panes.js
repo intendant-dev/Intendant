@@ -1321,7 +1321,6 @@ function stationHandleManagedAction(action) {
     return;
   }
   if (op === 'use-target') {
-    managedContextEl?.('managed-context-use-target')?.click();
     stationOpenPanel('system:managed', 'Managed context target updated');
     return;
   }

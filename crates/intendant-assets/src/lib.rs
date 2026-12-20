@@ -96,7 +96,7 @@ macro_rules! asset_entry {
     };
 }
 
-static STATIC_ASSETS: [EmbeddedAsset; 25] = [
+static STATIC_ASSETS: [EmbeddedAsset; 22] = [
     asset_entry!(
         "/wasm-web/presence_web_bg.wasm",
         "application/wasm",
@@ -124,27 +124,6 @@ static STATIC_ASSETS: [EmbeddedAsset; 25] = [
         WASM_STATION_JS_BYTES,
         WASM_STATION_JS_IS_GZIP,
         WASM_STATION_JS_ETAG
-    ),
-    asset_entry!(
-        "/wasm-xr/xr_web_bg.wasm",
-        "application/wasm",
-        WASM_XR_BIN_BYTES,
-        WASM_XR_BIN_IS_GZIP,
-        WASM_XR_BIN_ETAG
-    ),
-    asset_entry!(
-        "/wasm-xr/xr_web.js",
-        "application/javascript",
-        WASM_XR_JS_BYTES,
-        WASM_XR_JS_IS_GZIP,
-        WASM_XR_JS_ETAG
-    ),
-    asset_entry!(
-        "/three.module.min.js",
-        "application/javascript",
-        THREE_MODULE_JS_BYTES,
-        THREE_MODULE_JS_IS_GZIP,
-        THREE_MODULE_JS_ETAG
     ),
     asset_entry!(
         "/codemirror-bundle.js",

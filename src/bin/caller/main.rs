@@ -21,16 +21,12 @@ mod builtin_skills;
 mod capacity;
 mod claude_auth_ceremony;
 mod codex_auth_ceremony;
-mod codex_cloud;
-mod codex_cloud_attach;
 mod commission_sweep;
 mod computer_use;
 mod connect_rendezvous;
-mod context_rewind;
 mod control;
 mod control_plane;
 mod coordination;
-mod custom_domain;
 mod kimi_auth_ceremony;
 pub(crate) use intendant_core::conversation;
 mod cli_descriptor;
@@ -57,8 +53,6 @@ mod event_ring;
 mod external_agent;
 mod external_wrapper_index;
 mod file_watcher;
-mod fission_ledger;
-mod fission_lifecycle;
 mod fleet_cert;
 pub(crate) use intendant_core::frames;
 mod frontend;
@@ -68,7 +62,6 @@ mod handover;
 mod hosted_verify;
 mod key_custody;
 mod lease_transcript_staging;
-mod lineage_ledger;
 mod linux_display_env;
 mod live_audio;
 mod live_audio_types;
@@ -92,7 +85,6 @@ mod provider_mock;
 mod quarantine;
 mod recording;
 mod relay_tunnel;
-mod remote_compute;
 mod sandbox;
 mod schema_validator;
 mod service_mode;
@@ -130,7 +122,6 @@ mod vault_deposits;
 mod vault_store;
 mod virtual_display;
 pub(crate) use intendant_platform::vision;
-mod voice_broker;
 mod web_gateway;
 mod web_tls;
 #[cfg(windows)]
@@ -153,8 +144,6 @@ mod external_output;
 pub(crate) use external_output::*;
 mod steering;
 pub(crate) use steering::*;
-mod managed_context_ops;
-pub(crate) use managed_context_ops::*;
 mod thread_actions;
 pub(crate) use thread_actions::*;
 mod external_events;
@@ -534,7 +523,6 @@ fn print_help() {
     println!("    service               Install, remove, inspect, or run the boot service");
     println!("    setup                 Install or verify host-level Intendant dependencies");
     println!("    auth                  Manage native provider authentication");
-    println!("    codex-cloud           Submit and track ephemeral Codex Cloud workers");
     println!();
     println!("SESSION LOGS:");
     println!("    Default: $INTENDANT_HOME/logs/<uuid>/ when INTENDANT_HOME is non-empty;");
@@ -951,32 +939,6 @@ fn parse_cli_flags_outcome(args: Vec<String>) -> Result<CliParseOutcome, CallerE
     validate_tls_cli_flags(&flags)?;
 
     Ok(CliParseOutcome::Flags(Box::new(flags)))
-}
-
-/// Wire the fission branch lifecycle into a startup path: spawn the bus
-/// watcher that feeds branch session lifecycle/diff events into the durable
-/// fission ledger, and rehydrate routes for branches that were still running
-/// when the previous process exited. Every startup path that can host a
-/// managed Codex conversation (and therefore a `fission_spawn`) must call
-/// this, or spawned branches complete without their ledger statuses ever
-/// flipping.
-fn start_fission_lifecycle(
-    bus: &EventBus,
-    session_log: &SharedSessionLog,
-) -> tokio::task::JoinHandle<()> {
-    let watcher = fission_lifecycle::spawn_fission_lifecycle_watcher(bus);
-    match fission_lifecycle::rehydrate_from_logs(&platform::intendant_home().join("logs")) {
-        Ok(0) => {}
-        Ok(count) => slog(session_log, |l| {
-            l.info(&format!(
-                "Rehydrated {count} fission branch route(s) from persisted ledgers"
-            ))
-        }),
-        Err(err) => slog(session_log, |l| {
-            l.warn(&format!("Fission branch route rehydration failed: {err}"))
-        }),
-    }
-    watcher
 }
 
 /// Parse a `BRIEF: ...` line from the model's last response.
@@ -2202,21 +2164,6 @@ async fn normal_main() -> Result<(), CallerError> {
         };
     }
 
-    // Intercept `intendant codex-cloud <action>` before project/provider
-    // initialization. Codex Cloud is a provider-owned task/lease surface, not
-    // a permanently configured peer, and only needs the authenticated local
-    // Codex CLI plus Intendant's own small state file.
-    if env::args().nth(1).as_deref() == Some("codex-cloud") {
-        let argv: Vec<String> = env::args().skip(2).collect();
-        return match codex_cloud::run(argv).await {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                eprintln!("error: {e}");
-                std::process::exit(1);
-            }
-        };
-    }
-
     // Intercept `intendant ctl <command>` before normal project/provider
     // initialization. The ctl namespace talks to a running daemon over MCP and
     // should stay a lightweight agent-facing control surface.
@@ -2303,12 +2250,6 @@ async fn normal_main() -> Result<(), CallerError> {
             settings_root.display()
         );
     }
-    // DNS issuance credentials belong to the daemon, never a supervised
-    // coding-agent child. Initialize this from parsed project state even on
-    // --no-web paths; projectless web daemons replace it from connect.toml
-    // when the gateway wires the Connect client.
-    credential_leases::configure_dns_credential_child_scrub(&project.config.connect.custom_domain);
-    custom_domain::configure_pending_credential_child_scrub();
     // Synthetic display for headless test rigs (INTENDANT_MOCK_DISPLAY=
     // synthetic; fail-closed: honored only under PROVIDER=mock). Evaluated
     // here — after the .env load and the --provider override settle the

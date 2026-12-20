@@ -54,13 +54,9 @@
   const HANDOVER_POLL_MS = 30000;
   let bannerEl = null;
   let updateEl = null;
-  let releaseEl = null;
 
-  // Both standing-fact chips share one bottom-corner dock — a fixed
-  // flex column — so "a newer release is logged" and "a newer build
-  // sits on disk" stack instead of covering each other: distinct facts,
-  // both may stand, never conflated. The dock is click-transparent;
-  // the chips are the interactive surfaces.
+  // Standing-fact chip dock — a fixed bottom-corner flex column. The
+  // dock is click-transparent; the chip is the interactive surface.
   let chipDockEl = null;
   function chipDock() {
     if (!chipDockEl) {
@@ -71,7 +67,7 @@
     return chipDockEl;
   }
   function chipDockPrune() {
-    if (chipDockEl && !updateEl && !releaseEl) { chipDockEl.remove(); chipDockEl = null; }
+    if (chipDockEl && !updateEl) { chipDockEl.remove(); chipDockEl = null; }
   }
 
   function updateChip() {
@@ -86,23 +82,6 @@
 
   function updateChipClear() {
     if (updateEl) { updateEl.remove(); updateEl = null; }
-    chipDockPrune();
-  }
-
-  // The release-availability chip sits ABOVE the on-disk chip: the
-  // logged fact leads, the produced artifact follows.
-  function releaseChip() {
-    if (!releaseEl) {
-      releaseEl = document.createElement('div');
-      releaseEl.id = 'handover-release-chip';
-      releaseEl.className = 'handover-update-chip handover-release-chip';
-      chipDock().insertBefore(releaseEl, chipDockEl.firstChild);
-    }
-    return releaseEl;
-  }
-
-  function releaseChipClear() {
-    if (releaseEl) { releaseEl.remove(); releaseEl = null; }
     chipDockPrune();
   }
 
@@ -133,54 +112,12 @@
     } catch (_) { /* storage unavailable — the choice lives for this page only */ }
   }
 
-  // Collapsed-state persistence for the release chip, PER TAG — the
-  // update chip's per-sha pattern verbatim: a never-seen release
-  // announces itself expanded once; the owner's collapse then persists
-  // for that tag — across polls and reloads — as a pill that keeps the
-  // fact discoverable without covering content. There is deliberately
-  // NO dismiss: a standing fact only changes size. A new tag starts
-  // fresh.
-  function releaseChipStateKey(tag) {
-    return 'handover-release-chip:' + (tag || 'unknown');
-  }
-  function releaseChipStoredState(tag) {
-    try { return localStorage.getItem(releaseChipStateKey(tag)); } catch (_) { return null; }
-  }
-  function releaseChipStoreState(tag, state) {
-    try {
-      // One live tag at a time — stale per-tag keys go as we write.
-      for (let i = localStorage.length - 1; i >= 0; i--) {
-        const key = localStorage.key(i);
-        if (key && key.indexOf('handover-release-chip:') === 0 && key !== releaseChipStateKey(tag)) {
-          localStorage.removeItem(key);
-        }
-      }
-      localStorage.setItem(releaseChipStateKey(tag), state);
-    } catch (_) { /* storage unavailable — the choice lives for this page only */ }
-  }
-
   // The one action's client state (the button must never double-fire and
   // its feedback must survive the 30s poll cadence). `relayRequestedMs`
   // bridges the gap between a relay click and the next poll's payload
   // (which carries `swap_pending_ms` server-side, surviving reloads).
   const updateAction = { inFlight: false, note: '', relayRequestedMs: 0 };
   let lastHandoverBody = null;
-
-  // The release chip's click feedback — the produce job's live truth
-  // arrives on the payload; the note only bridges the gap after a
-  // click, and the payload's job block supersedes it.
-  const releaseAction = { note: '' };
-
-  // While a consumer produce job runs, chase the payload faster than
-  // the 30s cadence — bounded: re-armed only while the job is live.
-  let quickPollTimer = null;
-  function armQuickHandoverPoll() {
-    if (quickPollTimer) return;
-    quickPollTimer = setTimeout(async () => {
-      quickPollTimer = null;
-      await handoverPoll();
-    }, 3000);
-  }
 
   // A one-click swap is in motion: parked on the daemon awaiting the
   // app supervisor's claim (payload fact), or just clicked here.
@@ -228,44 +165,6 @@
     updateAction.note = `Update failed: ${detail || 'see the app log'}. The running daemon is untouched.`;
     if (lastHandoverBody) handoverUpdateRender(lastHandoverBody);
   };
-
-  // The update panel (ui2-update-lane) composes this SAME swap consumer
-  // instead of duplicating it: it hands over a mount element, and every
-  // chip-state render refills it — one implementation of the
-  // supervised / relay / hand-off logic, two surfaces. The mount is
-  // replaced wholesale per panel render; a disconnected mount is
-  // silently dropped.
-  let panelSwapMount = null;
-  function fillPanelSwapSection() {
-    const mount = panelSwapMount;
-    if (!mount) return;
-    if (!mount.isConnected) { panelSwapMount = null; return; }
-    mount.textContent = '';
-    const body = lastHandoverBody;
-    const update = body && body.update;
-    if (!update || body.draining) return;
-    const disk = update.on_disk;
-    const running = update.running || {};
-    const head = document.createElement('div');
-    head.className = 'update-lane-swap-head';
-    head.textContent = disk
-      ? `New build on disk: commit ${disk.git_sha || '?'} (${disk.version || '?'}, built ${disk.built_at || '?'}) — running ${running.git_sha || '?'}.`
-      : `The binary on disk changed but its provenance is unreadable${update.probe_error ? ` (${update.probe_error})` : ''}.`;
-    mount.appendChild(head);
-    if (update.honesty) {
-      const honesty = document.createElement('div');
-      honesty.className = 'handover-update-honesty';
-      honesty.textContent = update.honesty;
-      mount.appendChild(honesty);
-    }
-    // The pinned honesty sentence — byte-identical on every update surface
-    // (static_assets.rs pins the served copy).
-    const bounds = document.createElement('div');
-    bounds.className = 'update-lane-note';
-    bounds.textContent = 'The update installs alongside the current version — running sessions finish uninterrupted, and the old version may keep running until they are done.';
-    mount.appendChild(bounds);
-    mount.appendChild(handoverUpdateActions(body, disk));
-  }
 
   // The one-click's behavior, NAMED: the chip button and the palette's
   // dynamic entry both invoke this — the webview bridge or the daemon
@@ -465,7 +364,6 @@
   // come from probing a binary the daemon merely observed — never markup.
   function handoverUpdateRender(body) {
     lastHandoverBody = body;
-    fillPanelSwapSection();
     const update = body && body.update;
     if (!update || body.draining) { updateChipClear(); return; }
     const disk = update.on_disk;
@@ -564,158 +462,6 @@
       fold.appendChild(mech);
       el.appendChild(fold);
     }
-    // The pill expands into the full update panel: the chip stays the
-    // standing fact; channels, checks, and builds live there.
-    if (typeof routeTo === 'function') {
-      const panelLink = document.createElement('button');
-      panelLink.type = 'button';
-      panelLink.className = 'handover-update-panel-link';
-      panelLink.textContent = 'Open the update panel';
-      panelLink.addEventListener('click', () => routeTo('access', 'daemons'));
-      el.appendChild(panelLink);
-    }
-  }
-
-  // The consumer produce job as the release chip tells it (the job
-  // slot is shared with dev builds; only the consumer lane is this
-  // chip's story).
-  function releaseJobState(body) {
-    const job = body && body.update_lane && body.update_lane.job;
-    if (!job || job.lane !== 'consumer') return null;
-    return job;
-  }
-
-  // The release chip's action row: the one-click rides the update
-  // panel's ONE produce emitter (the emission-shape law — this module
-  // adds no lane wire of its own), and an install that cannot take the
-  // release gets the honest reason and the panel doorway instead of a
-  // button that cannot mean what it says.
-  function releaseChipActions(release, tag, job) {
-    const actions = document.createElement('div');
-    actions.className = 'handover-update-actions';
-    if (job && !('ok' in job)) {
-      const note = document.createElement('div');
-      note.className = 'handover-update-note';
-      note.textContent = `Downloading release — ${job.phase}…`;
-      actions.appendChild(note);
-    } else if (job && job.ok) {
-      const note = document.createElement('div');
-      note.className = 'handover-update-note';
-      note.textContent = job.detail || 'Release installed — the update chip offers the swap.';
-      actions.appendChild(note);
-    } else {
-      if (job && job.ok === false) {
-        const failed = document.createElement('div');
-        failed.className = 'handover-update-note';
-        failed.textContent = `Update failed: ${job.error || 'see the daemon log'}. The running daemon is untouched.`;
-        actions.appendChild(failed);
-      }
-      if (release.one_click === true) {
-        const btn = document.createElement('button');
-        btn.textContent = `Update to ${tag}`;
-        btn.addEventListener('click', () => {
-          if (window.intendantUpdateLane
-              && typeof window.intendantUpdateLane.produce === 'function') {
-            releaseAction.note = 'Starting the verified download — progress lands here.';
-            window.intendantUpdateLane.produce('releases');
-            handoverReleaseRender(lastHandoverBody);
-            armQuickHandoverPoll();
-          }
-        });
-        actions.appendChild(btn);
-      } else if (release.reason) {
-        const reach = document.createElement('div');
-        reach.className = 'handover-update-reach';
-        reach.textContent = release.reason;
-        actions.appendChild(reach);
-      }
-      if (releaseAction.note) {
-        const note = document.createElement('div');
-        note.className = 'handover-update-note';
-        note.textContent = releaseAction.note;
-        actions.appendChild(note);
-      }
-    }
-    // The chip stays small: version detail, channels, and the job log
-    // live on the update panel.
-    if (typeof routeTo === 'function') {
-      const panelLink = document.createElement('button');
-      panelLink.type = 'button';
-      panelLink.className = 'handover-update-panel-link';
-      panelLink.textContent = 'Open the update panel';
-      panelLink.addEventListener('click', () => routeTo('access', 'daemons'));
-      actions.appendChild(panelLink);
-    }
-    return actions;
-  }
-
-  // The release-availability chip: a releases-channel check found a
-  // VERIFIED release newer than the running version (the payload's
-  // `release_update` block — server-derived, absent on quiet failure),
-  // promoted into the same docked chip/pill lane as the on-disk chip.
-  // A DISTINCT fact: "new release available" here, "new build on disk"
-  // there — both may render. textContent construction throughout —
-  // release tags and versions are observed strings, never markup.
-  function handoverReleaseRender(body) {
-    const release = body && body.release_update;
-    if (!release || body.draining) { releaseChipClear(); return; }
-    const tag = String(release.latest_tag || 'unknown');
-    const running = String(release.running_version || '?');
-    const job = releaseJobState(body);
-    if (job) {
-      // The payload's job truth supersedes the local click bridge.
-      releaseAction.note = '';
-      if (!('ok' in job)) armQuickHandoverPoll();
-    }
-    const el = releaseChip();
-    el.textContent = '';
-    const feedbackOpen = Boolean(releaseAction.note) || Boolean(job && !('ok' in job));
-    const collapsed = releaseChipStoredState(tag) === 'collapsed' && !feedbackOpen;
-    el.classList.toggle('collapsed', collapsed);
-    if (collapsed) {
-      el.textContent = `Release · ${tag}`;
-      el.title = `New release ${tag} — running v${running}. Click to expand.`;
-      el.setAttribute('role', 'button');
-      el.onclick = () => {
-        releaseChipStoreState(tag, 'expanded');
-        handoverReleaseRender(lastHandoverBody);
-      };
-      return;
-    }
-    el.onclick = null;
-    el.removeAttribute('role');
-    el.removeAttribute('title');
-    const head = document.createElement('div');
-    head.className = 'handover-update-head';
-    const strong = document.createElement('strong');
-    strong.textContent = 'New release available';
-    head.appendChild(strong);
-    const collapse = document.createElement('button');
-    collapse.type = 'button';
-    collapse.className = 'handover-update-collapse';
-    collapse.textContent = '–';
-    collapse.title = 'Collapse to a pill — the fact stays visible';
-    collapse.setAttribute('aria-label', 'Collapse the release chip to a pill');
-    collapse.addEventListener('click', (ev) => {
-      // Same bubble hazard as its siblings: the collapsed re-render
-      // installs the expand handler on this click's path.
-      ev.stopPropagation();
-      releaseAction.note = '';
-      releaseChipStoreState(tag, 'collapsed');
-      handoverReleaseRender(lastHandoverBody);
-    });
-    head.appendChild(collapse);
-    el.appendChild(head);
-    el.appendChild(document.createTextNode(
-      `${tag} (v${String(release.latest_version || '?')}) — running v${running}`
-    ));
-    // The pinned honesty sentence — byte-identical on every update surface
-    // (static_assets.rs pins the served copy).
-    const bounds = document.createElement('div');
-    bounds.className = 'handover-update-note';
-    bounds.textContent = 'The update installs alongside the current version — running sessions finish uninterrupted, and the old version may keep running until they are done.';
-    el.appendChild(bounds);
-    el.appendChild(releaseChipActions(release, tag, job));
   }
 
   let bannerResize = null;
@@ -1597,7 +1343,6 @@
       if (followWatch.armed) disarmFollowWatch();
       handoverClear();
       updateChipClear();
-      releaseChipClear();
       return;
     }
     if (body.boot_id && typeof maybeNudgeDaemonBoot === 'function') {
@@ -1605,7 +1350,6 @@
     }
     followCompletionCheck(body);
     handoverUpdateRender(body);
-    handoverReleaseRender(body);
     if (body.draining) {
       armFollowWatch(body);
       const holder = resolveLiveHolder(body);
@@ -1787,14 +1531,6 @@
     render: (body) => handoverRender(body),
     stateKey: bannerStateKey,
   };
-  // And for the release chip: probes feed a synthetic body carrying
-  // `release_update` and walk the pill round-trip plus the dock
-  // stacking beside the on-disk chip. Setting lastHandoverBody keeps
-  // the chip's own re-render clicks on the synthetic fact.
-  window.qa.handoverReleaseChip = {
-    render: (body) => { lastHandoverBody = body; handoverReleaseRender(body); },
-    stateKey: releaseChipStateKey,
-  };
   // The follow watch's live state for the headed follow scenario
   // (tests/skills/handover-follow): arming, phase transitions, the
   // resolved target, and the exclusion verdict — token presence only,
@@ -1850,14 +1586,9 @@
     };
   }
 
-  // The update panel's and palette's composition hooks (production, not
-  // QA): the panel registers its swap mount here, the palette asks for
-  // the served one-click as data — this module keeps both honest.
+  // The palette's composition hook (production, not QA): the palette
+  // asks for the served one-click as data — this module keeps it honest.
   window.intendantHandoverUpdate = {
-    renderSwapSection: (mount) => {
-      panelSwapMount = mount;
-      fillPanelSwapSection();
-    },
     paletteEntry: updatePaletteEntry,
   };
 

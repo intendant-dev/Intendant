@@ -74,7 +74,6 @@ pub(crate) use tools_ask::{
 pub(crate) use tools_ask::unregister_pending_ask;
 mod tools_bounded_cu;
 pub(crate) use tools_bounded_cu::CuSessionParams;
-mod tools_codex_cloud;
 mod tools_display;
 mod tools_events;
 mod tools_feedback;
@@ -87,19 +86,13 @@ pub(crate) use tools_terminal::{
     TerminalWriteParams,
 };
 mod sdk_tasks;
-pub(crate) use sdk_tasks::RemoteTasks;
-mod tools_managed;
 mod tools_notes;
-mod tools_remote_compute;
 mod tools_whoami;
 pub(crate) use tools_notes::{
     note_image_extension, SESSION_NOTE_MAX_IMAGES, SESSION_NOTE_MAX_IMAGE_BYTES,
     SESSION_NOTE_MAX_TEXT_BYTES, SESSION_NOTE_MAX_TOTAL_IMAGE_BYTES,
 };
 mod tools_peer;
-
-const CONTEXT_PRESSURE_REWIND_THRESHOLD_PCT: f64 = 85.0;
-const DENSITY_MAINTENANCE_ANCHOR_LIST_LIMIT: usize = 1;
 
 /// Formats agent stdout/stderr into one log entry for the MCP log surface.
 ///
@@ -511,15 +504,11 @@ impl IntendantServer {
 
     pub async fn list_tools_json_for_session(
         &self,
-        session_id: Option<&str>,
-        managed_context_override: Option<bool>,
+        _session_id: Option<&str>,
+        _managed_context_override: Option<bool>,
         tool_profile: Option<&str>,
     ) -> serde_json::Value {
-        let managed_context = self
-            .state
-            .read()
-            .await
-            .exposed_codex_managed_context_enabled_for(session_id, managed_context_override);
+        let managed_context = false;
         if let Some(profile) = tool_profile.map(str::trim).filter(|p| !p.is_empty()) {
             if !known_tool_profile(profile) {
                 eprintln!(
@@ -644,35 +633,6 @@ impl IntendantServer {
                 .map_err(|e| e.to_string())
         }
 
-        // The rewind-only pressure gate applies to the RESOLVED tool for
-        // the facade executors: they recurse with the resolved name and
-        // meet this same gate there, so recovery commands (`context
-        // rewind` et al.) stay reachable through the facade while every
-        // other resolved command still gets the pressure guidance.
-        // `help`/`docs` answer directly (no recursion), so they stay
-        // behind the envelope gate — under pressure they would only add
-        // context.
-        if !facade::is_facade_executor(name) {
-            if let Some(message) = self.state.read().await.rewind_only_gate_message_for(
-                name,
-                session_id,
-                managed_context_override,
-            ) {
-                return Ok(text_tool_error(message));
-            }
-        }
-        if (managed_context_tool(name) || fission_tool(name))
-            && !self
-                .state
-                .read()
-                .await
-                .exposed_codex_managed_context_enabled_for(session_id, managed_context_override)
-        {
-            return Ok(text_tool_error(
-                "Codex managed context is disabled for this session. Set `[agent.codex] managed_context = \"managed\"` before starting the task, or choose Managed context = managed in the dashboard, to enable list_rewind_anchors/inspect_rewind_anchor/rewind_context/rewind_backout and the fission tools fission_spawn/fission_control/claim_fission_canonical.".to_string(),
-            ));
-        }
-
         match name {
             // The facade's risk-lane executors. The live ingress gates
             // already authorized the RESOLVED command's operation via
@@ -715,22 +675,7 @@ impl IntendantServer {
                         ))
                         .await
                     }
-                    Err(message) => {
-                        // Parse failures still respect rewind-only pressure:
-                        // probed with the envelope name (a non-recovery tool),
-                        // so a malformed call under pressure gets the recovery
-                        // guidance instead of registry-shaped error output.
-                        if let Some(pressure) =
-                            self.state.read().await.rewind_only_gate_message_for(
-                                name,
-                                session_id,
-                                managed_context_override,
-                            )
-                        {
-                            return Ok(text_tool_error(pressure));
-                        }
-                        Ok(text_tool_error(message))
-                    }
+                    Err(message) => Ok(text_tool_error(message)),
                 }
             }
             "help" => Ok(text_tool_result(facade::render_help(&args))),
@@ -910,49 +855,6 @@ impl IntendantServer {
                     parse_params::<StartTaskParams>(with_default_mcp_session_id(args, session_id))?;
                 Ok(text_tool_result(self.start_task(params).await))
             }
-            "rewind_context" => {
-                let params = parse_params::<RewindContextParams>(with_default_mcp_session_id(
-                    args, session_id,
-                ))?;
-                Ok(text_tool_result(self.rewind_context(params).await))
-            }
-            "list_rewind_anchors" => {
-                let Parameters(params) = parse_params::<ListRewindAnchorsParams>(
-                    with_default_mcp_session_id(args, session_id),
-                )?;
-                Ok(text_tool_result(
-                    self.list_rewind_anchors_with_context(params, managed_context_override)
-                        .await,
-                ))
-            }
-            "inspect_rewind_anchor" => {
-                let params = parse_params::<InspectRewindAnchorParams>(
-                    with_default_mcp_session_id(args, session_id),
-                )?;
-                Ok(text_tool_result(self.inspect_rewind_anchor(params).await))
-            }
-            "rewind_backout" => {
-                let params = parse_params::<RewindBackoutParams>(with_default_mcp_session_id(
-                    args, session_id,
-                ))?;
-                Ok(text_tool_result(self.rewind_backout(params).await))
-            }
-            "claim_fission_canonical" => {
-                let params = parse_params::<ClaimFissionCanonicalParams>(args)?;
-                Ok(text_tool_result(self.claim_fission_canonical(params).await))
-            }
-            "fission_spawn" => {
-                let params = parse_params::<FissionSpawnParams>(with_default_mcp_session_id(
-                    args, session_id,
-                ))?;
-                Ok(text_tool_result(self.fission_spawn(params).await))
-            }
-            "fission_control" => {
-                let params = parse_params::<FissionControlParams>(with_default_mcp_session_id(
-                    args, session_id,
-                ))?;
-                Ok(text_tool_result(self.fission_control(params).await))
-            }
             "schedule_controller_restart" => {
                 let Parameters(params) = parse_params::<ScheduleControllerRestartParams>(args)?;
                 Ok(text_tool_result(
@@ -994,29 +896,6 @@ impl IntendantServer {
             }
             "get_controller_loop_status" => {
                 Ok(text_tool_result(self.get_controller_loop_status().await))
-            }
-            "list_codex_cloud_workers" => {
-                let params = parse_params::<ListCodexCloudWorkersParams>(args)?;
-                Ok(text_tool_result(
-                    self.list_codex_cloud_workers(params).await,
-                ))
-            }
-            "submit_codex_cloud_task" => {
-                let params = parse_params::<SubmitCodexCloudTaskParams>(args)?;
-                Ok(text_tool_result(self.submit_codex_cloud_task(params).await))
-            }
-            "follow_up_codex_cloud_task" => {
-                let params = parse_params::<FollowUpCodexCloudTaskParams>(args)?;
-                Ok(text_tool_result(
-                    self.follow_up_codex_cloud_task(params).await,
-                ))
-            }
-            "remote_command" => {
-                let Parameters(params) = parse_params::<RemoteCommandParams>(args)?;
-                Ok(text_tool_result(
-                    self.remote_command_scoped(params, McpToolScope::from_actor(&actor))
-                        .await,
-                ))
             }
             "inspect_task_browser" => {
                 let Parameters(params) = parse_params::<tools_task_browser::InspectRequest>(args)?;
@@ -2465,62 +2344,6 @@ impl IntendantServer {
                 "usage".to_string(),
                 serde_json::to_value(usage).unwrap_or_else(|_| serde_json::json!({})),
             );
-            obj.insert(
-                "context_pressure".to_string(),
-                s.context_pressure_snapshot_for(Some(&session_id), managed_context_override),
-            );
-        }
-        // Supervised parents log under `~/.intendant/logs/<id>/`, which is not
-        // necessarily this server's primary log dir, so merge the ledger reads
-        // across every candidate dir the requested session is known by.
-        //
-        // On the blocking pool: candidate resolution can scan the session
-        // store on an id miss, and the fission ledger document is a full
-        // read + parse of a file observed at ~1 MB — get_status is the
-        // model's habitual poll, and this ran inline on the async handler.
-        // (The lineage read behind it is incrementally cached; the fission
-        // document read is not yet.)
-        let ledgers = {
-            let home = self.home.clone();
-            let ledger_log_dir = log_dir.clone();
-            let ledger_session_id = session_id.clone();
-            tokio::task::spawn_blocking(move || {
-                let ledger_dirs =
-                    status_ledger_candidate_dirs(&home, &ledger_log_dir, &ledger_session_id);
-                (
-                    merged_lineage_ledger_for_session(&ledger_dirs, &ledger_session_id),
-                    merged_fission_ledger_document_for_session(&ledger_dirs, &ledger_session_id),
-                )
-            })
-            .await
-            .unwrap_or_else(|e| {
-                // A JoinError here is a panic (or forced shutdown) inside
-                // the merge — answer without ledgers, but never silently:
-                // a status payload missing its ledgers looks identical to
-                // "no fission activity" to the caller.
-                eprintln!("[mcp] get_status ledger merge task failed: {e}");
-                (None, None)
-            })
-        };
-        if let Some(ledger) = ledgers.0 {
-            if let Some(obj) = value.as_object_mut() {
-                obj.insert(
-                    "lineage_ledger".to_string(),
-                    serde_json::to_value(ledger).unwrap_or_else(|_| serde_json::json!({})),
-                );
-            }
-        }
-        // Read the full ledger DOCUMENT (groups + ext) so detach/import
-        // markers and branch charters are visible in the status payload; the
-        // wire shape stays back-compatible because `ext` serializes only when
-        // non-empty.
-        if let Some(document) = ledgers.1 {
-            if let Some(obj) = value.as_object_mut() {
-                obj.insert(
-                    "fission_ledger".to_string(),
-                    serde_json::to_value(document).unwrap_or_else(|_| serde_json::json!({})),
-                );
-            }
         }
         serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string())
     }
@@ -3231,19 +3054,6 @@ fn json_str_field(value: &serde_json::Value, key: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
-/// Most branches a single `fission_spawn` call may fork.
-const FISSION_SPAWN_MAX_BRANCHES: usize = 4;
-/// `fission_control(op="wait")` timeout window: requests are clamped to
-/// [`FISSION_WAIT_MIN_TIMEOUT_S`, `FISSION_WAIT_MAX_TIMEOUT_S`] with
-/// [`FISSION_WAIT_DEFAULT_TIMEOUT_S`] when omitted.
-const FISSION_WAIT_DEFAULT_TIMEOUT_S: u64 = 60;
-const FISSION_WAIT_MIN_TIMEOUT_S: u64 = 5;
-const FISSION_WAIT_MAX_TIMEOUT_S: u64 = 300;
-
-/// Reason recorded on the ledger when `fission_control(op="detach")` severs a
-/// group on the operator's behalf.
-const FISSION_CONTROL_DETACH_REASON: &str = "operator detach via fission_control";
-
 /// Which surface a tool call arrived from, for user-session display gating.
 /// Owner surfaces — the trusted dashboard / enrolled root user clients, local
 /// loopback, and the stdio MCP transport the owner wired up — may opt in to
@@ -3625,7 +3435,6 @@ pub async fn run_mcp_server(
     control_tx: Option<broadcast::Sender<String>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let server = sdk_tasks::StdioTaskServer::new(IntendantServer::new(state.clone(), bus.clone()));
-    let tasks = server.tasks.clone();
 
     let transport = rmcp::transport::io::stdio();
     let running = server.serve(transport).await?;
@@ -3645,7 +3454,6 @@ pub async fn run_mcp_server(
 
     // Wait until the service finishes (client disconnects or quit)
     let result = running.waiting().await;
-    tasks.shutdown().await;
     result?;
 
     Ok(())

@@ -26,8 +26,6 @@ mod lease;
 mod presence;
 mod sibling_wait_set;
 mod successor_exec;
-mod update_lane;
-mod update_watch;
 
 pub(crate) use lease::{read_lease_sidecar, BuildVersion, LeaseAttempt, SchedulerLease};
 #[cfg(test)]
@@ -39,8 +37,6 @@ pub(crate) use presence::{
 pub(crate) use sibling_wait_set::seed_for_tests as seed_sibling_wait_set_for_tests;
 pub(crate) use sibling_wait_set::{resolve_sibling_wait_set, sibling_record_truncated};
 pub(crate) use successor_exec::spawn_successor_exec_lane;
-pub(crate) use update_lane::{parse_channel_arg, spawn_update_lane, update_rendezvous_url};
-pub(crate) use update_watch::spawn_update_watch;
 
 use std::path::{Path, PathBuf};
 
@@ -106,18 +102,9 @@ pub(crate) struct HandoverRuntime {
     /// eprintln-only). Unset in bare test constructions: emissions then
     /// degrade to the log line.
     bus: std::sync::OnceLock<crate::event::EventBus>,
-    /// The rendered update-surface block (HS6), owned by the update
-    /// watch task; `status_json` serves it. `None` = the on-disk image
-    /// is the running one (no chip).
-    update_status: std::sync::Mutex<Option<serde_json::Value>>,
-    /// The self-update lane (the PRODUCE half of the update surface),
-    /// installed at wiring beside the watch. Route handlers reach the
-    /// check/produce actions through it; `status_json` serves its
-    /// `update_lane` block. Unset in bare test constructions.
-    update_lane: std::sync::OnceLock<std::sync::Arc<update_lane::UpdateLane>>,
     /// The successor-exec lane (the ruled unsupervised one-click:
     /// spawn-secondary → readiness → drain on the owner's explicit
-    /// panel click), installed at wiring beside the update lane.
+    /// panel click), installed at wiring.
     /// `status_json` serves its `successor_exec` block. Unset in bare
     /// test constructions.
     successor_exec: std::sync::OnceLock<std::sync::Arc<successor_exec::SuccessorExecLane>>,
@@ -345,8 +332,6 @@ impl HandoverRuntime {
             scheduler_attached: std::sync::atomic::AtomicBool::new(false),
             drain_hooks: std::sync::Mutex::new(Vec::new()),
             bus: std::sync::OnceLock::new(),
-            update_status: std::sync::Mutex::new(None),
-            update_lane: std::sync::OnceLock::new(),
             successor_exec: std::sync::OnceLock::new(),
             booted_at_ms: now_ms(),
             app_supervisor_pid: claimed_app_supervisor_pid(),
@@ -470,24 +455,6 @@ impl HandoverRuntime {
                 ts: now_ms(),
             });
         }
-    }
-
-    /// The update watch's rendered block (HS6); `None` clears the chip.
-    pub(crate) fn set_update_status(&self, block: Option<serde_json::Value>) {
-        if let Ok(mut slot) = self.update_status.lock() {
-            *slot = block;
-        }
-    }
-
-    /// Install the self-update lane (wiring, once). First lane wins.
-    pub(crate) fn set_update_lane(&self, lane: std::sync::Arc<update_lane::UpdateLane>) {
-        let _ = self.update_lane.set(lane);
-    }
-
-    /// The self-update lane, when this boot wired one (route handlers'
-    /// entry point for the check/produce actions).
-    pub(crate) fn update_lane(&self) -> Option<std::sync::Arc<update_lane::UpdateLane>> {
-        self.update_lane.get().cloned()
     }
 
     /// Install the successor-exec lane (wiring, once). First lane wins.
@@ -1046,27 +1013,11 @@ impl HandoverRuntime {
         if let Some(err) = &self.presence_error {
             obj.insert("presence_error".into(), err.clone().into());
         }
-        if let Ok(update) = self.update_status.lock() {
-            if let Some(update) = update.as_ref() {
-                obj.insert("update".into(), update.clone());
-            }
-        }
-        if let Some(lane) = self.update_lane.get() {
-            obj.insert("update_lane".into(), lane.status_block());
-            // The release-availability fact (docked chip lane): a
-            // DISTINCT block beside the on-disk `update` chip's — "a
-            // newer release is logged" and "a newer build sits on disk"
-            // may both be true, and each renders as itself.
-            if let Some(release) = lane.release_update_status() {
-                obj.insert("release_update".into(), release);
-            }
-        }
         if let Some(lane) = self.successor_exec.get() {
             obj.insert("successor_exec".into(), lane.status_block());
         }
-        // The supervisor fact + relay state ride TOP-LEVEL, never inside
-        // `update`: the watch task replaces that block wholesale every
-        // tick and would clobber them.
+        // The supervisor fact + relay state ride TOP-LEVEL on the status
+        // payload.
         obj.insert("app_supervised".into(), self.app_supervised().into());
         let now = now_ms();
         if let Ok(slot) = self.swap_request.lock() {

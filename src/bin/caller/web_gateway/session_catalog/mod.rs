@@ -119,14 +119,6 @@ pub(crate) const SESSION_LOG_SEARCH_SNIPPET_CHARS: usize = 220;
 
 pub(crate) const DELETED_EXTERNAL_SESSIONS_FILE: &str = "deleted_external_sessions.json";
 
-pub(crate) const MANAGED_CONTEXT_ANCHOR_TRACE_LIMIT: usize = 64;
-
-pub(crate) const MANAGED_CONTEXT_ANCHOR_LIMIT: usize = 40;
-
-pub(crate) const MANAGED_CONTEXT_FISSION_GROUP_LIMIT: usize = 50;
-
-pub(crate) const MANAGED_CONTEXT_FISSION_BRANCH_LIMIT: usize = 50;
-
 pub(crate) const EXTERNAL_CONTEXT_REPLAY_LOG_SCAN_LIMIT: usize = 16;
 
 pub(crate) const CONTEXT_REPLAY_RAW_SUMMARY_MAX_BYTES: u64 = 128 * 1024;

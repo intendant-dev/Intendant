@@ -36,12 +36,6 @@ const WASM_CRATES: &[WasmCrate] = &[
         out_name: "station_web",
         extra_src_dirs: &[],
     },
-    WasmCrate {
-        crate_dir: "crates/xr-web",
-        artifact_dir: "static/wasm-xr",
-        out_name: "xr_web",
-        extra_src_dirs: &[],
-    },
 ];
 
 struct AssetSpec {
@@ -84,21 +78,6 @@ const ASSETS: &[AssetSpec] = &[
     AssetSpec {
         const_name: "WASM_STATION_BIN",
         rel_path: "static/wasm-station/station_web_bg.wasm",
-        compress: true,
-    },
-    AssetSpec {
-        const_name: "WASM_XR_JS",
-        rel_path: "static/wasm-xr/xr_web.js",
-        compress: true,
-    },
-    AssetSpec {
-        const_name: "WASM_XR_BIN",
-        rel_path: "static/wasm-xr/xr_web_bg.wasm",
-        compress: true,
-    },
-    AssetSpec {
-        const_name: "THREE_MODULE_JS",
-        rel_path: "static/three.module.min.js",
         compress: true,
     },
     AssetSpec {
@@ -403,8 +382,6 @@ fn main() {
         "WASM_WEB_JS",
         "WASM_STATION_BIN",
         "WASM_STATION_JS",
-        "WASM_XR_BIN",
-        "WASM_XR_JS",
         "ICON_128_PNG",
     ];
     let mut version_parts: Vec<(&str, Vec<u8>)> = Vec::new();

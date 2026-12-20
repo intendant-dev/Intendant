@@ -14,7 +14,9 @@ schemars = "1"
 # skills discovery walks the home skills dir.
 dirs = "6"
 serde_json = "1.0"
+sha2 = "0.10"
 socket2 = "0.6"
+url = "2"
 # net.rs uses select! in non-test code; keep macros direct instead of
 # relying on workspace or dev-dependency feature unification.
 tokio = { version = "1.0", features = ["io-util", "macros", "net", "sync", "time"] }

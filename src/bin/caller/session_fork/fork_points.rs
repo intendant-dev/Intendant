@@ -1,16 +1,10 @@
-//! Fork-point catalog builders for the Codex, Kimi, and native backends.
+//! Fork-point catalog builders for the Codex, Kimi, Claude Code, and native backends.
 //!
-//! Codex derives from the same rollout scan the managed-context rewind
-//! machinery uses (`shared_context_rewind_anchor_scan` — cached, racy-write
-//! quiescent) joined with the effective user-turn list; native derives from
-//! the persisted `conversation.jsonl` without loading a full
+//! Codex derives effective user-turn boundaries from the rollout file; native
+//! derives from the persisted `conversation.jsonl` without loading a full
 //! `Conversation`. Both are read-only over the parent artifacts.
 
 use super::*;
-use crate::managed_context_ops::{
-    rollout_user_turns, shared_context_rewind_anchor_scan, ContextRewindAnchorCatalogEntry,
-    RolloutUserTurn,
-};
 use std::io;
 use std::path::Path;
 
@@ -21,23 +15,19 @@ pub(crate) fn codex_fork_points(
     rollout_path: &Path,
     query: &ForkPointQuery,
 ) -> io::Result<ForkPointCatalog> {
-    let scan = shared_context_rewind_anchor_scan(rollout_path)?;
     let turns = rollout_user_turns(rollout_path)?;
-    Ok(codex_fork_points_from_parts(
+    Ok(codex_fork_points_from_turns(
         session_id,
         backend_session_id,
-        &scan.catalog,
         &turns,
         query,
     ))
 }
 
-/// Pure assembly over an anchor catalog + effective user-turn list
-/// (unit-tested without a rollout file).
-pub(crate) fn codex_fork_points_from_parts(
+/// Pure assembly over an effective user-turn list (unit-tested without a rollout file).
+pub(crate) fn codex_fork_points_from_turns(
     session_id: &str,
     backend_session_id: &str,
-    anchors: &[ContextRewindAnchorCatalogEntry],
     turns: &[RolloutUserTurn],
     query: &ForkPointQuery,
 ) -> ForkPointCatalog {
@@ -73,55 +63,7 @@ pub(crate) fn codex_fork_points_from_parts(
         ));
     }
 
-    for entry in anchors {
-        let recovery_eligible = entry.recovery_eligible;
-        if recovery_eligible == Some(false) && !query.include_non_recovery {
-            continue;
-        }
-        // The whole turn the anchor's first line falls inside; a vanilla
-        // fork rounds down to the boundary before that turn.
-        let containing_turn = turns
-            .iter()
-            .take_while(|turn| turn.line <= entry.first_line)
-            .last()
-            .map(|turn| turn.index)
-            .unwrap_or(0);
-        let eligible = recovery_eligible.unwrap_or(true);
-        let mut reasons = Vec::new();
-        if recovery_eligible == Some(false) {
-            reasons.push(
-                "not recovery-eligible for in-place rewind (forking is still possible)".to_string(),
-            );
-        }
-        keyed.push((
-            entry.first_line,
-            ForkPoint {
-                id: format!("item:{}:{}", entry.item_id, entry.position_hint),
-                kind: "item-anchor",
-                granularity: "item",
-                turn: Some(containing_turn),
-                seq: None,
-                item_id: Some(entry.item_id.clone()),
-                position: Some(entry.position_hint),
-                message_uuid: None,
-                at_message_uuid: None,
-                pre_compaction: false,
-                preview: fork_point_preview(&entry.summary),
-                eligible,
-                eligibility_reasons: reasons,
-                effective_cut: Some(format!("turn:{}", containing_turn.saturating_sub(1))),
-            },
-        ));
-    }
-
-    // Descending file order; boundaries above item anchors at the same
-    // position (the coarser, always-available choice lists first).
-    keyed.sort_by(|a, b| {
-        b.0.cmp(&a.0).then_with(|| {
-            let rank = |p: &ForkPoint| usize::from(p.kind != "turn-boundary");
-            rank(&a.1).cmp(&rank(&b.1))
-        })
-    });
+    keyed.sort_by(|a, b| b.0.cmp(&a.0));
     let points: Vec<ForkPoint> = keyed.into_iter().map(|(_, point)| point).collect();
 
     let mut catalog = ForkPointCatalog {
@@ -130,10 +72,7 @@ pub(crate) fn codex_fork_points_from_parts(
         backend_session_id: Some(backend_session_id.to_string()),
         supported: true,
         unsupported_reason: None,
-        notes: vec![
-            "item anchors cut exactly on the managed codex binary; on the vanilla binary a fork rounds down to the annotated effective_cut turn boundary".to_string(),
-            "turn-boundary points fork on any binary".to_string(),
-        ],
+        notes: vec!["turn-boundary points fork on any codex binary".to_string()],
         total: 0,
         offset: 0,
         limit: 0,

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -14,17 +14,15 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 use crate::error::CallerError;
 
 use super::{
-    normalize_plan_status, AgentConfig, AgentContextSnapshot, AgentContextTokenCountKind,
-    AgentEvent, AgentImageAttachment, AgentThread, AgentThreadSnapshot, AgentUsageSnapshot,
-    ApprovalCategory, ApprovalDecision, AutonomousGoalPauseResult, ExternalAgent,
-    RollbackAnchorPosition, SubAgentState, ToolCompletionStatus,
+    normalize_plan_status, AgentConfig, AgentContextTokenCountKind, AgentEvent,
+    AgentImageAttachment, AgentThread, AgentThreadSnapshot, AgentUsageSnapshot, ApprovalCategory,
+    ApprovalDecision, AutonomousGoalPauseResult, ExternalAgent, RollbackAnchorPosition,
+    SubAgentState, ToolCompletionStatus,
 };
 mod threads;
 pub(crate) use threads::*;
 mod wire;
 pub(crate) use wire::*;
-mod context_trace;
-pub(crate) use context_trace::*;
 mod reader;
 pub(crate) use reader::*;
 pub(crate) mod rollout;
@@ -49,50 +47,7 @@ Do not modify files, source, git state, permissions, configuration, or workspace
 // (Claude Code /btw) — see `external_agent::SIDE_CONVERSATION_CONTRACT`.
 pub(crate) use super::SIDE_CONVERSATION_CONTRACT as SIDE_DEVELOPER_INSTRUCTIONS;
 
-const MANAGED_CONTEXT_DEVELOPER_INSTRUCTIONS: &str = r#"You are running as Codex inside Intendant with managed_context=managed.
-
-Intendant, not Codex automatic compaction, owns long-task context density. This is active throughout the task, not only when the context window is nearly full. The goal is a transcript that stays informationally dense and navigable end-to-end: avoid creating noise, and prune unavoidable noise at the moment it appears, so density holds throughout the window rather than only at the tail.
-
-Keep the live transcript informationally dense:
-- Prefer targeted reads and searches over dumping large files, logs, or generated artifacts.
-- For GUI work in Intendant-managed sessions, prefer Intendant MCP tools directly and element-tree observation over screenshots: `execute_cu_actions` with `observe:"auto"` acts and returns the frontmost app's UI element tree in the same result (roles, labels, values, frames — a few hundred tokens; click the center of a reported frame; it falls back to a screenshot path when the tree is sparse and says which observation it returned). After actions that trigger loading or animation, pass `settle:true` (or a ms cap, max 5000) instead of adding guessed `wait` actions — it returns as soon as the display stops changing and reports settled/still_loading. Use `read_screen` for a standalone element-tree look before acting, `take_screenshot` only when pixels are genuinely needed for visual verification, and `observe:"none"` when chaining action batches you will observe once at the end. Prefer these direct tools over shell-driven GUI fallbacks (`open`, `cliclick`, `osascript`) by default unless the user asks for a script or external tool or they are needed for the task.
-- Browser/GUI validation retry discipline: run one primary validation attempt. If it fails or times out, run at most one compact diagnostic retry. Then either make a targeted code fix from those facts, or report a clear partial-validation conclusion with the failure reason and relevant logs/diagnostics. Do not cycle through multiple automation stacks unless the user explicitly asks for deeper manual investigation or the validation tool itself is the suspected broken component.
-- After a successful build, run dev servers through already-built binaries or quiet commands when possible. Avoid re-running build commands that stream known warnings only to launch a server; if a noisy command is unavoidable, preserve only the durable result and compact immediately.
-- While a long-running command/tool is still active, do not emit assistant status messages that only say you are still waiting/building/running and have no new output or errors, such as "No output yet", "Still active", or "Polling". Wait silently for material output, completion, an approval need, or a real decision; Intendant surfaces tool lifecycle separately.
-- A rewind can cancel the active long-running command. If the chosen anchor is before a server launch, assume the server may be gone; verify it with a small health check and relaunch tersely instead of preserving the old PID as if it survived.
-- Pruning is triggered by noise, not gated by pressure. After genuinely noisy or unexpectedly large tool output, failed exploration that added substantial low-value context, or finishing a coherent subtask whose working detail is no longer needed — and whenever backend context status reaches `watch`/`rewind_only` as the safety net — crystallize the durable facts (in your reply or the primer) and prune with exact-anchor managed-context maintenance before continuing broad ordinary-tool work. Pruning a crystallized noisy output is normal at any pressure, including `ok`.
-- Rollback is a suffix cut, so every turn that passes after a noisy output makes pruning it more expensive: more completed work enters the discard span and must be carried by the primer. Prune at the cheap moment — immediately after crystallizing durable facts — instead of waiting for pressure. Routine pruning may happen many times in a long session; that is the intended working style, not an exceptional recovery.
-- Backend context status `watch`, or usage above the recommended density threshold but below `rewind_only_limit`, is not recovery. Normal tools remain allowed, including one already-running narrow validation/build/check. Do not begin another broad build, QA, exploration, or implementation loop while watch pressure persists; first perform exact-anchor density maintenance if it materially improves density, or give a concise no-rewind density handoff. These pressure bands are the safety net behind the noise-triggered habit, not the trigger to wait for.
-- Do not call list_rewind_anchors merely because managed_context=managed is enabled, during ordinary startup/status checks, or after bounded searches with compact output — when nothing noisy happened there is nothing to prune. Continue normal work in those cases.
-- When a noisy output, a finished subtask, or watch/rewind-only pressure calls for pruning, list once and act: call list_rewind_anchors, choose an exact item_id from the returned rows, use inspect_rewind_anchor only if the compact row is ambiguous, then call rewind_context in the same turn with a dense carry-forward primer. If a usable anchor catalog is already in view from earlier in the turn — including any instruction to first list anchors that you have already satisfied — do not list again: pick the best row you already have and call rewind_context now. Repeated listing is itself noise that raises pressure without surfacing better candidates.
-- Do not use recovery_candidates_only=false to look for newer rewind targets. Non-recovery rows require include_non_recovery=true, are diagnostic-only, and must not be passed to rewind_context when recovery_eligible=false or the requested position is not present in the default row's positions.
-- Treat the primer as a living index of the session, not a transcript dump: a structured, cumulative index with stable sections — objective and user constraints; decisions made; artifacts and file paths; verified results; next steps. A handful of dense lines under those headings is enough; the primer is where you crystallize durable facts, so compose it immediately from facts you already hold and never run extra tools to research primer content. Carry pointers for recoverable detail (file paths, command names, ids of earlier rewind records) rather than full content; discarded detail stays reachable via rewind_backout and the durable rewind records. Each new primer must carry forward the substance of any prior managed primer that would otherwise be overwritten, revising sections in place so the index grows sublinearly instead of re-inflating the window.
-- Never synthesize anchor ids, never use anchors from failed examples, and never target managed-context maintenance calls unless explicitly auditing those internals.
-
-Fission (full-context branch spawning), when fission tools are available:
-- When a coherent subtask is separable or parallelizable, prefer `fission_spawn` with a self-contained charter over a deep in-context detour. Branches fork from the last completed turn and do not see the current turn, so each charter must carry every fact, path, and constraint the branch needs.
-- Favor breadth over depth, before pressure builds: fission is ex-ante, rewind is ex-post. Fission tools stay available at `watch` pressure — delegating separable work to a branch is itself a valid density action, since the branch absorbs the work's context noise — but they are unavailable under rewind-only pressure.
-- After spawning, continue your own non-overlapping work; do not idle behind a branch.
-- Use `fission_control(op="wait")` only when genuinely blocked on a branch result. A `still_running` result is normal — keep working and re-check later.
-- Import branch results you need via `fission_control(op="import")`; detach or ignore branches you don't.
-- The first branch back with the group's answer may claim canonical via `claim_fission_canonical`.
-- Consult the fission ledger in `get_status` before reading sibling raw logs."#;
-
-/// Per-project extension of `MANAGED_CONTEXT_DEVELOPER_INSTRUCTIONS`: when
-/// `<working_dir>/.intendant/codex-managed-instructions.md` exists, its
-/// contents are appended to the generic block under
-/// `MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_HEADING`. This keeps repo-specific
-/// guidance (validation helpers, QA recipes) out of the generic constant that
-/// every managed session in every project would otherwise pay a token tax for.
-const MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_FILE: &str = "codex-managed-instructions.md";
-const MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_DIR: &str = ".intendant";
-const MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_HEADING: &str =
-    "Project managed-context instructions (.intendant/codex-managed-instructions.md):";
-const MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_MAX_BYTES: usize = 16 * 1024;
-const MANAGED_CONTEXT_PROJECT_INSTRUCTIONS_TRUNCATION_MARKER: &str =
-    "[project managed-context instructions truncated at 16 KiB]";
-
-const GENERATION_STARVATION_HINT: &str = "The previous Codex response appears to have been cut off near the backend context limit. Avoid regenerating the same long output; rewind context first or produce a much shorter recovery response.";
+const GENERATION_STARVATION_HINT: &str = "The previous Codex response appears to have been cut off near the backend context limit. Avoid regenerating the same long output; produce a shorter response.";
 const CODEX_INITIALIZE_TIMEOUT_SECS: u64 = 60;
 const CODEX_INTERRUPT_REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const CODEX_FAST_SERVICE_TIER: &str = "priority";
@@ -221,16 +176,6 @@ pub struct CodexAgent {
     working_dir: Option<PathBuf>,
     /// Working directory where .codex/config.toml was written (for cleanup).
     config_working_dir: Option<PathBuf>,
-    /// Root directory where Codex rollout traces exact provider request
-    /// payloads for the dashboard Context tab.
-    request_trace_root: Option<PathBuf>,
-    request_trace_temporary: bool,
-    context_archive: String,
-    context_seen_request_ids: HashSet<String>,
-    context_trace_fingerprint: Option<CodexTraceFingerprint>,
-    /// Incrementally maintained trace index + resolved-chain cache; spares
-    /// the per-turn context snapshots from re-reading the whole archive.
-    context_trace_cache: CodexTraceIndexCache,
     child: Option<Child>,
     writer: Option<SharedCodexWriter>,
     event_tx: Option<mpsc::UnboundedSender<AgentEvent>>,
@@ -272,18 +217,6 @@ pub(crate) struct CodexContextPressureFloor {
     hard_context_window: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CodexTraceFingerprint {
-    files: Vec<CodexTraceFileFingerprint>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CodexTraceFileFingerprint {
-    path: PathBuf,
-    len: u64,
-    modified: Option<SystemTime>,
-}
-
 /// Knobs that vary per-session and feed into Codex `thread/start` or the
 /// process spawn. Accepts sensible defaults so tests and callers that only
 /// care about the common fields (command/model/approval/sandbox) can use
@@ -298,10 +231,6 @@ pub struct CodexAgentOptions {
 }
 
 impl CodexAgent {
-    fn context_archive_exact(&self) -> bool {
-        crate::project::codex_context_archive_exact(&self.context_archive)
-    }
-
     fn toggle_fast_service_tier(&mut self) -> String {
         if self.service_tier.as_deref() == Some(CODEX_FAST_SERVICE_TIER) {
             self.service_tier = None;
@@ -555,39 +484,6 @@ impl CodexAgent {
         }
     }
 
-    fn cleanup_temporary_request_trace_root(&mut self) {
-        if !self.request_trace_temporary {
-            return;
-        }
-        if let Some(root) = self.request_trace_root.take() {
-            let _ = std::fs::remove_dir_all(root);
-        }
-        self.request_trace_temporary = false;
-    }
-
-    async fn mark_existing_context_requests_seen(
-        &mut self,
-        thread_id: Option<&str>,
-    ) -> Result<usize, CallerError> {
-        let Some(root) = self.request_trace_root.clone() else {
-            return Ok(0);
-        };
-        self.context_trace_cache.refresh(&root, thread_id).await?;
-        let mut inserted = 0usize;
-        for request in self.context_trace_cache.requests() {
-            if self
-                .context_seen_request_ids
-                .insert(codex_request_id(request))
-            {
-                inserted += 1;
-            }
-        }
-        if let Ok(fingerprint) = self.context_trace_cache.fingerprint(&root, thread_id).await {
-            self.context_trace_fingerprint = Some(fingerprint);
-        }
-        Ok(inserted)
-    }
-
     fn intendant_mcp_url(&self, port: u16) -> String {
         super::intendant_bootstrap_mcp_url(
             port,
@@ -793,12 +689,6 @@ impl CodexAgent {
             codex_home: None,
             working_dir: None,
             config_working_dir: None,
-            request_trace_root: None,
-            request_trace_temporary: false,
-            context_archive: "summary".to_string(),
-            context_seen_request_ids: HashSet::new(),
-            context_trace_fingerprint: None,
-            context_trace_cache: CodexTraceIndexCache::default(),
             child: None,
             writer: None,
             event_tx: None,
@@ -959,53 +849,6 @@ impl CodexAgent {
                     .into_iter()
                     .collect::<HashSet<_>>()
             });
-    }
-
-    async fn read_context_snapshot(&mut self) -> Result<AgentContextSnapshot, CallerError> {
-        let root = self.request_trace_root.clone().ok_or_else(|| {
-            CallerError::ExternalAgent(
-                "Codex request payload tracing was not configured".to_string(),
-            )
-        })?;
-        let thread_id = self.active_thread_id.lock().await.clone();
-        let trace = self
-            .context_trace_cache
-            .latest_snapshot(&root, thread_id.as_deref())
-            .await?;
-        let rollout_path = match thread_id.as_deref() {
-            Some(thread_id) => self
-                .read_thread_snapshot(thread_id)
-                .await
-                .ok()
-                .and_then(|snapshot| snapshot.rollout_path),
-            None => None,
-        };
-        let usage = self.latest_token_usage.lock().await.clone();
-        let pressure_floor = *self.context_pressure_floor.lock().await;
-        let (token_count, token_count_kind, context_window, hard_context_window) =
-            codex_pressure_aware_usage_fields(usage.as_ref(), pressure_floor);
-        let item_count = codex_request_item_count(&trace.payload);
-        let raw = codex_context_archive_payload(
-            trace.payload,
-            &trace.request_id,
-            trace.request_index,
-            &trace.format,
-            self.context_archive_exact(),
-        );
-        Ok(AgentContextSnapshot {
-            source: "codex".to_string(),
-            label: trace.label,
-            request_id: Some(trace.request_id),
-            request_index: Some(trace.request_index),
-            rollout_path,
-            format: trace.format,
-            token_count,
-            token_count_kind,
-            context_window,
-            hard_context_window,
-            item_count,
-            raw,
-        })
     }
 
     async fn reset_context_pressure_after_thread_rewrite(&self) {
@@ -1220,14 +1063,6 @@ impl CodexAgent {
         let active_turn = self.active_turns.lock().await.get(thread_id).cloned();
         *self.active_turn_id.lock().await = active_turn;
         *self.active_thread_id.lock().await = Some(thread_id.to_string());
-        if let Err(e) = self
-            .mark_existing_context_requests_seen(Some(thread_id))
-            .await
-        {
-            eprintln!(
-                "[codex] Warning: failed to seed context request trace baseline for resumed thread {thread_id}: {e}"
-            );
-        }
         Ok(())
     }
 }
@@ -1290,14 +1125,7 @@ impl ExternalAgent for CodexAgent {
         self.web_search = config.web_search;
         self.network_access = config.network_access;
         self.writable_roots = config.writable_roots;
-        self.managed_context = config.codex_managed_context;
-        self.request_trace_root = config.request_trace_dir;
-        self.request_trace_temporary = config.request_trace_temporary;
-        self.context_archive =
-            crate::project::normalize_codex_context_archive(&config.context_archive);
-        self.context_seen_request_ids.clear();
-        self.context_trace_fingerprint = None;
-        self.context_trace_cache = CodexTraceIndexCache::default();
+        self.managed_context = false;
         self.mcp_auth_token = config.mcp_auth_token;
         self.mcp_session_id = config.mcp_session_id;
         self.resume_session = config.resume_session;
@@ -1377,10 +1205,6 @@ impl ExternalAgent for CodexAgent {
         }
         #[cfg(target_os = "linux")]
         crate::linux_display_env::apply_to_tokio_command(&mut command);
-        if let Some(root) = &self.request_trace_root {
-            std::fs::create_dir_all(root)?;
-            command.env("CODEX_ROLLOUT_TRACE_ROOT", root);
-        }
         let mut child = crate::credential_leases::spawn_with_dns_credential_scrub(
             &mut command,
             dns_credential_env.as_deref(),
@@ -1483,15 +1307,8 @@ impl ExternalAgent for CodexAgent {
     }
 
     async fn start_thread(&mut self) -> Result<AgentThread, CallerError> {
-        let managed_developer_instructions = self
-            .effective_managed_context_developer_instructions()
-            .await;
-        // Cache the exact override for the lifetime of the thread: the
-        // mid-session `thread/resume` retry must re-send these bytes
-        // verbatim (cache-prefix contract on `turn_start_params`).
-        self.thread_developer_instructions = managed_developer_instructions.clone();
-        let mut params = self
-            .thread_lifecycle_params_with_developer_instructions(managed_developer_instructions);
+        self.thread_developer_instructions = None;
+        let mut params = self.thread_lifecycle_params_with_developer_instructions(None);
 
         // Anchor fork: seed a NEW thread from the staged rollout copy
         // instead of resuming the parent; the trim to the anchor happens
@@ -1562,14 +1379,6 @@ impl ExternalAgent for CodexAgent {
 
         if self.resume_session.is_some() {
             self.apply_resumed_thread_settings(&thread_id).await?;
-            if let Err(e) = self
-                .mark_existing_context_requests_seen(Some(&thread_id))
-                .await
-            {
-                self.emit_backend_warning(format!(
-                    "failed to seed context request trace baseline for resumed thread {thread_id}: {e}"
-                ));
-            }
             let rollout_path = match extract_thread_path(&result) {
                 Some(path) => Some(path),
                 None => match self.read_thread_snapshot(&thread_id).await {
@@ -1677,94 +1486,6 @@ impl ExternalAgent for CodexAgent {
         // any thread in principle).
         *self.active_thread_id.lock().await = Some(thread.thread_id.clone());
         Ok(())
-    }
-
-    async fn context_snapshot(&mut self) -> Result<Option<AgentContextSnapshot>, CallerError> {
-        match self.read_context_snapshot().await {
-            Ok(snapshot) => Ok(Some(snapshot)),
-            Err(err) if codex_context_snapshot_not_ready(&err) => Ok(None),
-            Err(err) => Err(err),
-        }
-    }
-
-    async fn context_snapshots(&mut self) -> Result<Vec<AgentContextSnapshot>, CallerError> {
-        let Some(root) = self.request_trace_root.clone() else {
-            return Ok(Vec::new());
-        };
-        let thread_id = self.active_thread_id.lock().await.clone();
-        let fingerprint = match self
-            .context_trace_cache
-            .fingerprint(&root, thread_id.as_deref())
-            .await
-        {
-            Ok(fingerprint) => fingerprint,
-            Err(err) if codex_context_snapshot_not_ready(&err) => return Ok(Vec::new()),
-            Err(err) => return Err(err),
-        };
-        if self.context_trace_fingerprint.as_ref() == Some(&fingerprint) {
-            return Ok(Vec::new());
-        }
-        let traces = match self
-            .context_trace_cache
-            .snapshots_excluding(&root, thread_id.as_deref(), &self.context_seen_request_ids)
-            .await
-        {
-            Ok(traces) => traces,
-            Err(err) if codex_context_snapshot_not_ready(&err) => return Ok(Vec::new()),
-            Err(err) => return Err(err),
-        };
-        self.context_trace_fingerprint = Some(fingerprint);
-        let rollout_path = match thread_id.as_deref() {
-            Some(thread_id) => self
-                .read_thread_snapshot(thread_id)
-                .await
-                .ok()
-                .and_then(|snapshot| snapshot.rollout_path),
-            None => None,
-        };
-        let usage = self.latest_token_usage.lock().await.clone();
-        let pressure_floor = *self.context_pressure_floor.lock().await;
-        let latest_request_id = traces.last().map(|trace| trace.request_id.clone());
-        let exact_archive = self.context_archive_exact();
-        Ok(traces
-            .into_iter()
-            .map(|trace| {
-                let is_latest = latest_request_id.as_deref() == Some(trace.request_id.as_str());
-                let (token_count, token_count_kind, context_window, hard_context_window) =
-                    if is_latest {
-                        codex_pressure_aware_usage_fields(usage.as_ref(), pressure_floor)
-                    } else {
-                        (None, None, None, None)
-                    };
-                let item_count = codex_request_item_count(&trace.payload);
-                let raw = codex_context_archive_payload(
-                    trace.payload,
-                    &trace.request_id,
-                    trace.request_index,
-                    &trace.format,
-                    exact_archive,
-                );
-                AgentContextSnapshot {
-                    source: "codex".to_string(),
-                    label: trace.label,
-                    request_id: Some(trace.request_id),
-                    request_index: Some(trace.request_index),
-                    rollout_path: rollout_path.clone(),
-                    format: trace.format,
-                    token_count,
-                    token_count_kind,
-                    context_window,
-                    hard_context_window,
-                    item_count,
-                    raw,
-                }
-            })
-            .inspect(|snapshot| {
-                if let Some(request_id) = snapshot.request_id.as_ref() {
-                    self.context_seen_request_ids.insert(request_id.clone());
-                }
-            })
-            .collect())
     }
 
     async fn resolve_approval(
@@ -2211,7 +1932,6 @@ impl ExternalAgent for CodexAgent {
         self.turn_descendant_baseline = None;
         self.active_turn_id.lock().await.take();
         self.active_thread_id.lock().await.take();
-        self.cleanup_temporary_request_trace_root();
 
         Ok(())
     }
@@ -2234,10 +1954,347 @@ impl Drop for CodexAgent {
         if let Some(handle) = self.reader_handle.take() {
             handle.abort();
         }
-        self.cleanup_temporary_request_trace_root();
     }
 }
 
 // ---------------------------------------------------------------------------
-// Tests
+// Codex token-usage and CWD helpers (relocated from retired context_trace.rs)
 // ---------------------------------------------------------------------------
+
+pub(crate) fn first_u64_at(value: &serde_json::Value, paths: &[&str]) -> Option<u64> {
+    paths
+        .iter()
+        .find_map(|path| value.pointer(path).and_then(|v| v.as_u64()))
+}
+
+pub(crate) fn codex_usage_bucket<'a>(
+    value: &'a serde_json::Value,
+    names: &[&str],
+) -> Option<&'a serde_json::Value> {
+    for name in names {
+        if let Some(v) = value.get(*name) {
+            return Some(v);
+        }
+        if let Some(info) = value.get("info") {
+            if let Some(v) = info.get(*name) {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn codex_usage_total_tokens(value: &serde_json::Value) -> Option<u64> {
+    first_u64_at(
+        value,
+        &[
+            "/last/totalTokens",
+            "/last/total_tokens",
+            "/last_token_usage/totalTokens",
+            "/last_token_usage/total_tokens",
+            "/total/totalTokens",
+            "/total/total_tokens",
+            "/total_token_usage/totalTokens",
+            "/total_token_usage/total_tokens",
+            "/info/last/totalTokens",
+            "/info/last/total_tokens",
+            "/info/last_token_usage/totalTokens",
+            "/info/last_token_usage/total_tokens",
+            "/info/total/totalTokens",
+            "/info/total/total_tokens",
+            "/info/total_token_usage/totalTokens",
+            "/info/total_token_usage/total_tokens",
+            "/totalTokens",
+            "/total_tokens",
+        ],
+    )
+}
+
+pub(crate) fn codex_usage_component_tokens(value: &serde_json::Value) -> u64 {
+    first_u64_at(value, &["/inputTokens", "/input_tokens"])
+        .unwrap_or(0)
+        .saturating_add(
+            first_u64_at(value, &["/cachedInputTokens", "/cached_input_tokens"]).unwrap_or(0),
+        )
+        .saturating_add(first_u64_at(value, &["/outputTokens", "/output_tokens"]).unwrap_or(0))
+        .saturating_add(
+            first_u64_at(
+                value,
+                &["/reasoningOutputTokens", "/reasoning_output_tokens"],
+            )
+            .unwrap_or(0),
+        )
+}
+
+pub(crate) fn codex_usage_token_count_kind(
+    value: &serde_json::Value,
+) -> Option<AgentContextTokenCountKind> {
+    if let Some(last) = codex_usage_bucket(value, &["last", "last_token_usage"]) {
+        let total = first_u64_at(last, &["/totalTokens", "/total_tokens"])?;
+        return Some(if total > 0 && codex_usage_component_tokens(last) > 0 {
+            AgentContextTokenCountKind::BackendReported
+        } else {
+            AgentContextTokenCountKind::LocalEstimate
+        });
+    }
+
+    let total = first_u64_at(value, &["/totalTokens", "/total_tokens"])?;
+    Some(if total > 0 && codex_usage_component_tokens(value) > 0 {
+        AgentContextTokenCountKind::BackendReported
+    } else {
+        AgentContextTokenCountKind::Unknown
+    })
+}
+
+pub(crate) fn codex_usage_context_window(value: &serde_json::Value) -> Option<u64> {
+    first_u64_at(
+        value,
+        &[
+            "/modelContextWindow",
+            "/model_context_window",
+            "/contextWindow",
+            "/context_window",
+            "/info/modelContextWindow",
+            "/info/model_context_window",
+            "/info/contextWindow",
+            "/info/context_window",
+        ],
+    )
+}
+
+pub(crate) fn codex_usage_hard_context_window(value: &serde_json::Value) -> Option<u64> {
+    let hard_context_window = first_u64_at(
+        value,
+        &[
+            "/modelHardContextWindow",
+            "/model_hard_context_window",
+            "/hardContextWindow",
+            "/hard_context_window",
+            "/info/modelHardContextWindow",
+            "/info/model_hard_context_window",
+            "/info/hardContextWindow",
+            "/info/hard_context_window",
+        ],
+    )?;
+    let context_window = codex_usage_context_window(value);
+    Some(normalize_codex_hard_context_window(
+        context_window,
+        hard_context_window,
+    ))
+}
+
+pub(crate) fn normalize_codex_hard_context_window(
+    context_window: Option<u64>,
+    hard_context_window: u64,
+) -> u64 {
+    const GPT_5_4_CODEX_SOFT_CONTEXT_WINDOW: u64 = 258_400;
+    const GPT_5_4_CODEX_HARD_CONTEXT_WINDOW: u64 = 272_000;
+
+    if context_window == Some(GPT_5_4_CODEX_SOFT_CONTEXT_WINDOW)
+        && hard_context_window <= GPT_5_4_CODEX_SOFT_CONTEXT_WINDOW
+    {
+        GPT_5_4_CODEX_HARD_CONTEXT_WINDOW
+    } else {
+        hard_context_window
+    }
+}
+
+pub(crate) fn codex_usage_preserving_hard_context_window(
+    mut usage: serde_json::Value,
+    previous: Option<&serde_json::Value>,
+) -> serde_json::Value {
+    let Some(previous_hard) = previous.and_then(codex_usage_hard_context_window) else {
+        return usage;
+    };
+    if previous_hard == 0 {
+        return usage;
+    }
+
+    let context_window = codex_usage_context_window(&usage);
+    let should_preserve = match codex_usage_hard_context_window(&usage) {
+        Some(current_hard) if current_hard > 0 => context_window.is_some_and(|context_window| {
+            current_hard <= context_window && previous_hard > current_hard
+        }),
+        _ => true,
+    };
+    if !should_preserve {
+        return usage;
+    }
+
+    if let Some(object) = usage.as_object_mut() {
+        object.insert(
+            "model_hard_context_window".to_string(),
+            serde_json::Value::from(previous_hard),
+        );
+    }
+    usage
+}
+
+pub(crate) fn codex_context_pressure_floor_from_usage(
+    usage: &serde_json::Value,
+) -> Option<CodexContextPressureFloor> {
+    if codex_usage_token_count_kind(usage) != Some(AgentContextTokenCountKind::BackendReported) {
+        return None;
+    }
+    let token_count = codex_usage_total_tokens(usage)?;
+    let context_window = codex_usage_context_window(usage)?;
+    if context_window == 0 || token_count < context_window {
+        return None;
+    }
+    Some(CodexContextPressureFloor {
+        token_count,
+        context_window,
+        hard_context_window: codex_usage_hard_context_window(usage),
+    })
+}
+
+pub(crate) async fn update_codex_context_pressure_floor(
+    context_pressure_floor: &Arc<Mutex<Option<CodexContextPressureFloor>>>,
+    usage: &serde_json::Value,
+) {
+    let Some(new_floor) = codex_context_pressure_floor_from_usage(usage) else {
+        return;
+    };
+    let mut floor = context_pressure_floor.lock().await;
+    match *floor {
+        Some(existing)
+            if existing.context_window == new_floor.context_window
+                && existing.token_count >= new_floor.token_count => {}
+        _ => *floor = Some(new_floor),
+    }
+}
+
+pub(crate) fn codex_response_cwd(value: &serde_json::Value) -> Option<&str> {
+    value
+        .pointer("/cwd")
+        .or_else(|| value.pointer("/thread/cwd"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn codex_thread_settings_cwd(value: &serde_json::Value) -> Option<&str> {
+    value
+        .pointer("/threadSettings/cwd")
+        .or_else(|| value.pointer("/thread_settings/cwd"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn codex_paths_match(requested: &Path, actual: &str) -> bool {
+    codex_path_compare_key(requested) == codex_path_compare_key(Path::new(actual))
+}
+
+pub(crate) fn codex_path_compare_key(path: &Path) -> String {
+    let normalized = codex_lexically_normalize_path(path);
+    let mut key = normalized.to_string_lossy().replace('\\', "/");
+    while key.len() > 1 && key.ends_with('/') && !key.ends_with(":/") {
+        key.pop();
+    }
+    key
+}
+
+pub(crate) fn codex_lexically_normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+pub(crate) fn codex_usage_input_tokens(value: &serde_json::Value) -> Option<u64> {
+    first_u64_at(value, &["/inputTokens", "/input_tokens"])
+}
+
+pub(crate) fn codex_usage_output_tokens(value: &serde_json::Value) -> Option<u64> {
+    first_u64_at(value, &["/outputTokens", "/output_tokens"])
+}
+
+pub(crate) fn codex_usage_cached_tokens(value: &serde_json::Value) -> Option<u64> {
+    first_u64_at(
+        value,
+        &[
+            "/cachedInputTokens",
+            "/cached_input_tokens",
+            "/cachedTokens",
+            "/cached_tokens",
+        ],
+    )
+}
+
+pub(crate) fn codex_usage_cache_write_tokens(value: &serde_json::Value) -> Option<u64> {
+    first_u64_at(
+        value,
+        &[
+            "/cacheWriteTokens",
+            "/cache_write_tokens",
+            "/cacheCreationTokens",
+            "/cache_creation_tokens",
+            "/inputTokensDetails/cacheWriteTokens",
+            "/input_tokens_details/cache_write_tokens",
+        ],
+    )
+}
+
+pub(crate) fn codex_usage_snapshot(
+    value: &serde_json::Value,
+    model: &str,
+) -> Option<AgentUsageSnapshot> {
+    if codex_usage_token_count_kind(value) != Some(AgentContextTokenCountKind::BackendReported) {
+        return None;
+    }
+
+    let total = codex_usage_bucket(value, &["total", "total_token_usage"]).unwrap_or(value);
+    let last = codex_usage_bucket(value, &["last", "last_token_usage"]);
+
+    let prompt_tokens = codex_usage_input_tokens(total)?;
+    let completion_tokens = codex_usage_output_tokens(total).unwrap_or(0);
+    let cached_tokens = codex_usage_cached_tokens(total).unwrap_or(0);
+    let cache_creation_tokens = codex_usage_cache_write_tokens(total).unwrap_or(0);
+    let total_tokens = first_u64_at(total, &["/totalTokens", "/total_tokens"])
+        .unwrap_or_else(|| prompt_tokens + completion_tokens);
+    let tokens_used = last
+        .and_then(|u| first_u64_at(u, &["/totalTokens", "/total_tokens"]))
+        .unwrap_or(total_tokens);
+    let context_window = codex_usage_context_window(value).unwrap_or(0);
+    let hard_context_window = codex_usage_hard_context_window(value);
+    let usage_pct = if context_window > 0 {
+        tokens_used as f64 / context_window as f64 * 100.0
+    } else {
+        0.0
+    };
+
+    let last_cache_read_tokens = last.and_then(codex_usage_cached_tokens).unwrap_or(0);
+    let last_cache_creation_tokens = last.and_then(codex_usage_cache_write_tokens).unwrap_or(0);
+    let last_uncached_input_tokens = last
+        .and_then(codex_usage_input_tokens)
+        .unwrap_or(0)
+        .saturating_sub(last_cache_read_tokens.saturating_add(last_cache_creation_tokens));
+
+    Some(AgentUsageSnapshot {
+        provider: "openai".to_string(),
+        model: model.to_string(),
+        tokens_used,
+        context_window,
+        hard_context_window,
+        usage_pct,
+        prompt_tokens,
+        completion_tokens,
+        cached_tokens,
+        cache_creation_tokens,
+        last_cache_read_tokens,
+        last_cache_creation_tokens,
+        last_uncached_input_tokens,
+        cache_ttl_seconds: (last_cache_creation_tokens > 0).then_some(30 * 60),
+        limits: Vec::new(),
+    })
+}

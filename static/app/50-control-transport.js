@@ -265,15 +265,6 @@ class DashboardControlTransport {
       vaultEgressHandleFrame(msg);
       return;
     }
-    if (msg.t === 'display_opened' || msg.t === 'display_tiles' || msg.t === 'display_closed' || msg.t === 'display_error') {
-      // Cloud-worker display frames (host_id = "cloud:<task>"): the Cloud
-      // card's viewer subscribes via this event; nothing else consumes
-      // the family, so an unhandled frame is simply dropped.
-      try {
-        window.dispatchEvent(new CustomEvent('intendant-cloud-display-frame', { detail: msg }));
-      } catch (_) {}
-      return;
-    }
     if (msg.t === 'terminal_output' || msg.t === 'terminal_exited' || msg.t === 'terminal_opened' || msg.t === 'terminal_error' || msg.t === 'terminal_shared') {
       try {
         window.dispatchEvent(new CustomEvent('intendant-dashboard-terminal-frame', { detail: msg }));
@@ -2666,12 +2657,12 @@ function snapshotToDaemonEntry(p) {
   return {
     host_id: p.id,
     // Daemon kind, derived from the id's prefix ("intendant:x",
-    // "openclaw:x", …) — the id is the single source of truth for
+    // "a2a:x", …) — the id is the single source of truth for
     // kind (PeerId::kind()), so no kind catalog is mirrored here.
     kind: String(p.id || '').split(':')[0] || '',
     label: p.label,
-    // Card-less peers (openclaw gateways) have no ws_url; once
-    // connected, the live link's candidate URL is the honest address.
+    // Card-less peers have no ws_url; once connected, the live link's
+    // candidate URL is the honest address.
     url: wsUrlToBaseUrl(p.ws_url) || (p.link && p.link.url) || '',
     connected: p.connection_state && p.connection_state.state === 'connected',
     version: p.version || '',
@@ -2714,10 +2705,9 @@ function snapshotToDaemonEntry(p) {
     grant: p.grant || null,
     // Pending peer-side enrollment gate (PeerSnapshot.pairing):
     // {request_id, message?} while the peer requires an out-of-band
-    // approval before connects can succeed (OpenClaw pairing), null
-    // otherwise. Survives disconnects server-side; renders as the
-    // amber "pairing pending" pill with the request id the operator
-    // approves on the gateway host.
+    // approval before connects can succeed, null otherwise. Survives
+    // disconnects server-side; renders as the amber "pairing pending"
+    // pill with the request id the operator approves on the peer host.
     pairing: p.pairing || null,
   };
 }
@@ -3138,28 +3128,24 @@ function renderStatePill(connState) {
   return `<span class="state-pill" title="connection state: ${escapeHtml(label)}">${escapeHtml(label)}</span>`;
 }
 
-// Kind badge for non-Intendant peers ("openclaw", and whatever future
-// kinds mint ids under new prefixes). Derived from the row's id prefix
+// Kind badge for non-Intendant peers (derived from the row's id prefix
 // — never a hardcoded kind catalog — and suppressed for the default
-// `intendant` kind, which would only be noise on every row.
+// `intendant` kind, which would only be noise on every row).
 function renderKindBadge(kind) {
   if (!kind || kind === 'intendant') return '';
   return `<span class="kind-badge" title="peer kind: ${escapeHtml(kind)}">${escapeHtml(kind)}</span>`;
 }
 
 // Amber pill for a pending peer-side enrollment gate
-// (PeerSnapshot.pairing — OpenClaw pairing is the canonical producer).
-// Always visible while pending: it names the request id the operator
-// must approve on the gateway host, which is the one actionable fact
-// when every connect attempt is being refused. The title carries the
-// full ceremony (the gateway's own recommended next step when it sent
-// one, else the standard `openclaw devices approve` invocation).
+// (PeerSnapshot.pairing). Always visible while pending: it names the
+// request id the operator must approve on the peer host, which is the
+// one actionable fact when every connect attempt is being refused.
 function renderPairingPill(pairing) {
   if (!pairing || !pairing.request_id) return '';
   const reqId = String(pairing.request_id);
   const hint = pairing.message
     ? String(pairing.message)
-    : `Approve on the gateway host: openclaw devices approve ${reqId}`;
+    : `Approve pairing request ${reqId} on the peer host`;
   return `<span class="pairing-pill" title="${escapeHtml(hint)}">pairing pending · ${escapeHtml(reqId)}</span>`;
 }
 

@@ -1077,237 +1077,6 @@ pub struct ProjectConfig {
 /// rendezvous_url = "https://connect.intendant.dev"
 /// daemon_id = "my-laptop"
 /// ```
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct CustomDomainConfig {
-    /// Master switch for the user-owned-name lane. There is deliberately no
-    /// environment override: a checked-in/default config cannot turn this on.
-    #[serde(default)]
-    pub enabled: bool,
-    /// Exact user-owned DNS name served by this daemon.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// WebAuthn relying-party id. When omitted it is the exact `name`; when
-    /// present it must still equal `name` so credentials cannot widen to a
-    /// parent domain.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rp_id: Option<String>,
-    /// Separate issuance ceremony. Leave false while the daemon creates its
-    /// ACME account and exposes the account URI; enable only after publishing
-    /// the accounturi + dns-01 CAA policy.
-    #[serde(default)]
-    pub acme_issuance_enabled: bool,
-    /// DNS-01 provider. Credentials are supplied by the daemon's credential
-    /// lease store or the named environment variable, never inline here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dns: Option<CustomDomainDnsConfig>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "provider", rename_all = "snake_case")]
-pub enum CustomDomainDnsConfig {
-    Cloudflare {
-        zone_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        token_env: Option<String>,
-        #[serde(default = "default_cloudflare_propagation_delay_secs")]
-        propagation_delay_secs: u64,
-    },
-    Rfc2136 {
-        /// Authoritative update endpoint (`host:port`; TCP).
-        server: String,
-        /// Zone apex that accepts the update.
-        zone: String,
-        /// TSIG key name.
-        key_name: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        secret_env: Option<String>,
-        #[serde(default = "default_custom_dns_ttl_secs")]
-        ttl_secs: u32,
-        #[serde(default = "default_rfc2136_propagation_delay_secs")]
-        propagation_delay_secs: u64,
-    },
-}
-
-fn default_cloudflare_propagation_delay_secs() -> u64 {
-    10
-}
-
-fn default_rfc2136_propagation_delay_secs() -> u64 {
-    2
-}
-
-fn default_custom_dns_ttl_secs() -> u32 {
-    60
-}
-
-const MAX_CUSTOM_DNS_PROPAGATION_DELAY_SECS: u64 = 60 * 60;
-
-fn validate_custom_dns_propagation_delay(delay_secs: u64) -> Result<(), String> {
-    if delay_secs > MAX_CUSTOM_DNS_PROPAGATION_DELAY_SECS {
-        return Err(format!(
-            "custom_domain.dns.propagation_delay_secs must be at most {MAX_CUSTOM_DNS_PROPAGATION_DELAY_SECS} seconds"
-        ));
-    }
-    Ok(())
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ValidatedCustomDomain {
-    pub name: String,
-    pub rp_id: String,
-    pub origin: String,
-}
-
-fn normalize_custom_domain_name(value: &str) -> Result<String, String> {
-    let normalized = value.trim().trim_end_matches('.').to_ascii_lowercase();
-    if normalized.is_empty()
-        || normalized.len() > 253
-        || !normalized.is_ascii()
-        || normalized.contains('*')
-    {
-        return Err("custom domain must be one exact ASCII DNS name".to_string());
-    }
-    let labels: Vec<&str> = normalized.split('.').collect();
-    if labels.len() < 2
-        || normalized.parse::<std::net::IpAddr>().is_ok()
-        || labels.first().is_some_and(|label| {
-            label.strip_prefix("d-").is_some_and(|digest| {
-                digest.len() == 20 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
-        })
-        || labels
-            .last()
-            .is_some_and(|label| label.bytes().all(|byte| byte.is_ascii_digit()))
-        || labels.iter().any(|label| {
-            label.is_empty()
-                || label.len() > 63
-                || label.starts_with('-')
-                || label.ends_with('-')
-                || !label
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        })
-    {
-        return Err(
-            "custom domain must contain valid DNS labels (use the ASCII/punycode form)".to_string(),
-        );
-    }
-    let parsed = url::Url::parse(&format!("https://{normalized}"))
-        .map_err(|_| "custom domain is not a canonical ASCII/punycode DNS name".to_string())?;
-    if parsed.host_str() != Some(normalized.as_str()) {
-        return Err("custom domain is not a canonical ASCII/punycode DNS name".to_string());
-    }
-    Ok(normalized)
-}
-
-impl CustomDomainConfig {
-    pub fn validated(&self) -> Result<Option<ValidatedCustomDomain>, String> {
-        if !self.enabled {
-            return Ok(None);
-        }
-        let name = self
-            .name
-            .as_deref()
-            .ok_or_else(|| "custom_domain.name is required when enabled".to_string())
-            .and_then(normalize_custom_domain_name)?;
-        let rp_id = self
-            .rp_id
-            .as_deref()
-            .map(normalize_custom_domain_name)
-            .transpose()?
-            .unwrap_or_else(|| name.clone());
-        if rp_id != name {
-            return Err("custom_domain.rp_id must equal the exact custom domain name".to_string());
-        }
-        if let Some(dns) = &self.dns {
-            match dns {
-                CustomDomainDnsConfig::Cloudflare {
-                    token_env,
-                    propagation_delay_secs,
-                    ..
-                } => {
-                    validate_custom_dns_propagation_delay(*propagation_delay_secs)?;
-                    crate::credential_leases::dns_credential_env_name(
-                        token_env.as_deref(),
-                        "CLOUDFLARE_API_TOKEN",
-                        "_API_TOKEN",
-                    )?;
-                }
-                CustomDomainDnsConfig::Rfc2136 {
-                    secret_env,
-                    propagation_delay_secs,
-                    ..
-                } => {
-                    validate_custom_dns_propagation_delay(*propagation_delay_secs)?;
-                    crate::credential_leases::dns_credential_env_name(
-                        secret_env.as_deref(),
-                        "INTENDANT_RFC2136_TSIG_SECRET",
-                        "_TSIG_SECRET",
-                    )?;
-                }
-            }
-        }
-        Ok(Some(ValidatedCustomDomain {
-            origin: format!("https://{name}"),
-            name,
-            rp_id,
-        }))
-    }
-
-    pub(crate) fn validated_dns_credential_fallback(
-        &self,
-    ) -> Result<Option<(&'static str, String)>, String> {
-        if self.validated()?.is_none() {
-            return Ok(None);
-        }
-        match &self.dns {
-            Some(CustomDomainDnsConfig::Cloudflare { token_env, .. }) => {
-                crate::credential_leases::dns_credential_env_name(
-                    token_env.as_deref(),
-                    "CLOUDFLARE_API_TOKEN",
-                    "_API_TOKEN",
-                )
-                .map(|name| Some(("dns:cloudflare", name)))
-            }
-            Some(CustomDomainDnsConfig::Rfc2136 { secret_env, .. }) => {
-                crate::credential_leases::dns_credential_env_name(
-                    secret_env.as_deref(),
-                    "INTENDANT_RFC2136_TSIG_SECRET",
-                    "_TSIG_SECRET",
-                )
-                .map(|name| Some(("dns:rfc2136", name)))
-            }
-            None => Ok(None),
-        }
-    }
-
-    /// Environment entry to remove from supervised child processes. This is
-    /// intentionally derived without validating the domain name: a malformed
-    /// lane must fail closed instead of handing its configured DNS credential
-    /// to a coding-agent child.
-    pub(crate) fn dns_credential_env_for_child_scrub(&self) -> Option<String> {
-        if !self.enabled {
-            return None;
-        }
-        let (configured, default) = match &self.dns {
-            Some(CustomDomainDnsConfig::Cloudflare { token_env, .. }) => {
-                (token_env.as_deref(), "CLOUDFLARE_API_TOKEN")
-            }
-            Some(CustomDomainDnsConfig::Rfc2136 { secret_env, .. }) => {
-                (secret_env.as_deref(), "INTENDANT_RFC2136_TSIG_SECRET")
-            }
-            None => return None,
-        };
-        Some(
-            configured
-                .map(str::trim)
-                .filter(|name| !name.is_empty() && !name.contains('=') && !name.contains('\0'))
-                .unwrap_or(default)
-                .to_string(),
-        )
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectConfig {
     /// Master switch. Environment variable
@@ -1363,9 +1132,6 @@ pub struct ConnectConfig {
     /// environment-variable override.
     #[serde(default)]
     pub relay_peer_admission: bool,
-    /// Opt-in user-owned-name control lane.
-    #[serde(default)]
-    pub custom_domain: CustomDomainConfig,
 }
 
 /// Rendezvous applied when `[connect] enabled = true` names no
@@ -1392,7 +1158,6 @@ impl ConnectConfig {
             && !self.relay_enabled
             && !self.relay_peer_admission
             && !self.hosted_control_enabled
-            && !self.custom_domain.enabled
         {
             self.rendezvous_url = Some(PHONE_CONNECT_URL.to_owned());
             self.relay_endpoint = Some(PHONE_RELAY_ENDPOINT.to_owned());
@@ -1464,7 +1229,6 @@ impl Default for ConnectConfig {
             relay_endpoint: None,
             hosted_control_enabled: false,
             relay_peer_admission: false,
-            custom_domain: CustomDomainConfig::default(),
         }
     }
 }

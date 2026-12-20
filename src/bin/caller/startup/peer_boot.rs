@@ -135,15 +135,6 @@ pub(crate) fn build_and_hydrate_peer_registry(
             &access::backend::select_backend().cert_dir(),
         ),
     );
-    // Durable home for OpenClaw device identities + per-gateway device
-    // tokens, beside the other private peer credential material in the
-    // access store (same production-edge resolution as the attestation
-    // floors above; tests inject their own registries + temp dirs).
-    registry.set_openclaw_state_dir(
-        access::backend::select_backend()
-            .cert_dir()
-            .join("openclaw"),
-    );
     for cfg in peer_configs {
         // Per-entry failures degrade to a startup diagnostic and skip
         // that one peer — a typo'd [[peer]] block must not take down
@@ -224,62 +215,16 @@ pub(crate) fn build_and_hydrate_peer_registry(
                     }
                 });
             }
-            PeerConfigKind::OpenClawWs { url, role } => {
-                // No card fetch: an OpenClaw Gateway serves no
-                // `/.well-known/agent-card.json`, so the entry
-                // synthesizes a local card carrying one
-                // `TransportSpec::OpenClawWs`. The resolved bearer
-                // token rides `TransportCredentials::bearer_token`
-                // into the transport as the pairing-bootstrap
-                // credential (`auth.token` in the `connect` frame).
-                //
-                // Until this build ships the OpenClaw transport, the
-                // registry's supported-transport filter rejects the
-                // synthesized card at add time with the same clean
-                // "advertises no transport this build supports"
-                // diagnostic every unimplemented transport kind gets
-                // — graceful degradation, not a panic or a silent
-                // nothing.
-                let card = openclaw_card_from_config(cfg, url.clone(), role);
-                tokio::spawn(async move {
-                    if let Err(e) = registry_for_task
-                        .add_peer_with_card_and_auth_and_client_identity(
-                            card,
-                            Vec::new(),
-                            bearer_token,
-                            None,
-                            None,
-                            label,
-                            certificate_witness_vantage,
-                            None,
-                        )
-                        .await
-                    {
-                        eprintln!(
-                            "intendant: failed to register openclaw peer from \
-                             intendant.toml ({url}): {e}"
-                        );
-                    }
-                });
-            }
         }
     }
     registry
 }
 
-/// The `[[peer]]` entry shape resolved from its `transport` selector —
-/// see [`classify_peer_config`].
+/// The `[[peer]]` entry shape — see [`classify_peer_config`].
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PeerConfigKind {
-    /// Default: fetch the peer's Agent Card from `card_url`.
+    /// Fetch the peer's Agent Card from `card_url`.
     CardDriven { card_url: String },
-    /// `transport = "openclaw-ws"`: connect straight to an OpenClaw
-    /// Gateway's WebSocket control plane; the Agent Card is
-    /// synthesized locally ([`openclaw_card_from_config`]).
-    OpenClawWs {
-        url: String,
-        role: peer::card::OpenClawRole,
-    },
 }
 
 /// Entry identifier for boot diagnostics: whichever address the entry
@@ -287,7 +232,6 @@ pub(crate) enum PeerConfigKind {
 fn describe_peer_config(cfg: &project::PeerConfig) -> String {
     cfg.card_url
         .clone()
-        .or_else(|| cfg.url.clone())
         .or_else(|| cfg.label.clone())
         .unwrap_or_else(|| "<address-less [[peer]] entry>".to_string())
 }
@@ -296,100 +240,19 @@ fn describe_peer_config(cfg: &project::PeerConfig) -> String {
 ///
 /// Boot-time (not parse-time) by design: an invalid entry degrades to
 /// a clear per-peer startup diagnostic instead of failing the whole
-/// config load. Loud on everything that would otherwise silently do
-/// nothing — an unrecognized `transport`, a `role` this build doesn't
-/// know (local config never hydrates the wire-side `Unknown`
-/// forward-compat fallback), and card-driven-only fields on an
-/// openclaw entry.
+/// config load.
 pub(crate) fn classify_peer_config(
     cfg: &project::PeerConfig,
 ) -> Result<PeerConfigKind, CallerError> {
-    match cfg.transport.as_deref() {
-        None => {
-            let card_url = cfg
-                .card_url
-                .as_deref()
-                .map(str::trim)
-                .filter(|url| !url.is_empty())
-                .ok_or_else(|| {
-                    CallerError::Config(
-                        "[[peer]] requires card_url (or set transport = \"openclaw-ws\" \
-                         with url = \"ws://…\" for an OpenClaw Gateway entry)"
-                            .to_string(),
-                    )
-                })?;
-            for (set, name) in [(cfg.url.is_some(), "url"), (cfg.role.is_some(), "role")] {
-                if set {
-                    return Err(CallerError::Config(format!(
-                        "[[peer]] card_url={card_url} sets `{name}`, which only applies \
-                         to transport = \"openclaw-ws\" entries"
-                    )));
-                }
-            }
-            Ok(PeerConfigKind::CardDriven {
-                card_url: card_url.to_string(),
-            })
-        }
-        Some("openclaw-ws") => {
-            let url = cfg
-                .url
-                .as_deref()
-                .map(str::trim)
-                .filter(|url| !url.is_empty())
-                .ok_or_else(|| {
-                    CallerError::Config(
-                        "[[peer]] transport = \"openclaw-ws\" requires url = \
-                         \"ws://<gateway-host>:18789\" (or wss://…)"
-                            .to_string(),
-                    )
-                })?;
-            if !(url.starts_with("ws://") || url.starts_with("wss://")) {
-                return Err(CallerError::Config(format!(
-                    "[[peer]] transport = \"openclaw-ws\" url must be a ws:// or \
-                     wss:// WebSocket URL, got {url:?}"
-                )));
-            }
-            let role = match cfg.role.as_deref().map(str::trim) {
-                None | Some("") => peer::card::OpenClawRole::Operator,
-                Some(raw) => match peer::card::OpenClawRole::from_wire(raw) {
-                    peer::card::OpenClawRole::Unknown => {
-                        return Err(CallerError::Config(format!(
-                            "[[peer]] transport = \"openclaw-ws\" role = {raw:?} is not \
-                             a valid value (accepted: \"operator\", \"node\")"
-                        )));
-                    }
-                    role => role,
-                },
-            };
-            // Fields that belong to the card-driven flow would silently
-            // do nothing here (or worse — `via_urls` would replace the
-            // OpenClaw spec with IntendantWs candidates). Fail loud.
-            for (set, name) in [
-                (cfg.card_url.is_some(), "card_url"),
-                (!cfg.via_urls.is_empty(), "via_urls"),
-                (!cfg.pinned_fingerprints.is_empty(), "pinned_fingerprints"),
-                (cfg.client_cert.is_some(), "client_cert"),
-                (cfg.client_key.is_some(), "client_key"),
-                (cfg.identity_public_key.is_some(), "identity_public_key"),
-                (cfg.browser_tcp_via_url.is_some(), "browser_tcp_via_url"),
-            ] {
-                if set {
-                    return Err(CallerError::Config(format!(
-                        "[[peer]] transport = \"openclaw-ws\" ({url}) sets `{name}`, \
-                         which only applies to card-driven Intendant peer entries"
-                    )));
-                }
-            }
-            Ok(PeerConfigKind::OpenClawWs {
-                url: url.to_string(),
-                role,
-            })
-        }
-        Some(other) => Err(CallerError::Config(format!(
-            "[[peer]] transport = {other:?} is not a valid value (accepted: absent \
-             for card-driven Intendant peers, or \"openclaw-ws\")"
-        ))),
-    }
+    let card_url = cfg
+        .card_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .ok_or_else(|| CallerError::Config("[[peer]] requires card_url".to_string()))?;
+    Ok(PeerConfigKind::CardDriven {
+        card_url: card_url.to_string(),
+    })
 }
 
 /// Resolve the outbound bearer token for one `[[peer]]` entry from
@@ -461,58 +324,6 @@ pub(crate) fn resolve_peer_bearer_token(
         return Ok(Some(token.to_string()));
     }
     Ok(None)
-}
-
-/// Synthesize the local Agent Card for a `transport = "openclaw-ws"`
-/// entry. A gateway serves no card, so this daemon constructs the
-/// registry-facing identity itself:
-///
-/// - `id` = `openclaw:<label>`, where the label is the operator's
-///   `label` when set, else `host[:port]` from the gateway URL. The
-///   registry keys rows on this id, so two entries for the same
-///   gateway (e.g. a future operator+node pair) need distinct labels
-///   — the second otherwise rejects with `already_registered`.
-/// - `transports` = exactly one [`peer::TransportSpec::OpenClawWs`].
-/// - `version` is left empty (unknown until the transport's first
-///   `hello-ok` refreshes the card) and `capabilities` empty — badges
-///   render from what a live connection reports, never from static
-///   assumptions.
-pub(crate) fn openclaw_card_from_config(
-    cfg: &project::PeerConfig,
-    url: String,
-    role: peer::card::OpenClawRole,
-) -> peer::AgentCard {
-    let label = cfg
-        .label
-        .as_deref()
-        .map(str::trim)
-        .filter(|label| !label.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| openclaw_label_from_url(&url));
-    peer::AgentCard {
-        id: peer::PeerId::new(crate::peer::id::PeerKind::OpenClaw, &label),
-        label,
-        version: String::new(),
-        git_sha: None,
-        transports: vec![peer::TransportSpec::OpenClawWs { url, role }],
-        capabilities: Vec::new(),
-        auth: peer::AuthRequirements::none(),
-        identity_attestation: None,
-    }
-}
-
-/// Default display label for an openclaw entry without one:
-/// `host` (default-port) or `host:port` from the gateway URL, falling
-/// back to the raw URL when it doesn't parse.
-fn openclaw_label_from_url(url: &str) -> String {
-    match url::Url::parse(url) {
-        Ok(parsed) => match (parsed.host_str(), parsed.port()) {
-            (Some(host), Some(port)) => format!("{host}:{port}"),
-            (Some(host), None) => host.to_string(),
-            _ => url.to_string(),
-        },
-        Err(_) => url.to_string(),
-    }
 }
 
 pub(crate) fn peer_client_identity_from_config(

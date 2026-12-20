@@ -593,29 +593,6 @@ fn build_args(
         }
         obj.insert("free_text".to_string(), serde_json::Value::Bool(false));
     }
-    // ctl's repeatable `--env KEY=VALUE` becomes the tool's env object.
-    if let Some(pairs) = obj.remove("__env_kv") {
-        let mut env = serde_json::Map::new();
-        for pair in pairs.as_array().cloned().unwrap_or_default() {
-            let Some((key, value)) = pair.as_str().and_then(|p| p.split_once('=')) else {
-                return Err("--env expects KEY=VALUE".to_string());
-            };
-            env.insert(
-                key.to_string(),
-                serde_json::Value::String(value.to_string()),
-            );
-        }
-        obj.insert("env".to_string(), serde_json::Value::Object(env));
-    }
-    // ctl's `--allow-dirty` is the negative of the tool's require_clean
-    // — contradicting an explicit --require-clean refuses instead of
-    // silently allowing a dirty tree (round 40).
-    if obj.remove("__allow_dirty").is_some() {
-        if flag_written.contains("require_clean") {
-            return Err("pass --allow-dirty or --require-clean, not both".to_string());
-        }
-        obj.insert("require_clean".to_string(), serde_json::Value::Bool(false));
-    }
     // ctl's `--one-shot` is the negative of the halt's persistent field
     // — same contradiction guard.
     if obj.remove("__one_shot").is_some() {
@@ -698,23 +675,6 @@ fn build_args(
             "kind".to_string(),
             serde_json::Value::String("task".to_string()),
         );
-    }
-    // ctl's `remote wait --for` budgets a CLIENT-side chunking loop;
-    // the facade waits one bounded server chunk, so the ctl spelling
-    // maps through only within the chunk cap.
-    if let Some(budget) = obj.remove("__wait_for") {
-        if obj.contains_key("wait_s") {
-            return Err("pass --for or --wait-s, not both".to_string());
-        }
-        let seconds = budget.as_u64().unwrap_or_default();
-        if !(1..=60).contains(&seconds) {
-            return Err(
-                "--for budgets ctl's client-side wait loop — the facade waits one bounded \
-                 chunk (1-60s); pass --for 60 or less and re-invoke until the job is terminal"
-                    .to_string(),
-            );
-        }
-        obj.insert("wait_s".to_string(), serde_json::Value::from(seconds));
     }
     // ctl's park-time ref gesture on `agenda add`/`agenda ask`:
     // repeatable `--ref [TYPE:]LOCATOR`, with `--must-read`/`--label`

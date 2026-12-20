@@ -37,13 +37,12 @@
 //! is compared against the offered build, with the verdict surfaced to
 //! the owner either way.
 //!
-//! Composition, not duplication: detection and the artifact stay the
-//! update watch's (`watched_binary_path` + `run_version_probe`);
-//! producing stays the update lane's; the drain is the ruled HS3
-//! machinery (`request_drain`); the successor acquires through the
-//! ordinary secondary poll (fast while the boot is young — see
-//! `HandoverRuntime::secondary_poll_interval`). This module only
-//! sequences them and holds the honest state the panel renders.
+//! Composition, not duplication: the binary target is resolved via
+//! `watched_binary_path` and verified with `run_version_probe`; the
+//! drain is the ruled HS3 machinery (`request_drain`); the successor
+//! acquires through the ordinary secondary poll (fast while the boot is
+//! young — see `HandoverRuntime::secondary_poll_interval`). This module
+//! only sequences them and holds the honest state the panel renders.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -347,16 +346,6 @@ impl SuccessorExecLane {
                     .to_string(),
             );
         }
-        // Never exec a path the produce job may be mid-writing.
-        if let Some(lane) = runtime.update_lane() {
-            if lane.job_in_flight() {
-                return Err(
-                    "an update job is still producing the artifact — wait for it to finish, \
-                     then click again"
-                        .to_string(),
-                );
-            }
-        }
         if self
             .in_flight
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -397,16 +386,14 @@ impl SuccessorExecLane {
     ) -> Result<String, String> {
         // ── Verify the exec target by path AND hash (specimen pin) ──
         self.set_phase("verify-target");
-        let probed = super::update_watch::run_version_probe(&self.exe_path)
-            .await
-            .map_err(|err| {
-                format!(
-                    "the exec target at {} failed its --version probe ({err}) — refusing to \
-                     spawn an unverifiable binary",
-                    self.exe_path.display()
-                )
-            })?;
-        let running_sha = super::update_lane::running_sha_for_compare();
+        let probed = run_version_probe(&self.exe_path).await.map_err(|err| {
+            format!(
+                "the exec target at {} failed its --version probe ({err}) — refusing to \
+                 spawn an unverifiable binary",
+                self.exe_path.display()
+            )
+        })?;
+        let running_sha = running_sha_for_compare();
         exec_target_verdict(&probed.git_sha, expected_sha, &running_sha)?;
         self.log(format!(
             "exec target verified: {} is commit {} ({}, built {})",
@@ -714,14 +701,92 @@ async fn gateway_answers(state_root: &Path, port: u16) -> bool {
     }
 }
 
-/// Wire the lane onto the runtime (gateway shapes, beside the update
-/// watch + lane). `replay_args` is the parser-captured standing flag
-/// set for the successor.
+/// Bound on the `--version` probe subprocess.
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+struct ProbedBuild {
+    version: String,
+    git_sha: String,
+    built_at: String,
+}
+
+/// Parse `build_info::version_line` output:
+/// `<name> <version> (commit <sha>, built <ts>, <triple>)`.
+fn parse_version_line(output: &str) -> Option<ProbedBuild> {
+    let line = output.lines().next()?.trim();
+    let open = line.find("(commit ")?;
+    let version = line[..open].trim().rsplit(' ').next()?.to_string();
+    let rest = &line[open + "(commit ".len()..];
+    let (sha, rest) = rest.split_once(", built ")?;
+    let (built_at, _) = rest.split_once(", ")?;
+    if sha.trim().is_empty() || built_at.trim().is_empty() {
+        return None;
+    }
+    Some(ProbedBuild {
+        version,
+        git_sha: sha.trim().to_string(),
+        built_at: built_at.trim().to_string(),
+    })
+}
+
+/// Bounded `--version` subprocess probe with a scrubbed environment so the
+/// daemon's provider authority never leaks into an on-disk binary.
+async fn run_version_probe(path: &Path) -> Result<ProbedBuild, String> {
+    let output = tokio::time::timeout(
+        PROBE_TIMEOUT,
+        tokio::process::Command::new(path)
+            .arg("--version")
+            .env_clear()
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| format!("--version probe timed out ({}s)", PROBE_TIMEOUT.as_secs()))?
+    .map_err(|e| format!("--version probe failed to spawn: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("--version probe exited {}", output.status));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_version_line(&text).ok_or_else(|| {
+        format!(
+            "unparseable --version output: {:.120}",
+            text.lines().next().unwrap_or_default()
+        )
+    })
+}
+
+fn running_sha_for_compare() -> String {
+    if let Ok(sha) = std::env::var("INTENDANT_UPDATE_LANE_RUNNING_SHA") {
+        if std::env::var("PROVIDER").as_deref() == Ok("mock") {
+            return sha;
+        }
+    }
+    crate::build_info::git_sha().to_string()
+}
+
+fn watched_binary_path() -> Option<PathBuf> {
+    if let Ok(override_path) = std::env::var("INTENDANT_UPDATE_WATCH_PATH") {
+        if std::env::var("PROVIDER").as_deref() == Ok("mock") {
+            return Some(PathBuf::from(override_path));
+        }
+        eprintln!(
+            "[successor-exec] INTENDANT_UPDATE_WATCH_PATH ignored: PROVIDER=mock is not set \
+             (the override is a mock-rig knob, never a production redirect)"
+        );
+    }
+    std::env::current_exe().ok()
+}
+
+/// Wire the lane onto the runtime (gateway shapes). `replay_args` is the
+/// parser-captured standing flag set for the successor.
 pub(crate) fn spawn_successor_exec_lane(
     runtime: &Arc<super::HandoverRuntime>,
     replay_args: Vec<String>,
 ) {
-    let Some(exe_path) = super::update_watch::watched_binary_path() else {
+    let Some(exe_path) = watched_binary_path() else {
         eprintln!(
             "[successor-exec] current_exe unresolvable — successor-exec lane off for this boot"
         );

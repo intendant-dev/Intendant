@@ -98,18 +98,7 @@ pub(crate) fn apply_context_snapshot_usage_to_mcp_state(
     if s.session_id_applies_to_current_session(session_id) {
         s.apply_main_usage_snapshot(main);
     }
-    s.complete_pending_rewind_pressure_check_for(session_id);
     true
-}
-
-pub(crate) fn context_rewind_record_id_from_message(message: &str) -> Option<String> {
-    message
-        .split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | ')' | '('))
-        .map(|part| {
-            part.trim_matches(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_')))
-        })
-        .find(|part| part.starts_with("rewind-") && part.len() > "rewind-".len())
-        .map(str::to_string)
 }
 
 pub(crate) fn codex_thread_action_result_targets_session(
@@ -365,23 +354,7 @@ pub fn spawn_event_listener(
                         }
                         resource_changed = Some("intendant://status");
                     }
-                    AppEvent::CodexThreadActionResult {
-                        session_id,
-                        action,
-                        success,
-                        message,
-                        record_id,
-                    } => {
-                        if action == "rewind_context" {
-                            s.note_context_rewind_result_for(
-                                session_id.as_deref(),
-                                success,
-                                record_id.as_deref(),
-                                &message,
-                            );
-                            resource_changed = Some("intendant://status");
-                        }
-                    }
+                    AppEvent::CodexThreadActionResult { .. } => {}
                     AppEvent::UsageSnapshot {
                         session_id,
                         main,
@@ -402,7 +375,6 @@ pub fn spawn_event_listener(
                                 s.presence_usage_pct = presence.usage_pct;
                             }
                         }
-                        s.complete_pending_rewind_pressure_check_for(session_id.as_deref());
                         resource_changed = Some("intendant://status");
                     }
                     AppEvent::Tick => {
@@ -793,9 +765,6 @@ pub fn spawn_event_listener(
                     } => {
                         s.round = round;
                         s.set_phase(Phase::WaitingFollowUp);
-                        if let Some(session_id) = session_id.as_deref() {
-                            s.remove_density_maintenance_satisfied_for_key(session_id);
-                        }
                         s.note_session_round(session_id.as_deref(), round);
                         s.note_session_phase(
                             session_id.as_deref(),
@@ -1388,29 +1357,11 @@ pub(crate) fn apply_observed_event_to_mcp_state(s: &mut McpAppState, event: &App
                     s.presence_context_window = presence.context_window;
                     s.presence_usage_pct = presence.usage_pct;
                 }
-                s.complete_pending_rewind_pressure_check_for(session_id.as_deref());
                 return true;
             }
-            s.complete_pending_rewind_pressure_check_for(session_id.as_deref());
             session_id.is_some()
         }
-        AppEvent::CodexThreadActionResult {
-            session_id,
-            action,
-            success,
-            message,
-            record_id,
-        } => {
-            if action == "rewind_context" {
-                s.note_context_rewind_result_for(
-                    session_id.as_deref(),
-                    *success,
-                    record_id.as_deref(),
-                    message,
-                );
-            }
-            true
-        }
+        AppEvent::CodexThreadActionResult { .. } => true,
         AppEvent::SessionEnded { session_id, .. } => {
             s.note_session_ended(session_id);
             true
@@ -1556,80 +1507,6 @@ pub(crate) fn status_ledger_candidate_dirs(
         }
     }
     dirs
-}
-
-/// Merge the session's lineage ledger across candidate log dirs: the first
-/// dir with a ledger seeds the result and later dirs contribute only groups
-/// not already present (keyed by `group_id`), so the primary dir's view wins
-/// on conflict.
-pub(crate) fn merged_lineage_ledger_for_session(
-    dirs: &[std::path::PathBuf],
-    session_id: &str,
-) -> Option<crate::lineage_ledger::LineageLedger> {
-    let mut merged: Option<crate::lineage_ledger::LineageLedger> = None;
-    for dir in dirs {
-        let Ok(Some(ledger)) = crate::lineage_ledger::read_lineage_ledger(dir, session_id) else {
-            continue;
-        };
-        match merged.as_mut() {
-            None => merged = Some(ledger),
-            Some(merged) => {
-                for group in ledger.groups {
-                    if !merged
-                        .groups
-                        .iter()
-                        .any(|existing| existing.group_id == group.group_id)
-                    {
-                        merged.groups.push(group);
-                    }
-                }
-            }
-        }
-    }
-    merged
-}
-
-/// Merge the session's fission ledger DOCUMENT (groups + extension state)
-/// across candidate log dirs, with the same first-dir-wins-per-group rule as
-/// [`merged_lineage_ledger_for_session`]. Uses the document reader so detach,
-/// import, and charter extension state is visible to status consumers.
-pub(crate) fn merged_fission_ledger_document_for_session(
-    dirs: &[std::path::PathBuf],
-    session_id: &str,
-) -> Option<crate::fission_ledger::FissionLedgerDocument> {
-    let mut merged: Option<crate::fission_ledger::FissionLedgerDocument> = None;
-    for dir in dirs {
-        let Ok(Some(document)) =
-            crate::fission_ledger::read_fission_ledger_document_for_session(dir, session_id)
-        else {
-            continue;
-        };
-        match merged.as_mut() {
-            None => merged = Some(document),
-            Some(merged) => {
-                for group in document.groups {
-                    if !merged
-                        .groups
-                        .iter()
-                        .any(|existing| existing.group_id == group.group_id)
-                    {
-                        merged.groups.push(group);
-                    }
-                }
-                for group_ext in document.ext.groups {
-                    if !merged
-                        .ext
-                        .groups
-                        .iter()
-                        .any(|existing| existing.group_id == group_ext.group_id)
-                    {
-                        merged.ext.groups.push(group_ext);
-                    }
-                }
-            }
-        }
-    }
-    merged
 }
 
 pub(crate) fn hydrate_requested_session_status_from_logs(

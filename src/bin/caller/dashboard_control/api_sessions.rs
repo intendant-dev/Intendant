@@ -247,10 +247,6 @@ pub(crate) async fn control_request_frame(
         "api_session_context_snapshot" => {
             api_session_context_snapshot_response(id, params.as_ref()).await
         }
-        "api_codex_cloud_workers" => {
-            api_codex_cloud_workers_response(id, params.as_ref(), &runtime).await
-        }
-        "api_codex_cloud_submit" => api_codex_cloud_submit_response(id, params.as_ref()).await,
         "api_agenda_list" => api_agenda_list_response(id, params.as_ref(), &runtime).await,
         "api_agenda_item" => api_agenda_item_response(id, params.as_ref(), &runtime).await,
         "api_agenda_ops" => api_agenda_ops_response(id, params.as_ref(), &runtime).await,
@@ -476,15 +472,6 @@ pub(crate) async fn control_request_frame(
         }
         "api_session_background_task_output" => {
             api_session_background_task_output_response(id, params.as_ref()).await
-        }
-        "api_managed_context_records" => {
-            api_managed_context_response(id, "records", params.as_ref(), &runtime).await
-        }
-        "api_managed_context_anchors" => {
-            api_managed_context_response(id, "anchors", params.as_ref(), &runtime).await
-        }
-        "api_managed_context_fission" => {
-            api_managed_context_response(id, "fission", params.as_ref(), &runtime).await
         }
         "api_mcp_tool_call" => api_mcp_tool_call_response(id, params.as_ref(), &runtime).await,
         "api_peer_add" => api_peer_add_response(id, params.as_ref(), &runtime).await,
@@ -1467,40 +1454,6 @@ pub(crate) async fn api_agenda_item_response(
         id,
         crate::web_gateway::agenda_item_api_response(&item_id, runtime.mcp_server.as_ref()).await,
         "agenda item",
-    )
-}
-
-/// Tunnel twin of `GET /api/codex-cloud/workers` — `{refresh}` rides
-/// `params` (bool or "1"/"true", same semantics as the query string).
-pub(crate) async fn api_codex_cloud_workers_response(
-    id: String,
-    params: Option<&serde_json::Value>,
-    runtime: &ControlRuntime,
-) -> serde_json::Value {
-    let refresh = params
-        .and_then(|p| p.get("refresh"))
-        .map(|v| v.as_bool().unwrap_or(false) || matches!(v.as_str(), Some("1") | Some("true")))
-        .unwrap_or(false);
-    frame_api_response(
-        id,
-        crate::web_gateway::codex_cloud_workers_api_response(refresh, runtime.mcp_server.as_ref())
-            .await,
-        "codex cloud workers",
-    )
-}
-
-/// Tunnel twin of `POST /api/codex-cloud/submit` — the submit request
-/// (`environment_id`, `prompt`, optional `branch`/`attempts`/`title`)
-/// rides `params` as the same JSON body the HTTP route reads.
-pub(crate) async fn api_codex_cloud_submit_response(
-    id: String,
-    params: Option<&serde_json::Value>,
-) -> serde_json::Value {
-    let body_text = params_body_text(params);
-    frame_api_response(
-        id,
-        crate::web_gateway::codex_cloud_submit_api_response(&body_text).await,
-        "codex cloud submit",
     )
 }
 

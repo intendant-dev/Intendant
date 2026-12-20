@@ -2087,9 +2087,8 @@
 .daemon-row .status-chip.error {
   color: var(--red);
 }
-/* Kind badge for non-Intendant peers (e.g. "openclaw") — same visual
-   weight as the state pill, distinguished by an outline so it reads
-   as identity, not status. */
+/* Kind badge for non-Intendant peers — same visual weight as the state
+   pill, distinguished by an outline so it reads as identity, not status. */
 .daemon-row .kind-badge {
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
   font-size: 10px;
@@ -2100,9 +2099,9 @@
   border-radius: 3px;
   flex-shrink: 0;
 }
-/* Pending peer-side enrollment gate (OpenClaw pairing): amber and
-   always visible while pending — it carries the request id the
-   operator must approve on the gateway host. */
+/* Pending peer-side enrollment gate: amber and always visible while
+   pending — it carries the request id the operator must approve on the
+   peer host. */
 .daemon-row .pairing-pill {
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
   font-size: 10px;

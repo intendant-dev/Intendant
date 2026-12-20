@@ -76,8 +76,8 @@ pub struct TransportFeatures {
     pub task_cancel: bool,
     /// Transport supports [`PeerOp::QueryTaskStatus`].
     pub task_query: bool,
-    /// Transport supports [`PeerOp::InvokeCapability`] (OpenClaw
-    /// node-style capability invocation).
+    /// Transport supports [`PeerOp::InvokeCapability`] (peer-side
+    /// capability invocation).
     pub invoke_capability: bool,
     /// Transport supports [`PeerOp::ResolveApproval`].
     pub resolve_approval: bool,

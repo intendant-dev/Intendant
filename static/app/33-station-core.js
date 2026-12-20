@@ -240,9 +240,6 @@ function stationRefreshSharedCaches() {
   refreshControlPane()
     .then(stationScheduleUpdate)
     .catch(err => console.warn('Station control refresh failed:', err));
-  refreshManagedContextPane({ force: false })
-    .then(stationScheduleUpdate)
-    .catch(err => console.warn('Station managed-context refresh failed:', err));
   refreshChangesList({ refreshActive: false, quiet: true })
     .then(stationScheduleUpdate)
     .catch(err => console.warn('Station changes refresh failed:', err));
@@ -2274,71 +2271,32 @@ async function stationCopyActivityEventJson(ev) {
 }
 
 function stationApplyContextAction(op, id = '') {
-  const actionButtonByOp = {
-    live: 'context-live-btn',
-    replay: 'context-replay-btn',
-    reset: 'context-reset-view-btn',
-    focus: 'context-open-focus-btn',
-    raw: 'context-raw-toggle-btn',
-  };
-  if (typeof renderContextPane === 'function') renderContextPane();
   if (op === 'part') {
     stationSelectedContextPart = id;
-    if (id && typeof focusContextPart === 'function') focusContextPart(id);
-    return;
   }
-  const buttonId = actionButtonByOp[op];
-  if (buttonId) document.getElementById(buttonId)?.click();
 }
 
 function stationContextTimelineState() {
-  const fallback = { key: '', timeline: [] };
-  const state = typeof contextTimelineForForegroundSession === 'function'
-    ? contextTimelineForForegroundSession()
-    : fallback;
-  const key = state?.key || '';
-  const timeline = Array.isArray(state?.timeline) ? state.timeline : [];
-  const snapshot = stationSnapshotForContext();
-  const max = Math.max(0, timeline.length - 1);
-  let index = timeline.indexOf(snapshot);
-  if (index < 0 && timeline.length) index = contextReplayIndexBySession.get(key) ?? max;
-  index = Math.max(0, Math.min(max, Number(index) || 0));
-  return { key, timeline, snapshot, index, max };
+  return { key: '', timeline: [], snapshot: null, index: 0, max: 0 };
 }
 
-function stationSetContextReplayIndex(index) {
-  const { key, timeline, max } = stationContextTimelineState();
-  if (!timeline.length) return;
-  const next = Math.max(0, Math.min(max, Number(index) || 0));
-  contextReplayMode = 'replay';
-  contextReplayIndexBySession.set(key, next);
-  contextSelectedPartId = null;
+function stationSetContextReplayIndex(_index) {
   stationSelectedContextPart = '';
-  if (typeof renderContextPane === 'function') renderContextPane();
 }
 
-function stationContextExactStatus(snapshot) {
-  if (!snapshot) return 'none';
-  if (typeof contextSnapshotNeedsExact === 'function' && contextSnapshotNeedsExact(snapshot)) {
-    if (typeof contextSnapshotExactFetchFailed === 'function' && contextSnapshotExactFetchFailed(snapshot)) {
-      return 'exact failed';
-    }
-    return 'compact; exact available';
-  }
-  if (snapshot.__exact_loaded || (typeof contextSnapshotHasExactRaw === 'function' && contextSnapshotHasExactRaw(snapshot))) {
-    return 'exact loaded';
-  }
-  return 'compact';
+function stationContextExactStatus(_snapshot) {
+  return 'none';
 }
 
 function stationContextSnapshotText(snapshot) {
   if (!snapshot) return '';
-  return contextFullText(snapshot);
+  return typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot, null, 2);
 }
 
 function stationContextPartText(part) {
   if (!part) return '';
-  return contextFullText(part.value ?? part.preview ?? part.text ?? part.title ?? '');
+  const value = part.value ?? part.preview ?? part.text ?? part.title ?? '';
+  return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 }
 
 function stationCopyContextSnapshot(snapshot = stationSnapshotForContext()) {
@@ -2363,14 +2321,8 @@ function stationCopyContextPart(part) {
     .catch(err => showControlToast?.('error', `Copy context item failed: ${err?.message || err}`));
 }
 
-function stationContextLaneParts(category) {
-  const snapshot = stationSnapshotForContext();
-  if (!snapshot) return [];
-  const normalized = typeof contextNormalizeCategory === 'function'
-    ? contextNormalizeCategory(category)
-    : String(category || 'other').trim();
-  const analysis = analyzeContextSnapshotCached(snapshot);
-  return analysis.parts.filter(part => part.category === normalized);
+function stationContextLaneParts(_category) {
+  return [];
 }
 
 function stationCopyContextLane(category) {
@@ -2382,19 +2334,12 @@ function stationCopyContextLane(category) {
   copyTextToClipboard(text);
 }
 
-async function stationLoadExactContextSnapshot(partId = stationSelectedContextPart) {
-  const snapshot = stationSnapshotForContext();
-  if (!snapshot || typeof ensureExactContextSnapshot !== 'function') return;
-  await ensureExactContextSnapshot(snapshot);
+async function stationLoadExactContextSnapshot(_partId = stationSelectedContextPart) {
   stationScheduleUpdate();
 }
 
-function stationSelectedContextPartDetail(partId = stationSelectedContextPart) {
-  const id = String(partId || '').trim();
-  const snapshot = stationSnapshotForContext();
-  if (!id || !snapshot) return null;
-  const analysis = analyzeContextSnapshotCached(snapshot);
-  return analysis.parts.find(part => part.id === id) || null;
+function stationSelectedContextPartDetail(_partId = stationSelectedContextPart) {
+  return null;
 }
 
 function stationContextContinuitySession(ctx, managed) {
@@ -2405,7 +2350,7 @@ function stationContextContinuitySession(ctx, managed) {
     currentSessionFullId,
     foregroundSessionFullId,
   ].map(id => String(id || '').trim()).filter(Boolean);
-  const sessionId = candidates.find(id => id && id !== CONTEXT_GLOBAL_SESSION) || '';
+  const sessionId = candidates[0] || '';
   const session = sessionId ? stationFindSessionById(sessionId) : null;
   const meta = sessionConfigMetadata(session || sessionId);
   const source = sessionConfigSource(meta) || stationSessionSource(session) || '';
@@ -2473,18 +2418,7 @@ async function stationCopyContextContinuityPayload(ctx) {
   showControlToast?.('success', 'Context continuity JSON copied');
 }
 
-function stationSetManagedSession(sessionId) {
-  if (!sessionId) return;
-  if (typeof renderManagedContextSessionSelect === 'function') renderManagedContextSessionSelect();
-  const sel = managedContextEl?.('managed-context-session');
-  if (sel && Array.from(sel.options).some(option => option.value === sessionId)) {
-    const previous = managedContextCurrentSessionId?.() || '';
-    sel.value = sessionId;
-    managedContextSessionManuallySelected = true;
-    if (typeof syncManagedContextActiveSession === 'function') syncManagedContextActiveSession();
-    if (previous && previous !== sessionId) stationResetManagedDraft();
-  }
-}
+function stationSetManagedSession(_sessionId) {}
 
 function stationResetManagedDraft() {
   stationManagedDraft = {
@@ -2502,11 +2436,9 @@ function stationResetManagedDraft() {
   };
 }
 
-function stationManagedDraftValue(key, legacyId = '', fallback = '') {
+function stationManagedDraftValue(key, _legacyId = '', fallback = '') {
   const draftValue = stationManagedDraft[key];
   if (draftValue !== undefined && draftValue !== null && draftValue !== '') return draftValue;
-  const legacyValue = legacyId ? String(managedContextEl?.(legacyId)?.value || '') : '';
-  if (legacyValue) return legacyValue;
   return fallback || '';
 }
 
@@ -2514,27 +2446,10 @@ function stationRememberManagedDraftValue(key, value) {
   stationManagedDraft[key] = String(value || '');
 }
 
-function stationCopyManagedFormToLegacy() {
-  const copyValue = (key, to) => {
-    const value = String(stationManagedDraft[key] || '');
-    const target = managedContextEl?.(to);
-    if (target && value) target.value = value;
-  };
-  copyValue('anchor', 'managed-context-anchor');
-  copyValue('position', 'managed-context-position');
-  copyValue('reason', 'managed-context-reason');
-  copyValue('primer', 'managed-context-primer');
-  copyValue('preserve', 'managed-context-preserve');
-  copyValue('discard', 'managed-context-discard');
-  copyValue('artifacts', 'managed-context-artifacts');
-  copyValue('nextSteps', 'managed-context-next-steps');
-  copyValue('record', 'managed-context-record-id');
-  copyValue('backoutMode', 'managed-context-backout-mode');
-  copyValue('backoutName', 'managed-context-backout-name');
-}
+function stationCopyManagedFormToLegacy() {}
 
 function stationManagedResultText() {
-  return stationManagedActionResult || managedContextEl?.('managed-context-action-result')?.textContent || '';
+  return stationManagedActionResult || '';
 }
 
 function stationManagedStatusExportPayload(managed, contextSummary) {
@@ -2563,11 +2478,9 @@ function stationManagedStatusExportPayload(managed, contextSummary) {
       branches: managed.branches || 0,
     },
     recent: {
-      // Anchor/branch row arrays no longer ride on the summary (snapshot
-      // diet); raw_status below still carries the full ledgers.
       records: managed.recentRecords || [],
     },
-    raw_status: managedContextStatus || {},
+    raw_status: {},
   };
 }
 
@@ -2579,14 +2492,11 @@ async function stationCopyManagedStatus(managed, contextSummary) {
 
 function stationSetManagedResult(text) {
   stationManagedActionResult = text || 'No action yet';
-  const result = managedContextEl?.('managed-context-action-result');
-  if (result) result.textContent = stationManagedActionResult;
 }
 
 function stationManagedActionReadyText(managed) {
   if (!managed?.sessionId) return 'Select a session before running managed-context actions.';
-  if (String(managed.mode || '').toLowerCase() !== 'managed') return 'This session is in vanilla context mode; managed actions are read-only here.';
-  return '';
+  return 'Managed context actions are not available.';
 }
 
 function stationManagedFormValue(key, legacyId) {
@@ -2595,26 +2505,22 @@ function stationManagedFormValue(key, legacyId) {
 
 function stationManagedReadiness(managed) {
   const base = stationManagedActionReadyText(managed);
-  const anchor = stationManagedFormValue('anchor', 'managed-context-anchor');
-  const reason = stationManagedFormValue('reason', 'managed-context-reason');
-  const primer = stationManagedFormValue('primer', 'managed-context-primer');
-  const record = stationManagedFormValue('record', 'managed-context-record-id');
-  const rewindMissing = [];
-  if (!anchor) rewindMissing.push('anchor');
-  if (!reason) rewindMissing.push('reason');
-  if (!primer) rewindMissing.push('primer');
+  const anchor = stationManagedFormValue('anchor');
+  const reason = stationManagedFormValue('reason');
+  const primer = stationManagedFormValue('primer');
+  const record = stationManagedFormValue('record');
   return {
     base,
     anchor,
     reason,
     primer,
     record,
-    canInspect: !base && !!anchor,
-    canRewind: !base && rewindMissing.length === 0,
-    canBackout: !base && !!record,
-    inspectTitle: base || (anchor ? '' : 'Select an anchor first'),
-    rewindTitle: base || (rewindMissing.length ? `Missing ${rewindMissing.join(', ')}` : ''),
-    backoutTitle: base || (record ? '' : 'Select a rewind record first'),
+    canInspect: false,
+    canRewind: false,
+    canBackout: false,
+    inspectTitle: base,
+    rewindTitle: base,
+    backoutTitle: base,
   };
 }
 
@@ -2624,28 +2530,7 @@ function stationSetManagedDraftValueIfEmpty(key, value) {
 }
 
 function stationSeedManagedDraftFromContext() {
-  const context = stationBuildContextSummary();
-  const managed = stationBuildManagedSummary(context);
-  const lines = [
-    `Session: ${managed.sessionId || context.sessionId || 'unknown'}`,
-    `Context: ${stationCompactNumber(context.tokens)} used of ${stationCompactNumber(context.effectiveWindow)} effective tokens (${managed.status || 'unknown'}).`,
-    context.topCategories?.length
-      ? `Top lanes: ${context.topCategories.map(item => `${item.label} ${stationCompactNumber(item.value)}`).join(', ')}.`
-      : '',
-    context.topItems?.length
-      ? `Largest items: ${context.topItems.map(item => [item.label, item.value, item.detail].filter(Boolean).join(' ')).join('; ')}.`
-      : '',
-  ].filter(Boolean);
-  stationSetManagedDraftValueIfEmpty('reason', managed.rewindOnly ? 'Context is in rewind-only pressure.' : 'Crystallize current Station context before continuing.');
-  stationSetManagedDraftValueIfEmpty('primer', lines.join('\n'));
-  stationSetManagedDraftValueIfEmpty('preserve', [
-    `Current Station context source: ${context.source || 'unknown'}`,
-    `Managed mode/status: ${managed.mode || 'unknown'} / ${managed.status || 'unknown'}`,
-  ].join('\n'));
-  stationSetManagedDraftValueIfEmpty('nextSteps', 'Continue from the preserved Station context summary.');
-  stationCopyManagedFormToLegacy();
   stationScheduleUpdate();
-  showControlToast?.('success', 'Station managed-context draft seeded from current context');
 }
 
 function stationManagedDraftLines(key) {
@@ -2660,110 +2545,21 @@ function stationManagedCurrentActionSession() {
 }
 
 async function stationInspectManagedAnchor() {
-  const sessionId = stationManagedCurrentActionSession();
-  const itemId = stationManagedFormValue('anchor', 'managed-context-anchor');
-  if (!sessionId || !itemId) {
-    showControlToast?.('error', 'Inspect needs session and anchor');
-    return;
-  }
-  stationCopyManagedFormToLegacy();
-  stationSetManagedResult('Inspecting anchor...');
-  try {
-    const text = await managedContextMcpToolForSession(sessionId, 'inspect_rewind_anchor', {
-      session_id: sessionId,
-      item_id: itemId,
-      radius: 2,
-    });
-    stationSetManagedResult(text || 'ok');
-  } catch (err) {
-    stationSetManagedResult(err?.message || String(err));
-    showControlToast?.('error', err?.message || 'Anchor inspect failed');
-  }
+  stationSetManagedResult('Managed context anchor inspect is not available.');
 }
 
 async function stationSubmitManagedRewind() {
-  const sessionId = stationManagedCurrentActionSession();
-  const itemId = stationManagedFormValue('anchor', 'managed-context-anchor');
-  const reason = stationManagedFormValue('reason', 'managed-context-reason');
-  const primer = stationManagedFormValue('primer', 'managed-context-primer');
-  if (!sessionId || !itemId || !reason || !primer) {
-    showControlToast?.('error', 'Rewind needs session, anchor, reason, and primer');
-    return;
-  }
-  stationCopyManagedFormToLegacy();
-  stationSetManagedResult('Dispatching rewind...');
-  try {
-    const text = await managedContextMcpToolForSession(sessionId, 'rewind_context', {
-      session_id: sessionId,
-      anchor: {
-        item_id: itemId,
-        position: stationManagedDraftValue('position', 'managed-context-position', 'after') === 'before' ? 'before' : 'after',
-      },
-      reason,
-      primer,
-      preserve: stationManagedDraftLines('preserve'),
-      discard: stationManagedDraftLines('discard'),
-      artifacts: stationManagedDraftLines('artifacts'),
-      next_steps: stationManagedDraftLines('nextSteps'),
-    });
-    stationSetManagedResult(text || 'ok');
-    showControlToast?.('success', 'Managed rewind dispatched');
-    scheduleManagedContextRefresh(1000);
-  } catch (err) {
-    stationSetManagedResult(err?.message || String(err));
-    showControlToast?.('error', err?.message || 'Managed rewind failed');
-  }
+  stationSetManagedResult('Managed context rewind is not available.');
 }
 
-async function stationSubmitManagedBackout(modeOverride = '') {
-  const sessionId = stationManagedCurrentActionSession();
-  const recordId = stationManagedFormValue('record', 'managed-context-record-id');
-  if (!sessionId || !recordId) {
-    showControlToast?.('error', 'Backout needs session and record id');
-    return;
-  }
-  stationCopyManagedFormToLegacy();
-  const mode = modeOverride || stationManagedDraftValue('backoutMode', 'managed-context-backout-mode', 'inspect') || 'inspect';
-  const name = stationManagedDraftValue('backoutName', 'managed-context-backout-name');
-  stationSetManagedResult(`Running ${mode}...`);
-  try {
-    const args = { session_id: sessionId, record_id: recordId, mode };
-    if (name) args.name = name;
-    const text = await managedContextMcpToolForSession(sessionId, 'rewind_backout', args);
-    stationSetManagedResult(text || 'ok');
-    showControlToast?.('success', `Managed ${mode} complete`);
-    scheduleManagedContextRefresh(1000);
-  } catch (err) {
-    stationSetManagedResult(err?.message || String(err));
-    showControlToast?.('error', err?.message || 'Managed backout failed');
-  }
+async function stationSubmitManagedBackout(_modeOverride = '') {
+  stationSetManagedResult('Managed context backout is not available.');
 }
 
-async function stationApplyManagedAction(op, id = '', sessionId = '') {
-  if (sessionId) stationSetManagedSession(sessionId);
-  if (op === 'refresh') {
-    await refreshManagedContextPane({ force: true });
-    return;
-  }
+async function stationApplyManagedAction(op, id = '', _sessionId = '') {
   if (op === 'anchor') {
     stationRememberManagedDraftValue('anchor', id);
-    fillManagedContextAnchor(id, sessionId);
-    return;
-  }
-  if (op === 'record') {
+  } else if (op === 'record') {
     stationRememberManagedDraftValue('record', id);
-    const record = (managedContextRecords || []).find(candidate => candidate && candidate.record_id === id);
-    if (record) selectManagedContextRecord(record);
-    else {
-      const input = managedContextEl?.('managed-context-record-id');
-      if (input) input.value = id;
-    }
-    return;
-  }
-  if (op === 'branch') {
-    const [groupId, branchId, expectedId] = id.split('\u001f');
-    if (groupId && branchId && typeof claimManagedContextFissionCanonical === 'function') {
-      await claimManagedContextFissionCanonical(groupId, branchId, expectedId || '');
-    }
   }
 }

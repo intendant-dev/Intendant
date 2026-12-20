@@ -134,7 +134,7 @@ function ui2WireNavigation() {
     if (narrow.matches && nav.contains(document.activeElement)) open.focus();
   });
 
-  // Live status (capacity, leases, XR, etc.) can add a second line. Reserve
+  // Live status (capacity, leases, etc.) can add a second line. Reserve
   // its actual height instead of clipping the actions or covering the pane.
   const bar = document.getElementById('ui2-oversight');
   new ResizeObserver(([entry]) => {
@@ -765,11 +765,10 @@ function ui2PaletteActionEntries(q) {
       }
     }
   }
-  // Update verbs (CONTRACT: ui2-handover.js and ui2-update-lane.js are
-  // later fragments — their surfaces are read by name at event time,
-  // hidden entirely when absent. The chip module stays the ONE swap
-  // emitter and the panel the one check path; these entries only
-  // re-expose them). The dynamic install entry exists exactly while the
+  // Update verbs (CONTRACT: ui2-handover.js is a later fragment — its
+  // surface is read by name at event time, hidden entirely when absent.
+  // The chip module stays the ONE swap emitter; this entry only
+  // re-exposes it). The dynamic install entry exists exactly while the
   // chip serves a one-click affordance — its label carries the live
   // state, and a busy affordance renders inert, like the chip's
   // disabled button.
@@ -785,19 +784,6 @@ function ui2PaletteActionEntries(q) {
         run: () => { try { served.run(); } catch (e) { console.warn('[ui2] update action failed', e); } },
       });
     }
-  }
-  const updateLane = window.intendantUpdateLane;
-  if (updateLane && typeof updateLane.check === 'function') {
-    entries.push({
-      section: 'Actions', icon: 'daemon', label: 'Check for updates',
-      keywords: UI2_UPDATE_KEYWORDS,
-      run: () => {
-        routeTo('access', 'daemons');
-        try { updateLane.check(); } catch (e) { console.warn('[ui2] update check failed', e); }
-        const card = document.getElementById('update-lane-card');
-        if (card) card.scrollIntoView({ block: 'start' });
-      },
-    });
   }
   // The theme toggle keeps its palette seat.
   const light = typeof ui2Theme === 'function' && ui2Theme() === 'light';
@@ -818,15 +804,6 @@ function ui2PaletteEntries(q) {
       entries.push(item);
     }
   }
-  // The update lane's pure destination (owner-directed, 2026-08-04):
-  // goes to the Daemon update card and fires NOTHING — the "Check for
-  // updates" action beside it stays the consent POST. Palette-only (no
-  // nav-rail seat): a Go-to row, not a machine surface of its own.
-  entries.push({
-    label: 'Daemon update', icon: 'daemon',
-    route: ['access', 'daemons'], anchor: 'update-lane-card',
-    keywords: UI2_UPDATE_KEYWORDS,
-  });
   // Label matching for labeled entries: users type what they SEE
   // (id matching surprised — "sta" surfaced Usage via its internal id).
   // An entry may also carry an explicit `keywords` alias list — the

@@ -10,6 +10,7 @@ pub mod conversation;
 pub mod env_scrub;
 pub mod error;
 pub mod frames;
+pub mod fs_util;
 pub mod net;
 pub mod peer_id;
 pub mod skills;

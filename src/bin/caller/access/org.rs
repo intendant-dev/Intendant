@@ -1814,8 +1814,7 @@ pub fn revoke_org(
 }
 
 /// Doorbell limiter for the public org presentation surface, per-source
-/// first (the enroll doorbell's design in
-/// `codex_cloud_attach::enroll_rate_ok`): one cheap scanner must not be
+/// first: one cheap scanner must not be
 /// able to hold the public presentation doorbell at its cap for everyone,
 /// so each source gets its own sliding window and the global window is
 /// only the wider backstop. The signed document stays the real

@@ -219,7 +219,6 @@ pub(crate) const DIAGNOSTICS_BODY_CAP_BYTES: usize = 16 * 1024 * 1024;
 /// WebAuthn registration/assertion envelopes. Attestation is requested as
 /// `none`; 128 KiB leaves ample authenticator headroom without exposing the
 /// public ceremony endpoints to the generic 4 MiB command-body allowance.
-pub(crate) const CUSTOM_DOMAIN_PASSKEY_BODY_CAP_BYTES: usize = 128 * 1024;
 
 /// Body cap for the Claude sign-in ceremony start (`{"mode": …}` only).
 pub(crate) const CLAUDE_AUTH_START_BODY_CAP_BYTES: usize = 4 * 1024;
@@ -289,9 +288,6 @@ pub(crate) enum RouteHandlerId {
     /// Read-only tail of one background task's output file (path served
     /// exclusively from the daemon-side task registry).
     SessionBackgroundTaskOutput,
-    McAnchors,
-    McRecords,
-    McFission,
     WorktreesInspect,
     WorktreesRemove,
     WorktreesClean,
@@ -393,7 +389,6 @@ pub(crate) enum RouteHandlerId {
     HostedControlAnchorDecision,
     HostedControlCertificateLedger,
     HostedControlWitnessReport,
-    CustomDomainPasskey,
     HostedControlWsTicket,
     HostedControlManagement,
     PhonePairing,
@@ -428,13 +423,6 @@ pub(crate) enum RouteHandlerId {
     /// Live dashboard connections (tab presence): the tabs registry
     /// snapshot with voice/input-authority ownership joined in.
     DashboardTabs,
-    /// Codex Cloud worker leases (cached store; `?refresh=1` re-syncs via
-    /// the daemon host's Codex CLI and parks transition notes).
-    CodexCloudWorkers,
-    /// Submit a new Codex Cloud task through the same lane as
-    /// `intendant codex-cloud exec` and record its worker lease.
-    CodexCloudSubmit,
-    CodexCloudEnroll,
     /// Agenda ledger snapshot (items + counts).
     AgendaList,
     /// Raw op-log page (since/item/limit cursor; unknown ops verbatim).
@@ -465,11 +453,6 @@ pub(crate) enum RouteHandlerId {
     /// Handover status: lease role, drain state, co-homed daemons with
     /// probed liveness (the drain banner/successor chip's poll).
     DaemonHandoverStatus,
-    /// Self-update lane: run the bounded behind-ness check now.
-    DaemonUpdateLaneCheck,
-    /// Self-update lane: the owner's click — produce the update
-    /// artifact (source build or verified release download).
-    DaemonUpdateLaneProduce,
     /// One-click swap relay: a dashboard surface asks the attached app
     /// supervisor for the update swap.
     DaemonUpdateSwapRequest,
@@ -1018,45 +1001,6 @@ pub(crate) static ROUTES: &[Route] = &[
         "Roll the current session back to a round (optionally reverting files)",
     )
     .with_tunnel(tunnel_method("api_session_current_rollback")),
-    // Codex Cloud worker leases (docs/src/codex-cloud-workers.md): the
-    // dashboard's read of the provider-owned task/lease store. Read-only
-    // toward the provider; `?refresh=1` re-syncs the store through the
-    // daemon host's authenticated Codex CLI.
-    op_route(
-        RouteMethod::Get,
-        PathPattern::Exact("/api/codex-cloud/workers"),
-        PeerOperation::StatsRead,
-        BodyPolicy::None,
-        RouteHandlerId::CodexCloudWorkers,
-        "Codex Cloud worker leases from the cached store (`?refresh=1` re-syncs via the Codex CLI)",
-    )
-    .with_tunnel(tunnel_method("api_codex_cloud_workers")),
-    // The dashboard's submit affordance rides the same submission lane as
-    // `intendant codex-cloud exec` and the `submit_codex_cloud_task` MCP
-    // tool: `codex_cloud::submit_task` through the daemon host's
-    // authenticated Codex CLI, which records the worker lease before the
-    // response is written. Task-classed like every other
-    // start-agent-work surface.
-    op_route(
-        RouteMethod::Post,
-        PathPattern::Exact("/api/codex-cloud/submit"),
-        PeerOperation::Task,
-        BodyPolicy::Default,
-        RouteHandlerId::CodexCloudSubmit,
-        "Submit a new Codex Cloud task via the daemon host's Codex CLI and track its worker lease",
-    )
-    .with_tunnel(tunnel_method("api_codex_cloud_submit")),
-    // The attachment broker's redemption doorbell: an enrolling worker has
-    // no identity yet, so the route is public and the single-use minted
-    // token is the entire authorization (burned atomically; rate-limited;
-    // grants only the zero-authority cloud-worker profile).
-    public_route(
-        RouteMethod::Post,
-        PathPattern::Exact(crate::codex_cloud_attach::ENROLL_PATH),
-        BodyPolicy::Capped(crate::codex_cloud_attach::ENROLL_REQUEST_MAX_BYTES),
-        RouteHandlerId::CodexCloudEnroll,
-        "Redeem a single-use Codex Cloud attach token (public key in, zero-authority cloud-worker certificate out)",
-    ),
     // The bundled-plugin catalog (host-owned; plugins supply no code,
     // hooks, or frames): one derived body — identity, enabled flag,
     // lifecycle state, readiness layers, per-skill install facts — that
@@ -1317,30 +1261,6 @@ pub(crate) static ROUTES: &[Route] = &[
     .with_tunnel(tunnel_method("api_daemon_handover")),
     // The self-update lane (the PRODUCE half of the update surface):
     // owner-grade like the takeover row, same loopback/own-origin trust
-    // posture, deliberately NO tunnel twins — remote Connect-mode
-    // surfaces watch progress through the handover status block but
-    // cannot click a build/download onto the box (widening that is a
-    // trust-surface decision the owner has not ratified). The check is
-    // bounded compare only; produce is the consent click and only lands
-    // an artifact on disk — the swap is a SEPARATE explicit click (the
-    // app supervisor's one-click, or the ruled successor-exec row
-    // below), never a side effect of produce.
-    op_route(
-        RouteMethod::Post,
-        PathPattern::Exact("/api/daemon/update-lane/check"),
-        PeerOperation::Settings,
-        BodyPolicy::Capped(4 * 1024),
-        RouteHandlerId::DaemonUpdateLaneCheck,
-        "Self-update lane: run the bounded behind-origin-main / behind-latest-release check now (optional body {\"channel\": \"releases\"|\"dev\"}; absent = the install's native lane)",
-    ),
-    op_route(
-        RouteMethod::Post,
-        PathPattern::Exact("/api/daemon/update-lane/produce"),
-        PeerOperation::Settings,
-        BodyPolicy::Capped(4 * 1024),
-        RouteHandlerId::DaemonUpdateLaneProduce,
-        "Self-update lane: produce the update artifact on the named channel (dev = source pull+build, releases = verified release download) for the swap chip",
-    ),
     // The one-click swap relay (the SWAP half, beyond the app's own
     // webview): a dashboard surface asks the daemon, the daemon parks
     // the request, and the app supervisor's health tick claims it and
@@ -1884,34 +1804,6 @@ pub(crate) static ROUTES: &[Route] = &[
         RouteHandlerId::SessionSubRouter,
         "Session detail sub-routes (POST fallback callers)",
     ),
-    // ── Managed-context inspection.
-    op_route(
-        RouteMethod::Get,
-        PathPattern::Exact("/api/managed-context/anchors"),
-        PeerOperation::SessionInspect,
-        BodyPolicy::None,
-        RouteHandlerId::McAnchors,
-        "Managed-context anchor catalog",
-    )
-    .with_tunnel(tunnel_method("api_managed_context_anchors")),
-    op_route(
-        RouteMethod::Get,
-        PathPattern::Exact("/api/managed-context/records"),
-        PeerOperation::SessionInspect,
-        BodyPolicy::None,
-        RouteHandlerId::McRecords,
-        "Managed-context record index",
-    )
-    .with_tunnel(tunnel_method("api_managed_context_records")),
-    op_route(
-        RouteMethod::Get,
-        PathPattern::Exact("/api/managed-context/fission"),
-        PeerOperation::SessionInspect,
-        BodyPolicy::None,
-        RouteHandlerId::McFission,
-        "Managed-context fission state",
-    )
-    .with_tunnel(tunnel_method("api_managed_context_fission")),
     // ── Worktrees.
     op_route(
         RouteMethod::Post,
@@ -2411,34 +2303,6 @@ pub(crate) static ROUTES: &[Route] = &[
         ),
         RouteHandlerId::HostedControlWitnessReport,
         "Present a certificate observation signed by an enrolled application witness",
-    ),
-    public_own_origin_route(
-        RouteMethod::Post,
-        PathPattern::Exact("/api/hosted-control/passkey/register/start"),
-        BodyPolicy::Capped(CUSTOM_DOMAIN_PASSKEY_BODY_CAP_BYTES),
-        RouteHandlerId::CustomDomainPasskey,
-        "Consume an owner-authorized custom-domain passkey enrollment invitation",
-    ),
-    public_own_origin_route(
-        RouteMethod::Post,
-        PathPattern::Exact("/api/hosted-control/passkey/register/finish"),
-        BodyPolicy::Capped(CUSTOM_DOMAIN_PASSKEY_BODY_CAP_BYTES),
-        RouteHandlerId::CustomDomainPasskey,
-        "Finish passkey enrollment at the exact configured custom-domain rp_id",
-    ),
-    public_own_origin_route(
-        RouteMethod::Post,
-        PathPattern::Exact("/api/hosted-control/passkey/start"),
-        BodyPolicy::Capped(CUSTOM_DOMAIN_PASSKEY_BODY_CAP_BYTES),
-        RouteHandlerId::CustomDomainPasskey,
-        "Start an exact-rp_id WebAuthn ceremony for a custom-domain bounded lease",
-    ),
-    public_own_origin_route(
-        RouteMethod::Post,
-        PathPattern::Exact("/api/hosted-control/passkey/finish"),
-        BodyPolicy::Capped(CUSTOM_DOMAIN_PASSKEY_BODY_CAP_BYTES),
-        RouteHandlerId::CustomDomainPasskey,
-        "Finish custom-domain WebAuthn and issue the requested bounded lease",
     ),
     op_route(
         RouteMethod::Post,

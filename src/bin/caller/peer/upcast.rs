@@ -3,7 +3,7 @@
 //! Translates Intendant's internal [`crate::event::AppEvent`] stream
 //! into the transport-neutral [`PeerEvent`] vocabulary so the
 //! federation layer can render a peer Intendant's activity uniformly
-//! alongside non-Intendant peers (OpenClaw, Hermes, A2A). Used by the
+//! alongside non-Intendant peers (Hermes, A2A). Used by the
 //! `IntendantWsTransport` to map the full-fidelity wire stream a peer
 //! Intendant emits into the lean `PeerEvent` shape consumers can
 //! handle without knowing the source type.
@@ -154,8 +154,7 @@ pub(crate) fn wire_log_level(s: &str) -> LogLevel {
 
 /// Map Intendant's internal `ActionCategory` to a free-form string
 /// for `ApprovalRequest.category`. Lowercase snake_case to match
-/// the convention other autonomous daemons (OpenClaw) use for
-/// category tags.
+/// the convention other autonomous daemons use for category tags.
 #[allow(dead_code)]
 pub(crate) fn action_category_wire(cat: &crate::autonomy::ActionCategory) -> String {
     // One vocabulary: the `ActionCategory` Display string is what the

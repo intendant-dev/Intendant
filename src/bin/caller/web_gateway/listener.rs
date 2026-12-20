@@ -376,7 +376,6 @@ pub fn spawn_web_gateway(
     local_card_auth: crate::peer::AuthRequirements,
     tls_client_cert_required: bool,
     tls_acceptor: Option<tokio_rustls::TlsAcceptor>,
-    voice_broker: Option<Arc<crate::voice_broker::VoiceBroker>>,
 ) -> tokio::task::JoinHandle<()> {
     spawn_web_gateway_from_cert_dir(
         listener,
@@ -394,7 +393,6 @@ pub fn spawn_web_gateway(
         local_card_auth,
         tls_client_cert_required,
         tls_acceptor,
-        voice_broker,
         default_access_cert_dir(),
     )
 }
@@ -459,7 +457,6 @@ pub(crate) fn spawn_web_gateway_from_cert_dir(
     // `0x16` handshake-record first byte, which is disjoint from both the
     // STUN length-prefix and HTTP method bytes.
     tls_acceptor: Option<tokio_rustls::TlsAcceptor>,
-    voice_broker: Option<Arc<crate::voice_broker::VoiceBroker>>,
     access_cert_dir: std::path::PathBuf,
 ) -> tokio::task::JoinHandle<()> {
     let relay_ingress_listener = bind_relay_gateway_ingress(&config.connect);
@@ -479,7 +476,6 @@ pub(crate) fn spawn_web_gateway_from_cert_dir(
         local_card_auth,
         tls_client_cert_required,
         tls_acceptor,
-        voice_broker,
         access_cert_dir,
         relay_ingress_listener,
     )
@@ -502,7 +498,6 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
     local_card_auth: crate::peer::AuthRequirements,
     tls_client_cert_required: bool,
     tls_acceptor: Option<tokio_rustls::TlsAcceptor>,
-    voice_broker: Option<Arc<crate::voice_broker::VoiceBroker>>,
     access_cert_dir: std::path::PathBuf,
     relay_ingress_listener: Option<TcpListener>,
 ) -> tokio::task::JoinHandle<()> {
@@ -517,15 +512,7 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
             .iter()
             .any(|url| matches!(url.split(':').next(), Some("turn" | "turns")))
     });
-    let custom_domain_configured = config
-        .connect
-        .custom_domain
-        .validated()
-        .ok()
-        .flatten()
-        .is_some();
-    let public_control_configured =
-        config.connect.hosted_control_enabled || custom_domain_configured;
+    let public_control_configured = config.connect.hosted_control_enabled;
     let hosted_control_daemon_label = if public_control_configured {
         config
             .hosted_control_daemon_label
@@ -707,25 +694,6 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
     let session_model = config.model.clone();
     let voice_debug = Arc::new(Mutex::new(VoiceDebugState::default()));
     let active_presence: Arc<Mutex<Option<ActivePresence>>> = Arc::new(Mutex::new(None));
-    // Bind the ChatGPT-lane voice broker to this gateway's collaborators:
-    // the owner anchor is "this connection holds the active presence
-    // slot right now", probed live at call start and again at every
-    // authority-bearing dispatch.
-    if let Some(broker) = voice_broker.as_ref() {
-        let probe_slot = active_presence.clone();
-        broker.wire(crate::voice_broker::VoiceBrokerWiring {
-            shared_session: shared_session.clone(),
-            task_tx: task_tx.clone(),
-            anchor_probe: Arc::new(move |conn: &str| {
-                probe_slot
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_ref()
-                    .map(|a| a.connection_id == conn)
-                    .unwrap_or(false)
-            }),
-        });
-    }
     // Per-display input authority (phase 5).  Entry absence = unclaimed
     // (any connection can input — pre-phase-5 default); entry presence =
     // exclusive ownership by that one `connection_id`.
@@ -1091,13 +1059,6 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
     // SNI resolver and keep it renewed (fleet_cert.rs).
     crate::fleet_cert::refresh_installed_state_in(&access_cert_dir);
     crate::fleet_cert::spawn_renewal_loop();
-    let custom_domain = Arc::new(crate::custom_domain::CustomDomainRuntime::new(
-        &config.connect.custom_domain,
-        access_cert_dir.clone(),
-        Arc::clone(&hosted_control),
-        Some(fleet_zone_observed),
-    ));
-    custom_domain.spawn_certificate_loop();
     // Hosted-bundle code transparency: when Connect is enabled,
     // periodically verify what the rendezvous serves against its public
     // transparency log (hosted_verify.rs — advisory and fail-open, the
@@ -1488,7 +1449,6 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
             let tcp_advertised_port = tcp_advertised_port;
             let shared_session = shared_session.clone();
             let voice_debug = voice_debug.clone();
-            let voice_broker = voice_broker.clone();
             let session_provider = session_provider.clone();
             let session_model = session_model.clone();
             let app_html = app_html.clone();
@@ -1521,7 +1481,6 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
             let access_cert_dir = access_cert_dir.clone();
             let phone_pairing = Arc::clone(&phone_pairing);
             let hosted_control = Arc::clone(&hosted_control);
-            let custom_domain = Arc::clone(&custom_domain);
             let tls_client_cert_required = tls_client_cert_required;
             let direct_source_hint = peer_addr.ip().to_string();
             let tls_failure_log_state = Arc::clone(&tls_failure_log_state);
@@ -1790,7 +1749,6 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                 let mut stream: DemuxStream;
                 let tls_server_name: Option<String>;
                 let tls_fleet_origin: Option<String>;
-                let tls_custom_domain: Option<String>;
                 let relay_phone: bool;
                 let tls_client_cert_present: bool;
                 let tls_client_cert_fingerprint: Option<String>;
@@ -1835,16 +1793,8 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                         .1
                         .server_name()
                         .map(|name| name.trim_end_matches('.').to_ascii_lowercase());
-                    let selected_custom =
-                        crate::web_tls::custom_domain_server_name(tls_server_name.as_deref());
-                    // Preserve the selected custom-name provenance for every
-                    // request on this TLS connection. Its live eligibility is
-                    // rechecked per HTTP request / WS upgrade; erasing it here
-                    // would let an ineligible owner-name lane fall through to
-                    // the independently configured fleet-name switch.
                     tls_fleet_origin =
                         crate::web_tls::fleet_server_name(tls_server_name.as_deref());
-                    tls_custom_domain = selected_custom;
                     let peer_certs = tls_stream
                         .get_ref()
                         .1
@@ -1857,7 +1807,6 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                     let native_phone = gateway_ingress.is_reachability_relay()
                         && tls_client_cert_required
                         && config.connect.relay_enabled
-                        && tls_custom_domain.is_none()
                         && tls_fleet_origin.is_some()
                         && tls_stream.get_ref().1.alpn_protocol()
                             == Some(crate::web_tls::PHONE_ALPN);
@@ -1916,7 +1865,6 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                     buf_owned = buf[..peeked].to_vec();
                     tls_server_name = None;
                     tls_fleet_origin = None;
-                    tls_custom_domain = None;
                     relay_phone = false;
                     tls_client_cert_present = false;
                     tls_client_cert_fingerprint = None;
@@ -2040,7 +1988,6 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                         relay_phone,
                         access_cert_dir: access_cert_dir.clone(),
                         hosted_control: Arc::clone(&hosted_control),
-                        custom_domain: Arc::clone(&custom_domain),
                         fleet_hosted_control_enabled: config.connect.hosted_control_enabled,
                         relay_peer_admission: config.connect.relay_peer_admission,
                         bus: bus.clone(),
@@ -2083,7 +2030,6 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                         is_tls,
                         tls_server_name.clone(),
                         tls_fleet_origin.clone(),
-                        tls_custom_domain.clone(),
                         tls_client_cert_present,
                         tls_client_cert_fingerprint.clone(),
                         peer_connection_identity,
@@ -2122,86 +2068,11 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                 // ── WebSocket upgrade path — request 1 or any kept-alive
                 //    follow-up whose head asked to upgrade. ──
                 {
-                    // Cloud workers are a separate, zero-authority socket
-                    // lane — never dashboard clients. Prefer the enrolled
-                    // mTLS identity. An explicitly trusted HTTPS reverse
-                    // proxy may terminate that client-certificate handshake,
-                    // so the dedicated attachment target also accepts a
-                    // signed, timestamped, one-use proof from the SAME
-                    // enrolled worker key. Route either proof before public
-                    // dashboard/hosted-control classification; the result is
-                    // passed only to the attachment broker and never minted
-                    // into an IAM principal or dashboard grant.
-                    let direct_worker_fingerprint = peer_connection_identity
-                        .as_ref()
-                        .filter(|identity| {
-                            identity.profile == crate::access::access_policy::CLOUD_WORKER_PROFILE
-                        })
-                        .map(|identity| identity.fingerprint.clone());
-                    let proxy_attachment_requested =
-                        crate::codex_cloud_attach::proxy_attachment_requested(&header_text);
-                    if (direct_worker_fingerprint.is_some() || proxy_attachment_requested)
-                        && extract_origin_header(&header_text).is_some()
-                    {
-                        use tokio::io::AsyncWriteExt;
-                        let response = json_error(
-                            "403 Forbidden",
-                            "browser-originated cloud-worker attachments are not allowed",
-                        );
-                        let _ = stream.write_all(response.as_bytes()).await;
-                        finalize_http_stream(&mut stream).await;
-                        return;
-                    }
-                    let attachment_fingerprint = if direct_worker_fingerprint.is_some() {
-                        direct_worker_fingerprint
-                    } else if proxy_attachment_requested {
-                        let verified = if is_tls && gateway_ingress == GatewayIngress::Direct {
-                            crate::codex_cloud_attach::verify_proxy_attachment_request(
-                                &header_text,
-                                crate::codex_cloud::now_unix_ms(),
-                            )
-                        } else {
-                            Err("cloud-worker proxy attachment requires direct TLS ingress".into())
-                        };
-                        match verified {
-                            Ok(fingerprint) => Some(fingerprint),
-                            Err(_) => {
-                                use tokio::io::AsyncWriteExt;
-                                let response = json_error(
-                                    "401 Unauthorized",
-                                    "cloud-worker attachment proof was not accepted",
-                                );
-                                let _ = stream.write_all(response.as_bytes()).await;
-                                finalize_http_stream(&mut stream).await;
-                                return;
-                            }
-                        }
-                    } else {
-                        None
-                    };
-                    if let Some(fingerprint) = attachment_fingerprint {
-                        let ws_stream = match tokio_tungstenite::accept_async(stream).await {
-                            Ok(ws) => ws,
-                            Err(_) => return,
-                        };
-                        crate::codex_cloud_attach::serve_attachment_socket(ws_stream, &fingerprint)
-                            .await;
-                        return;
-                    }
-
-                    let base_discovery_only_ws = gateway_ingress.is_reachability_relay()
+                    let public_lease_ws = gateway_ingress.is_reachability_relay()
                         || tls_fleet_origin.is_some()
                         || request_names_known_fleet_origin(&header_text);
-                    let custom_domain_selected = tls_custom_domain.is_some();
-                    let public_lane = classify_public_control_lane(
-                        base_discovery_only_ws,
-                        tls_custom_domain.as_deref(),
-                        custom_domain.enabled(),
-                        config.connect.hosted_control_enabled,
-                    );
-                    let public_lease_ws = public_lane.public_lease_ingress;
-                    let configured_public_ws = public_lane.configured;
-                    let live_tls_custom_domain = public_lane.live_custom_domain;
+                    let configured_public_ws =
+                        public_lease_ws && config.connect.hosted_control_enabled;
                     // Relay peer admission — the WS twin of the HTTP
                     // exemption in `http_dispatch.rs` (see the comment
                     // there for the full rationale): under the
@@ -2211,15 +2082,13 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                     // ladder direct-lane peers walk (remote client auth,
                     // grant minting, per-frame profile authorization).
                     // Browser-enrolled certificates resolve no record and
-                    // are refused byte-identically; the owner-name
-                    // (custom-domain) lane stays lease-only.
+                    // are refused byte-identically.
                     // Peer daemons only: the agent class (R1 sidecar)
                     // has no relay WS admission at all — its scoped
                     // lane is `POST /mcp`, and nothing the sidecar
                     // does needs a socket.
                     let admitted_relay_peer_ws = config.connect.relay_peer_admission
-                        && base_discovery_only_ws
-                        && !custom_domain_selected
+                        && public_lease_ws
                         && peer_connection_identity.as_ref().is_some_and(|identity| {
                             matches!(
                                 identity.class,
@@ -2236,14 +2105,11 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                                     is_tls,
                                     tls_server_name.as_deref(),
                                     tls_fleet_origin.as_deref(),
-                                    live_tls_custom_domain,
                                 );
                                 let result = match origin {
                                     Ok(origin) => {
                                         let runtime = Arc::clone(&hosted_control);
-                                        let transport = if live_tls_custom_domain.is_some() {
-                                            "custom-domain-wss"
-                                        } else if gateway_ingress.is_reachability_relay() {
+                                        let transport = if gateway_ingress.is_reachability_relay() {
                                             "hosted-relay-wss"
                                         } else {
                                             "hosted-fleet-wss"
@@ -2282,11 +2148,7 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                         && !relay_phone
                     {
                         use tokio::io::AsyncWriteExt;
-                        let error = if custom_domain_selected {
-                            "this public endpoint requires a valid bounded lease; use a trusted direct surface for root administration"
-                        } else {
-                            "the public fleet-name endpoint is discovery-only without a valid bounded lease; use loopback or the independently fingerprint-verified direct mTLS address for control"
-                        };
+                        let error = "the public fleet-name endpoint is discovery-only without a valid bounded lease; use loopback or the independently fingerprint-verified direct mTLS address for control";
                         let response = json_error("403 Forbidden", error);
                         let _ = stream.write_all(response.as_bytes()).await;
                         finalize_http_stream(&mut stream).await;
@@ -2394,25 +2256,6 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                             return;
                         }
                     }
-                    // Ticket consumption crosses the same authority-store
-                    // worker boundary as HTTP proof verification. Recheck
-                    // owner-name eligibility before converting the ticket
-                    // into a live dashboard grant.
-                    if custom_domain_hosted_authority_revoked(
-                        custom_domain_selected,
-                        hosted_ws_authority.is_some(),
-                        || custom_domain.enabled(),
-                    ) {
-                        use tokio::io::AsyncWriteExt;
-                        let response = json_error(
-                            "403 Forbidden",
-                            "custom-domain control became unavailable while WebSocket authority was being verified",
-                        );
-                        let _ = stream.write_all(response.as_bytes()).await;
-                        finalize_http_stream(&mut stream).await;
-                        return;
-                    }
-
                     let dashboard_control_grant_for_ws = match hosted_ws_authority {
                         Some(verified) => {
                             crate::dashboard_control::DashboardControlGrant::UserClient {
@@ -2449,11 +2292,7 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                         finalize_http_stream(&mut stream).await;
                         return;
                     }
-                    let ws_authority_guard = WsAuthorityGuard::new(
-                        live_tls_custom_domain
-                            .is_some()
-                            .then(|| Arc::clone(&custom_domain)),
-                    );
+                    let ws_authority_guard = WsAuthorityGuard;
                     let peer_identity_for_ws = peer_connection_identity.clone();
                     let ws_stream = match tokio_tungstenite::accept_async(stream).await {
                         Ok(ws) => ws,
@@ -3032,7 +2871,6 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                         tcp_advertised_port,
                         tcp_peer_registry: Arc::clone(&tcp_peer_registry),
                         session_cancel: ws_session_cancel.clone(),
-                        voice_broker: voice_broker.clone(),
                     };
                     let inbound = tokio::spawn(ws_inbound_task(inbound_ctx, ws_rx, peer_id));
 
