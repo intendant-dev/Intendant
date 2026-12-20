@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 /// the canonical constant once it exists.
 const STAGED_RETENTION_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 
-pub(crate) struct StagingPaths {
+pub struct StagingPaths {
     /// Staged transcript entries: `<staging>/<home-dir-name>-<ms>-<pid>/`.
     pub staging: PathBuf,
     /// Active-home registry: `<active>/<home-dir-name>.json`.
@@ -43,7 +43,7 @@ pub(crate) struct StagingPaths {
 /// links it as a dependency — a test reaching this function writes to
 /// the live home (and under CI's threaded `cargo test`, races other
 /// tests' env mutations). Tests inject their own `StagingPaths`.
-pub(crate) fn default_paths() -> StagingPaths {
+pub fn default_paths() -> StagingPaths {
     let base = crate::platform::intendant_home()
         .join("cache")
         .join("message_search");
@@ -108,7 +108,7 @@ fn write_failure_marker(staging_root: &Path, dir_name: &str, reason: &str) {
 /// Best-effort and bounded: rename-or-skip, never copy, never block the
 /// caller's deletion. Returns `true` when an entry with at least one
 /// staged directory was created.
-pub(crate) fn stage_transcripts(
+pub fn stage_transcripts(
     home: &Path,
     dir_name: &str,
     source: &str,
@@ -184,7 +184,7 @@ pub(crate) fn stage_transcripts(
 /// lease. One file per home dir name — leases are keyed by kind, so this
 /// is naturally unique, and concurrent daemons already share the single
 /// materialization path per kind.
-pub(crate) fn record_active(active_root: &Path, dir_name: &str, source: &str, home: &Path) {
+pub fn record_active(active_root: &Path, dir_name: &str, source: &str, home: &Path) {
     if let Err(err) = std::fs::create_dir_all(active_root) {
         eprintln!(
             "[lease-staging] create {} failed: {err}",
@@ -209,7 +209,7 @@ pub(crate) fn record_active(active_root: &Path, dir_name: &str, source: &str, ho
 }
 
 /// Drop the active-registry entry for a home (cleanup ran).
-pub(crate) fn clear_active(active_root: &Path, dir_name: &str) {
+pub fn clear_active(active_root: &Path, dir_name: &str) {
     let path = active_root.join(format!("{dir_name}.json"));
     match std::fs::remove_file(&path) {
         Ok(()) => {}
@@ -221,7 +221,7 @@ pub(crate) fn clear_active(active_root: &Path, dir_name: &str) {
 /// Delete staged entries (and failure markers) older than the retention
 /// window. Runs at daemon startup — staged data must not accumulate
 /// unboundedly when no indexer drains it.
-pub(crate) fn gc_staging(staging_root: &Path, now_ms: i64) {
+pub fn gc_staging(staging_root: &Path, now_ms: i64) {
     let Ok(entries) = std::fs::read_dir(staging_root) else {
         return;
     };

@@ -59,43 +59,7 @@ use crate::types::{
 // Recovered facts + the hub's fill-if-absent fold
 // ---------------------------------------------------------------------------
 
-/// One session's disk-recovered vitals facts, pre-merged across the two
-/// disk layers (recorded launch config over transcript snapshot) with
-/// every provenance stamp already baked in. Carried by
-/// `AppEvent::SessionRecoveredFacts`.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct RecoveredSessionFacts {
-    /// Canonical backend source when known — the
-    /// membership key that lets a restored session inherit the account's
-    /// persisted rate-limit windows.
-    pub source: Option<String>,
-    /// Persisted Claude billing choice, used only until a live process
-    /// announces its actual authority. Legacy Claude records default to
-    /// subscription; API-key sessions never inherit subscription quotas.
-    pub claude_auth_mode: Option<ClaudeAuthMode>,
-    /// Config-section facts; absent fields claim nothing. Recovered
-    /// stamps ride the fields themselves.
-    pub config: SessionConfigVitals,
-    /// Prompt-cache receipt recovered from the transcript's last usage
-    /// record (`recovered_at_epoch` set; `last_activity_epoch` is the
-    /// record's own time, so the client-side TTL countdown reads
-    /// honestly stale).
-    pub cache: Option<SessionCacheVitals>,
-    /// Context footprint recovered from the transcript's last usage
-    /// record (`recovered_at_epoch` set).
-    pub context: Option<SessionContextVitals>,
-}
-
-impl RecoveredSessionFacts {
-    /// Nothing to state: the hydrator skips the emission entirely.
-    pub fn is_empty(&self) -> bool {
-        self.source.is_none()
-            && self.claude_auth_mode.is_none()
-            && self.config == SessionConfigVitals::default()
-            && self.cache.is_none()
-            && self.context.is_none()
-    }
-}
+pub use intendant_protocol::dto::RecoveredSessionFacts;
 
 impl SessionVitalsHub {
     /// Fold disk-recovered facts into a session's vitals, fill-if-absent

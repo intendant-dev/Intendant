@@ -240,12 +240,12 @@ const SNAPSHOT_DIR_SOFT_CAP_BYTES: u64 = 500 * 1024 * 1024;
 /// Keep this aligned for initial baselines and live change events. If the
 /// initial scan skips a file that the live watcher later accepts, an atomic
 /// rewrite can look like a brand-new file and report the whole file as added.
-pub(crate) const SNAPSHOT_MAX_FILE_BYTES: u64 = 1_000_000;
+pub const SNAPSHOT_MAX_FILE_BYTES: u64 = 1_000_000;
 
-pub(crate) const BASELINE_MANIFEST_FILE: &str = "baseline_manifest.json";
+pub const BASELINE_MANIFEST_FILE: &str = "baseline_manifest.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct BaselineFileMeta {
+pub struct BaselineFileMeta {
     pub supported_text: bool,
     pub hash: String,
     pub size: u64,
@@ -269,7 +269,7 @@ pub(crate) struct BaselineFileMeta {
     pub recorded_at_nanos: Option<u128>,
 }
 
-pub(crate) type BaselineManifest = HashMap<String, BaselineFileMeta>;
+pub type BaselineManifest = HashMap<String, BaselineFileMeta>;
 
 /// Metadata identity used to decide whether a file may have changed without
 /// re-reading it. Size and mtime alone are spoofable (mtime-preserving
@@ -287,7 +287,7 @@ pub(crate) type BaselineManifest = HashMap<String, BaselineFileMeta>;
 /// Serialized (all fields optional-tolerant) inside [`BaselineFileMeta`]
 /// for the cross-boot baseline fast path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct FileFingerprint {
+pub struct FileFingerprint {
     size: u64,
     /// Modification time in nanos since the epoch; `None` when unreadable.
     mtime_nanos: Option<u128>,
@@ -344,7 +344,7 @@ fn now_nanos() -> u128 {
 type SnapshotObjectMaps = (HashMap<String, String>, HashMap<String, String>);
 
 #[derive(Debug, Clone)]
-pub(crate) struct TextFileSnapshot {
+pub struct TextFileSnapshot {
     /// UTF-8 content. The raw bytes are exactly `text.as_bytes()` — the
     /// snapshot deliberately holds one copy, not a bytes+text pair.
     pub text: String,
@@ -354,7 +354,7 @@ pub(crate) struct TextFileSnapshot {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct UnsupportedFileSnapshot {
+pub struct UnsupportedFileSnapshot {
     pub reason: String,
     pub hash: [u8; 32],
     pub hash_hex: String,
@@ -362,7 +362,7 @@ pub(crate) struct UnsupportedFileSnapshot {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum InspectedFile {
+pub enum InspectedFile {
     Text(TextFileSnapshot),
     Unsupported(UnsupportedFileSnapshot),
 }
@@ -414,14 +414,14 @@ pub fn root_is_snapshot_worthy(root: &Path) -> bool {
 /// past this is either not really a project or too large to shadow-copy;
 /// rewind degrades (the caller boots on without it) instead of stalling
 /// startup and duplicating gigabytes.
-pub(crate) const SNAPSHOT_MAX_TREE_FILES: usize = 100_000;
-pub(crate) const SNAPSHOT_MAX_TREE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub const SNAPSHOT_MAX_TREE_FILES: usize = 100_000;
+pub const SNAPSHOT_MAX_TREE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 fn tree_budget_exceeded(files_seen: usize, bytes_seen: u64) -> bool {
     files_seen > SNAPSHOT_MAX_TREE_FILES || bytes_seen > SNAPSHOT_MAX_TREE_BYTES
 }
 
-pub(crate) fn should_ignore(rel_path: &Path) -> bool {
+pub fn should_ignore(rel_path: &Path) -> bool {
     for component in rel_path.components() {
         if let std::path::Component::Normal(name) = component {
             let name_str = name.to_string_lossy();
@@ -449,9 +449,9 @@ fn is_binary(data: &[u8]) -> bool {
     data[..check_len].contains(&0)
 }
 
-pub(crate) use intendant_core::fs_util::{hex_encode, sha256_hash};
+pub use intendant_core::fs_util::{hex_encode, sha256_hash};
 
-pub(crate) fn rel_path_key(rel_path: &Path) -> String {
+pub fn rel_path_key(rel_path: &Path) -> String {
     rel_path
         .components()
         .filter_map(|component| match component {
@@ -501,7 +501,7 @@ fn file_fingerprint(path: &Path, meta: &std::fs::Metadata) -> FileFingerprint {
     }
 }
 
-pub(crate) fn inspect_file(path: &Path) -> std::io::Result<InspectedFile> {
+pub fn inspect_file(path: &Path) -> std::io::Result<InspectedFile> {
     let meta = std::fs::metadata(path)?;
     let size = meta.len();
 
@@ -625,7 +625,7 @@ fn compute_files_changed(
     changed
 }
 
-pub(crate) use intendant_core::fs_util::{atomic_write, persist_staged, stage_in};
+pub use intendant_core::fs_util::{atomic_write, persist_staged, stage_in};
 
 /// Persist a crate-made `NamedTempFile` via [`persist_staged`], bypassing
 /// the crate's raw-path Windows `keep()` (see [`stage_in`]): the handle is
@@ -635,10 +635,7 @@ pub(crate) use intendant_core::fs_util::{atomic_write, persist_staged, stage_in}
 /// FILE_ATTRIBUTE_TEMPORARY (a cache hint the crate's `keep()` would have
 /// cleared with exactly the call that breaks past `MAX_PATH`); the data
 /// itself is synced by the callers before persisting.
-pub(crate) fn persist_tempfile(
-    temp_file: tempfile::NamedTempFile,
-    dest_path: &Path,
-) -> io::Result<()> {
+pub fn persist_tempfile(temp_file: tempfile::NamedTempFile, dest_path: &Path) -> io::Result<()> {
     let (file, temp_path) = temp_file.into_parts();
     drop(file);
     let path = temp_path.to_path_buf();
@@ -1257,10 +1254,7 @@ fn watcher_paths_match(a: &Path, b: &Path) -> bool {
 /// snapshot_dir) pair. `None` when no watcher matches — callers fall back
 /// to their disk-scan path (external session targets, watcher-less
 /// daemons).
-pub(crate) fn live_watcher_for(
-    project_root: &Path,
-    snapshot_dir: &Path,
-) -> Option<SharedFileWatcher> {
+pub fn live_watcher_for(project_root: &Path, snapshot_dir: &Path) -> Option<SharedFileWatcher> {
     let registry = live_watchers().lock().ok()?;
     for (root, snap, weak) in registry.iter() {
         if watcher_paths_match(root, project_root) && watcher_paths_match(snap, snapshot_dir) {
@@ -1276,10 +1270,10 @@ pub(crate) fn live_watcher_for(
 /// compute the changed-key set without touching the project tree: the
 /// session-start baseline metadata and the last-known content hash per
 /// tracked path.
-pub(crate) struct ChangesIndexSnapshot {
-    pub(crate) baseline_manifest: BaselineManifest,
+pub struct ChangesIndexSnapshot {
+    pub baseline_manifest: BaselineManifest,
     /// Relative path key → lowercase sha256 hex of last-known content.
-    pub(crate) current_hashes: HashMap<String, String>,
+    pub current_hashes: HashMap<String, String>,
 }
 
 /// Cached result of hashing one tracked file, keyed by its metadata
@@ -1414,12 +1408,12 @@ pub struct FileWatcher {
     /// Test-only observability: how many files the last
     /// `scan_and_store_objects` walk actually read (cache misses).
     #[cfg(test)]
-    pub(crate) files_read_in_last_scan: usize,
+    pub files_read_in_last_scan: usize,
     /// Test-only observability: how many baseline copies the constructor
     /// walk wrote (files whose previous-boot manifest entry could not be
     /// reused — see [`baseline_entry_reusable`]).
     #[cfg(test)]
-    pub(crate) baseline_files_rewritten_in_new: usize,
+    pub baseline_files_rewritten_in_new: usize,
     /// Maps of the current head round (see [`HeadMapsCache`]).
     head_maps: Option<HeadMapsCache>,
     /// Running estimate of bytes under `snapshot_dir`, maintained from the
@@ -1762,7 +1756,7 @@ impl FileWatcher {
     /// has confirmed it is running, or after a notify error — so callers
     /// fall back to their full-scan path instead of serving from a hash
     /// mirror that may be missing events.
-    pub(crate) fn changes_index_snapshot(&self) -> Option<ChangesIndexSnapshot> {
+    pub fn changes_index_snapshot(&self) -> Option<ChangesIndexSnapshot> {
         if self.live_index_degraded || self.live_index_disabled {
             return None;
         }
@@ -1781,14 +1775,14 @@ impl FileWatcher {
     /// real filesystem-event loop. Deliberately leaves the sticky
     /// `live_index_disabled` flag alone — tests assert its precedence.
     #[cfg(test)]
-    pub(crate) fn mark_live_index_healthy_for_tests(&mut self) {
+    pub fn mark_live_index_healthy_for_tests(&mut self) {
         self.live_index_degraded = false;
     }
 
     /// Test hook: shrink the racy-distrust window so fingerprint mechanics
     /// can be pinned without multi-second sleeps.
     #[cfg(test)]
-    pub(crate) fn set_racy_window_for_tests(&mut self, nanos: u128) {
+    pub fn set_racy_window_for_tests(&mut self, nanos: u128) {
         self.racy_window_nanos = nanos;
     }
 
@@ -1812,7 +1806,7 @@ impl FileWatcher {
     /// leftovers AFTER cloning; the clone copies regular files and
     /// directories only (all a store the previous boot wrote can hold).
     #[cfg(test)]
-    pub(crate) fn clone_store_for_resume(store: &Path) -> tempfile::TempDir {
+    pub fn clone_store_for_resume(store: &Path) -> tempfile::TempDir {
         fn copy_dir(src: &Path, dst: &Path) {
             std::fs::create_dir_all(dst).expect("create resumed-store dir");
             for entry in std::fs::read_dir(src).expect("read store dir").flatten() {
@@ -1876,7 +1870,7 @@ impl FileWatcher {
     /// serves tests that already hold exclusive access and drive events
     /// deterministically.
     #[cfg(test)]
-    pub(crate) fn process_change(&mut self, abs_path: &Path, kind: &notify::EventKind) {
+    pub fn process_change(&mut self, abs_path: &Path, kind: &notify::EventKind) {
         let Some(prepared) = prepare_notify_change(&self.project_root, abs_path, kind) else {
             return;
         };

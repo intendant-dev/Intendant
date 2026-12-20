@@ -6,7 +6,7 @@
 use crate::error::CallerError;
 use crate::provider::mask_api_keys;
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 /// A single transcription result.
 #[derive(Debug, Clone)]
@@ -18,54 +18,7 @@ pub struct TranscriptSegment {
     pub duration_secs: f32,
 }
 
-/// Configuration for transcription, parsed from `[transcription]` in intendant.toml.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TranscriptionConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default = "default_provider")]
-    #[allow(dead_code)]
-    pub provider: String,
-    #[serde(default = "default_model")]
-    pub model: String,
-    /// Custom endpoint URL (for self-hosted whisper.cpp, etc.).
-    /// Defaults to OpenAI's API.
-    #[serde(default)]
-    pub endpoint: Option<String>,
-    /// Optional language hint (ISO-639-1). Auto-detect if omitted.
-    #[serde(default)]
-    pub language: Option<String>,
-    /// Audio buffer duration in seconds before sending to API.
-    #[serde(default = "default_buffer_secs")]
-    #[allow(dead_code)]
-    pub buffer_secs: f32,
-}
-
-fn default_provider() -> String {
-    "openai".to_string()
-}
-fn default_model() -> String {
-    "whisper-1".to_string()
-}
-fn default_buffer_secs() -> f32 {
-    3.0
-}
-
-impl Default for TranscriptionConfig {
-    fn default() -> Self {
-        Self {
-            // Off by default (matches the module contract and the serde
-            // field default): transcribing user audio costs API spend and
-            // has privacy weight, so it requires explicit opt-in.
-            enabled: false,
-            provider: default_provider(),
-            model: default_model(),
-            endpoint: None,
-            language: None,
-            buffer_secs: default_buffer_secs(),
-        }
-    }
-}
+pub use intendant_protocol::dto::TranscriptionConfig;
 
 /// Trait for audio transcription backends.
 #[async_trait]

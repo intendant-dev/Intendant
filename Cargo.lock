@@ -2497,7 +2497,9 @@ dependencies = [
  "intendant-desktop",
  "intendant-display",
  "intendant-platform",
+ "intendant-protocol",
  "intendant-storage",
+ "intendant-support",
  "landlock",
  "libc",
  "nix 0.28.0",
@@ -2725,6 +2727,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "intendant-protocol"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "intendant-access",
+ "intendant-core",
+ "intendant-desktop",
+ "intendant-display",
+ "intendant-platform",
+ "intendant-storage",
+ "notify",
+ "presence-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "similar",
+ "tempfile",
+ "tokio",
+ "toml",
+ "uuid",
+]
+
+[[package]]
 name = "intendant-runtime"
 version = "0.2.0-alpha.7"
 dependencies = [
@@ -2758,6 +2785,27 @@ dependencies = [
  "intendant-core",
  "intendant-display",
  "intendant-platform",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "intendant-support"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "intendant-access",
+ "intendant-core",
+ "intendant-platform",
+ "intendant-storage",
+ "libc",
+ "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",

@@ -9,11 +9,11 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 /// Helper: parse a `u32` numeric field from the `data` block.
-pub(crate) fn u32_from_data(data: Option<&serde_json::Value>, key: &str) -> Option<u32> {
+pub fn u32_from_data(data: Option<&serde_json::Value>, key: &str) -> Option<u32> {
     data?.get(key)?.as_u64().map(|v| v as u32)
 }
 
-pub(crate) fn read_event_file_span(
+pub fn read_event_file_span(
     entry: &serde_json::Value,
     log_dir: &Path,
     file_key: &str,
@@ -81,7 +81,7 @@ fn read_event_file_span_bounded(
     }
 }
 
-pub(crate) fn read_model_response_content(
+pub fn read_model_response_content(
     entry: &serde_json::Value,
     log_dir: &Path,
     message: &str,
@@ -159,7 +159,7 @@ static CANONICAL_LOGS_ROOTS: std::sync::Mutex<
 /// Canonical form of a logs root (memoized). Falls back to the lexical
 /// path when canonicalization fails (root vanished) — both sides fall back
 /// identically, so the keys still agree.
-pub(crate) fn canonical_logs_root(root: &Path) -> std::path::PathBuf {
+pub fn canonical_logs_root(root: &Path) -> std::path::PathBuf {
     {
         let memo = CANONICAL_LOGS_ROOTS
             .lock()
@@ -194,7 +194,7 @@ pub fn agent_output_generation(logs_root: &Path) -> u64 {
 
 /// Bump the generation for the logs root containing `log_dir`. Called at
 /// the `agent_output` write choke point, after the row is flushed.
-pub(crate) fn note_agent_output_appended(log_dir: &Path) {
+pub fn note_agent_output_appended(log_dir: &Path) {
     let Some(root) = log_dir.parent() else {
         return;
     };
@@ -302,7 +302,7 @@ pub fn agent_output_chunks_by_id(log_dir: &Path, ids: &[String]) -> Vec<AgentOut
 /// model/output files carry byte spans; legacy appended model files without
 /// spans fall back to the preview when the file size differs from the row's
 /// recorded content length.
-pub(crate) fn parse_session_attached_message(message: &str) -> Option<(String, String)> {
+pub fn parse_session_attached_message(message: &str) -> Option<(String, String)> {
     let rest = message.strip_prefix("Session attached: ")?;
     let (session_id, source) = rest.rsplit_once(" (")?;
     let session_id = session_id.trim();
@@ -318,8 +318,8 @@ pub fn session_log_entry_to_app_event(
     log_dir: &Path,
 ) -> Option<crate::event::AppEvent> {
     use crate::event::AppEvent;
-    use crate::provider::TokenUsage;
     use crate::types::{LogLevel, SessionCapabilities, SessionGoal};
+    use intendant_core::usage::TokenUsage;
 
     let event_type = entry.get("event").and_then(|v| v.as_str())?;
     let message = entry.get("message").and_then(|v| v.as_str()).unwrap_or("");

@@ -12,8 +12,8 @@
 //! each consumer.
 //!
 //! Re-exported at the original locations:
-//! [`crate::external_agent::ApprovalDecision`] and
-//! [`crate::peer::event::ApprovalDecision`] both point to this type,
+//! `external_agent::ApprovalDecision` and
+//! `peer::event::ApprovalDecision` both point to this type,
 //! so existing call sites continue to work unchanged.
 
 use serde::{Deserialize, Serialize};

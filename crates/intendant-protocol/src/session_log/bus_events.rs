@@ -80,7 +80,7 @@ impl SessionLog {
     }
 
     #[allow(clippy::too_many_arguments)] // established internal signature: the params are distinct dependencies, not a bundle
-    pub(crate) fn steer_event(
+    pub fn steer_event(
         &mut self,
         event: &str,
         level: &str,

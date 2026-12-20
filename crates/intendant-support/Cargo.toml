@@ -1,0 +1,29 @@
+[package]
+name = "intendant-support"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+intendant-core = { path = "../intendant-core" }
+intendant-platform = { path = "../intendant-platform" }
+intendant-access = { path = "../intendant-access" }
+intendant-storage = { path = "../intendant-storage" }
+base64 = "0.22"
+chrono = "0.4"
+futures-util = "0.3"
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream", "multipart"], default-features = false }
+ring = "0.17"
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = "1.0"
+tempfile = "3"
+tokio = { version = "1.0", features = ["full"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1.0", features = ["full", "test-util"] }

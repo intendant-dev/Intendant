@@ -190,7 +190,7 @@ fn now_unix() -> u64 {
 /// Extension → MIME for served file bytes. Shared with the agenda
 /// ref-content reader (`web_gateway::routes_agenda`) — one mapping, not
 /// two drifting ones.
-pub(crate) fn content_type_for_path(path: &Path) -> String {
+pub fn content_type_for_path(path: &Path) -> String {
     match path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -296,7 +296,7 @@ fn evict_job(path: &Path) {
 /// cutting a multi-gigabyte copy at exit would waste the whole spool.
 /// Idle entries are resumable disk state (the successor serves resume)
 /// and do not hold.
-pub(crate) fn any_transfer_appending() -> bool {
+pub fn any_transfer_appending() -> bool {
     let mut map = active_jobs().lock().unwrap_or_else(|e| e.into_inner());
     prune_active_jobs_locked(&mut map, now_unix());
     map.values().any(|entry| entry.appending)
@@ -395,12 +395,31 @@ fn required_job(scope: &StoreScope, id_or_token: &str) -> Result<TransferJob, Tr
         .ok_or_else(|| TransferStoreError::new(404, "transfer job not found"))
 }
 
+pub fn expand_dashboard_fs_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    let path = if trimmed.is_empty() || trimmed == "~" {
+        dirs::home_dir().ok_or_else(|| "could not resolve home directory".to_string())?
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        dirs::home_dir()
+            .ok_or_else(|| "could not resolve home directory".to_string())?
+            .join(rest)
+    } else {
+        PathBuf::from(trimmed)
+    };
+    if !path.is_absolute() {
+        return Err(format!(
+            "path must be absolute or start with ~/ (got {})",
+            trimmed
+        ));
+    }
+    Ok(path)
+}
+
 pub fn create_download_job(
     scope: &StoreScope,
     raw_path: &str,
 ) -> Result<TransferJob, TransferStoreError> {
-    let path = crate::web_gateway::expand_dashboard_fs_path(raw_path)
-        .map_err(|e| TransferStoreError::new(400, e))?;
+    let path = expand_dashboard_fs_path(raw_path).map_err(|e| TransferStoreError::new(400, e))?;
     create_download_job_from_path(
         scope,
         path,
@@ -564,8 +583,8 @@ fn resolve_upload_destination(
     original_name: &str,
     policy: TransferConflictPolicy,
 ) -> Result<(PathBuf, PathBuf), TransferStoreError> {
-    let requested = crate::web_gateway::expand_dashboard_fs_path(raw_destination)
-        .map_err(|e| TransferStoreError::new(400, e))?;
+    let requested =
+        expand_dashboard_fs_path(raw_destination).map_err(|e| TransferStoreError::new(400, e))?;
     let safe_name = crate::upload_store::sanitize_name(original_name);
     let target = if requested.is_dir() {
         requested.join(safe_name)

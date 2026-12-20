@@ -25,7 +25,7 @@ pub fn normalize_session_name(raw: &str) -> Result<String, String> {
 
 pub fn normalize_source(raw: &str) -> String {
     let raw = raw.trim();
-    if let Some(backend) = crate::external_agent::AgentBackend::from_str_loose(raw) {
+    if let Some(backend) = crate::dto::AgentBackend::from_str_loose(raw) {
         return backend.as_short_str().to_string();
     }
     let value = raw.to_lowercase();
@@ -56,7 +56,7 @@ pub fn rename_session(
 /// Overlay namespace and lookup priority shared by names and launch
 /// configuration. Antigravity has no native catalog row. Its overlays
 /// belong to the ACP thread even when displayed on an Intendant wrapper.
-pub(crate) fn session_overlay_target(session: &Value) -> Option<(String, [&'static str; 3])> {
+pub fn session_overlay_target(session: &Value) -> Option<(String, [&'static str; 3])> {
     let source = session.get("source")?.as_str()?;
     if source == "intendant" {
         return (session.get("backend_source")?.as_str()? == "agy").then(|| {
@@ -260,7 +260,7 @@ fn intendant_session_dir_from_home(home: &Path, session_id: &str) -> Option<Path
 /// Every resolver that accepts a path-form id must pair this with
 /// [`intendant_session_dir_from_slash_path`] so the path stays anchored
 /// to the logs root.
-pub(crate) fn session_id_looks_like_path(session_id: &str) -> bool {
+pub fn session_id_looks_like_path(session_id: &str) -> bool {
     Path::new(session_id).is_absolute()
         || session_id.contains('/')
         || session_id.contains(std::path::MAIN_SEPARATOR)
@@ -270,10 +270,7 @@ pub(crate) fn session_id_looks_like_path(session_id: &str) -> bool {
 /// both canonicalized, and the candidate must land inside
 /// `<home>/.intendant/logs` — symlinked homes still work, symlink and
 /// `..` escapes do not.
-pub(crate) fn intendant_session_dir_from_slash_path(
-    home: &Path,
-    session_id: &str,
-) -> Option<PathBuf> {
+pub fn intendant_session_dir_from_slash_path(home: &Path, session_id: &str) -> Option<PathBuf> {
     let candidate = PathBuf::from(session_id);
     if !candidate.is_dir() {
         return None;

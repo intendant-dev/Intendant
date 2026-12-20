@@ -2,8 +2,8 @@
 //! (MCP, control socket, web gateway, presence, dashboard control).
 
 use crate::autonomy::ActionCategory;
-use crate::provider::TokenUsage;
 use crate::types::{LogLevel, SessionCapabilities, SessionGoal};
+use intendant_core::usage::TokenUsage;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,7 +30,7 @@ pub fn next_agent_output_id() -> String {
     format!("ao-{millis:x}-{seq:x}")
 }
 
-pub(crate) fn next_approval_id() -> u64 {
+pub fn next_approval_id() -> u64 {
     let id = NEXT_APPROVAL_ID.fetch_add(1, Ordering::Relaxed);
     assert!(
         id <= MAX_SAFE_WIRE_ID,
@@ -46,7 +46,7 @@ pub(crate) fn next_approval_id() -> u64 {
 /// re-mint a persisted rail id for an unrelated approval. Values at or
 /// beyond the JavaScript-safe ceiling are ignored (a tampered log must
 /// not brick the allocator).
-pub(crate) fn ensure_approval_id_floor(persisted: u64) {
+pub fn ensure_approval_id_floor(persisted: u64) {
     if persisted >= MAX_SAFE_WIRE_ID {
         return;
     }
@@ -72,7 +72,7 @@ pub(crate) fn ensure_approval_id_floor(persisted: u64) {
 /// pending id. Injectable so bound/edge tests never churn the process-wide
 /// instance other tests read.
 #[derive(Default)]
-pub(crate) struct ApprovalResolutionMemory {
+pub struct ApprovalResolutionMemory {
     ids: Mutex<std::collections::VecDeque<u64>>,
 }
 
@@ -81,7 +81,7 @@ pub(crate) struct ApprovalResolutionMemory {
 const APPROVAL_RESOLUTION_MEMORY_CAP: usize = 128;
 
 impl ApprovalResolutionMemory {
-    pub(crate) fn record(&self, id: u64) {
+    pub fn record(&self, id: u64) {
         if let Ok(mut ids) = self.ids.lock() {
             if ids.contains(&id) {
                 return;
@@ -93,7 +93,7 @@ impl ApprovalResolutionMemory {
         }
     }
 
-    pub(crate) fn contains(&self, id: u64) -> bool {
+    pub fn contains(&self, id: u64) -> bool {
         self.ids
             .lock()
             .map(|ids| ids.contains(&id))
@@ -111,12 +111,12 @@ fn approval_resolution_memory() -> &'static ApprovalResolutionMemory {
 /// directly by daemon-scoped gate waiters *before* they drop the id from
 /// their pending set — closing the window where a concurrent supervisor
 /// check would find the id in neither the pending set nor this register.
-pub(crate) fn record_approval_resolved(id: u64) {
+pub fn record_approval_resolved(id: u64) {
     approval_resolution_memory().record(id);
 }
 
 /// Whether `id` is an approval-rail id this process already resolved.
-pub(crate) fn approval_recently_resolved(id: u64) -> bool {
+pub fn approval_recently_resolved(id: u64) -> bool {
     approval_resolution_memory().contains(id)
 }
 
@@ -600,7 +600,7 @@ pub enum AppEvent {
     ExternalFollowUpRequested {
         session_id: String,
         text: String,
-        attachments: crate::agent_loop::UserAttachments,
+        attachments: crate::dto::UserAttachments,
         follow_up_id: Option<String>,
     },
     SessionStarted {
@@ -723,7 +723,7 @@ pub enum AppEvent {
     /// sections and rides a clone-per-subscriber broadcast.
     SessionRecoveredFacts {
         session_id: Option<String>,
-        facts: Box<crate::session_vitals_restore::RecoveredSessionFacts>,
+        facts: Box<crate::dto::RecoveredSessionFacts>,
     },
     SessionAttached {
         session_id: String,
@@ -997,7 +997,7 @@ pub enum AppEvent {
     BrowserWorkspaceChanged {
         kind: String,
         #[allow(dead_code)]
-        workspace: Option<crate::browser_workspace::BrowserWorkspace>,
+        workspace: Option<crate::dto::BrowserWorkspace>,
         #[allow(dead_code)]
         workspace_id: Option<String>,
         #[allow(dead_code)]
@@ -1545,8 +1545,8 @@ pub enum AppEvent {
     /// client can advance its resume cursor (`max(cursor, seq + 1)`)
     /// instead of guessing (Track AS).
     AgendaChanged {
-        item: crate::agenda::AgendaItem,
-        counts: crate::agenda::AgendaCounts,
+        item: crate::dto::AgendaItem,
+        counts: crate::dto::AgendaCounts,
         seq: u64,
     },
 
@@ -1573,7 +1573,7 @@ pub enum AppEvent {
         /// The item as it stands after the op (carries the ask payload,
         /// the asking session in `provenance`, and the answer when
         /// `action` is `"answer"`).
-        item: crate::agenda::AgendaItem,
+        item: crate::dto::AgendaItem,
         /// `"answer"`, a rail dismissal verb (`"skip"`, `"deny"`,
         /// `"approve"`, `"approve_all"`), or an administrative close
         /// (`"complete"`, `"retire"`).
@@ -1592,7 +1592,7 @@ pub enum AppEvent {
     /// refetching. The view is quoted DATA for rendering (§6.5), never
     /// instructions.
     MemoryChanged {
-        claim: crate::memory::ClaimView,
+        claim: crate::dto::ClaimView,
     },
 
     /// 1 Hz heartbeat from [`spawn_tick_timer`]. Only the stdio MCP event
@@ -2663,7 +2663,7 @@ pub enum ControlMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resume_id: Option<String>,
         /// The chosen fork point.
-        anchor: crate::session_fork::ForkAnchorSpec,
+        anchor: crate::dto::ForkAnchorSpec,
         /// Optional display name for the child session.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
@@ -2881,14 +2881,14 @@ pub enum ControlMsg {
     /// the peer emits answers/ICE back as OutboundEvent::PeerFileTransferSignal.
     PeerFileTransferSignal {
         session_id: String,
-        signal: crate::peer::WebRtcSignal,
+        signal: crate::dto::WebRtcSignal,
     },
     /// One leg of a direct browser-to-peer dashboard-control WebRTC signaling
     /// exchange. The primary daemon forwards browser offers/ICE to the peer;
     /// the peer emits answers/ICE back as OutboundEvent::PeerDashboardControlSignal.
     PeerDashboardControlSignal {
         session_id: String,
-        signal: crate::peer::WebRtcSignal,
+        signal: crate::dto::WebRtcSignal,
     },
     /// An authenticated peer's certificate observation for this daemon's
     /// hosted fleet name. The gateway consumes this at the peer transport
@@ -3045,7 +3045,7 @@ pub enum ControlMsg {
     WebRtcSignal {
         display_id: u32,
         session_id: String,
-        signal: crate::peer::WebRtcSignal,
+        signal: crate::dto::WebRtcSignal,
     },
 }
 
@@ -3067,7 +3067,7 @@ impl ControlMsg {
     ///
     /// When adding a session-creating variant, classify it here — a new
     /// creator left on the wildcard arm silently leaks past drain.
-    pub(crate) fn creates_session(&self) -> bool {
+    pub fn creates_session(&self) -> bool {
         matches!(
             self,
             ControlMsg::CreateSession { .. }
@@ -3090,7 +3090,7 @@ impl ControlMsg {
     /// session is a hostility the bound does not need. The capacity
     /// matrix test walks the pair of classifiers; a creator classified
     /// here must also be in `creates_session`.
-    pub(crate) fn creates_additional_session(&self) -> bool {
+    pub fn creates_additional_session(&self) -> bool {
         matches!(
             self,
             ControlMsg::CreateSession { .. }
@@ -3124,8 +3124,8 @@ pub type SessionLogLaneItem = (AppEvent, Instant);
 
 #[derive(Clone)]
 pub struct EventBus {
-    pub(crate) macos_monitors: Arc<crate::macos_monitor::Broker>,
-    pub(crate) task_browsers: Arc<crate::browser_workspace::task_access::Registry>,
+    pub macos_monitors: Arc<crate::macos_monitor::Broker>,
+    task_browsers_slot: Arc<std::sync::OnceLock<Arc<dyn std::any::Any + Send + Sync>>>,
     tx: tokio::sync::broadcast::Sender<AppEvent>,
     session_log_sinks: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<SessionLogLaneItem>>>>,
     intent_sinks: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<AppEvent>>>>,
@@ -3133,12 +3133,18 @@ pub struct EventBus {
     virtual_display_destroy_waiters: VirtualDisplayDestroyWaiters,
 }
 
+impl Default for EventBus {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl EventBus {
     pub fn new() -> Self {
         let (tx, _) = tokio::sync::broadcast::channel(4096);
         Self {
             macos_monitors: Arc::new(crate::macos_monitor::Broker::default()),
-            task_browsers: Arc::new(crate::browser_workspace::task_access::Registry::default()),
+            task_browsers_slot: Arc::new(std::sync::OnceLock::new()),
             tx,
             session_log_sinks: Arc::new(Mutex::new(Vec::new())),
             intent_sinks: Arc::new(Mutex::new(Vec::new())),
@@ -3147,7 +3153,13 @@ impl EventBus {
         }
     }
 
-    pub(crate) fn cu_action_observer(
+    pub fn task_browsers_or_init<T: 'static + Send + Sync>(&self, init: impl FnOnce() -> T) -> &T {
+        let any = self.task_browsers_slot.get_or_init(|| Arc::new(init()));
+        any.downcast_ref::<T>()
+            .expect("EventBus task_browsers type mismatch")
+    }
+
+    pub fn cu_action_observer(
         &self,
         session_id: Option<String>,
     ) -> crate::computer_use::CuActionObserver {
@@ -4558,12 +4570,12 @@ pub fn spawn_session_log_writer(
 
 /// A writer-lane stage (enqueue→consume or consume→durable) longer than this
 /// is reported as pathological.
-pub(crate) const WRITER_LANE_SLOW_THRESHOLD: Duration = Duration::from_secs(5);
+pub const WRITER_LANE_SLOW_THRESHOLD: Duration = Duration::from_secs(5);
 
 /// Minimum spacing between SLOW reports from one writer task, so a clearing
 /// stall (a backlog of delayed items all draining at once) cannot storm the
 /// daemon log.
-pub(crate) const WRITER_LANE_WARN_INTERVAL: Duration = Duration::from_secs(10);
+pub const WRITER_LANE_WARN_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Report a pathologically slow durable-writer event on stderr.
 ///
@@ -4582,7 +4594,7 @@ pub(crate) const WRITER_LANE_WARN_INTERVAL: Duration = Duration::from_secs(10);
 /// [`WRITER_LANE_SLOW_THRESHOLD`], so the happy path stays silent. The line
 /// lands on stderr, which the daemon-log tees already capture in tests and CI
 /// dumps. Returns whether a line was emitted (observable for tests).
-pub(crate) fn warn_writer_lane_slow(
+pub fn warn_writer_lane_slow(
     task: &str,
     event_kind: impl FnOnce() -> String,
     enqueue_to_consume: Duration,
@@ -4614,7 +4626,7 @@ pub(crate) fn warn_writer_lane_slow(
 /// `StatusChanged`, …): the token before the first space, brace, or paren.
 /// Diagnostics-only — evaluated on the rate-limited pathological path, never
 /// per event.
-pub(crate) fn debug_variant_name(value: &impl std::fmt::Debug) -> String {
+pub fn debug_variant_name(value: &impl std::fmt::Debug) -> String {
     let rendered = format!("{value:?}");
     rendered
         .split([' ', '{', '('])

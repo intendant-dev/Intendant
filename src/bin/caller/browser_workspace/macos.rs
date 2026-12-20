@@ -483,8 +483,10 @@ async fn bind_and_place(
     if let (
         Some(task),
         crate::macos_monitor::Value::Window(crate::macos_monitor::WindowValue::Placed(result)),
-    ) = (authority.task_as::<super::task_access::Permit>(), &receipt.value)
-    {
+    ) = (
+        authority.task_as::<super::task_access::Permit>(),
+        &receipt.value,
+    ) {
         task.record_placement(result)
             .map_err(BrowserWorkspaceError::Launch)?;
     }

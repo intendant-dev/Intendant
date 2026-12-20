@@ -153,47 +153,7 @@ impl Default for ForkPointQuery {
     }
 }
 
-/// The wire form of a chosen fork point, carried by
-/// `ControlMsg::ForkSessionAtAnchor`. Field usage mirrors `ForkPoint`:
-/// Codex anchors use `item_id`/`position` or `turn`, Kimi uses `turn`,
-/// native uses `seq`, and Claude Code uses `message_uuid`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ForkAnchorSpec {
-    /// Fork-point kind from the catalog (`turn-boundary`, `item-anchor`,
-    /// `round`, `head`, `message`, `branch-tip`).
-    pub kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turn: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub item_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub position: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seq: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message_uuid: Option<String>,
-}
-
-impl ForkAnchorSpec {
-    /// One-line summary for result events and logs.
-    pub(crate) fn summary(&self) -> String {
-        let mut parts = vec![self.kind.clone()];
-        if let Some(turn) = self.turn {
-            parts.push(format!("turn {turn}"));
-        }
-        if let Some(seq) = self.seq {
-            parts.push(format!("seq {seq}"));
-        }
-        if let Some(item_id) = &self.item_id {
-            let position = self.position.as_deref().unwrap_or("after");
-            parts.push(format!("{position} {item_id}"));
-        }
-        if let Some(uuid) = &self.message_uuid {
-            parts.push(format!("through {uuid}"));
-        }
-        parts.join(", ")
-    }
-}
+pub use intendant_protocol::dto::ForkAnchorSpec;
 
 /// First ~140 chars of `text`, whitespace collapsed to single spaces —
 /// the one-line preview shown next to a fork point.

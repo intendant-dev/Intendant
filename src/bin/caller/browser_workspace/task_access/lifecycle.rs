@@ -107,7 +107,7 @@ pub(crate) async fn execute(
     if let Err(error) = request.validate() {
         return failure(&error);
     }
-    let registry = &bus.task_browsers;
+    let registry = bus.task_browsers_or_init(Registry::default);
     let (key, probe) = match registry
         .identity(&actor, epoch.as_deref(), request.input())
         .await
@@ -710,7 +710,9 @@ async fn cleanup(entry: &Arc<Allocation>, bus: &EventBus) -> Result<(), String> 
             return Err("task monitor cleanup could not be confirmed".into());
         }
     }
-    bus.task_browsers.forget(entry).await;
+    bus.task_browsers_or_init(Registry::default)
+        .forget(entry)
+        .await;
     Ok(())
 }
 

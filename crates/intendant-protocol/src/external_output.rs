@@ -2,20 +2,20 @@
 //! truncation limits, large-source detection, command previews, and
 //! repeated-failure log suppression.
 
-pub(crate) const EXTERNAL_TOOL_OUTPUT_ACTIVITY_INLINE_LIMIT: usize = 4 * 1024;
-pub(crate) const EXTERNAL_TOOL_OUTPUT_ACTIVITY_HEAD_LIMIT: usize = 2 * 1024;
-pub(crate) const EXTERNAL_TOOL_OUTPUT_ACTIVITY_TAIL_LIMIT: usize = 2 * 1024;
-pub(crate) const EXTERNAL_TOOL_OUTPUT_ACTIVITY_TOTAL_LIMIT: usize = 24 * 1024;
-pub(crate) const EXTERNAL_TOOL_SOURCE_OUTPUT_ACTIVITY_HEAD_LIMIT: usize = 1024;
-pub(crate) const EXTERNAL_TOOL_SOURCE_OUTPUT_ACTIVITY_TAIL_LIMIT: usize = 1024;
-pub(crate) const EXTERNAL_TOOL_SOURCE_OUTPUT_ACTIVITY_TOTAL_LIMIT: usize = 4 * 1024;
-pub(crate) const EXTERNAL_TOOL_SOURCE_OUTPUT_DETECTION_MIN_BYTES: usize = 2 * 1024;
-pub(crate) const EXTERNAL_TOOL_SOURCE_OUTPUT_DETECTION_LINE_LIMIT: usize = 200;
-pub(crate) const EXTERNAL_TOOL_PREVIEW_ACTIVITY_LIMIT: usize = 512;
-pub(crate) const EXTERNAL_TOOL_FAILURE_REPEAT_LIMIT: usize = 2;
+pub const EXTERNAL_TOOL_OUTPUT_ACTIVITY_INLINE_LIMIT: usize = 4 * 1024;
+pub const EXTERNAL_TOOL_OUTPUT_ACTIVITY_HEAD_LIMIT: usize = 2 * 1024;
+pub const EXTERNAL_TOOL_OUTPUT_ACTIVITY_TAIL_LIMIT: usize = 2 * 1024;
+pub const EXTERNAL_TOOL_OUTPUT_ACTIVITY_TOTAL_LIMIT: usize = 24 * 1024;
+pub const EXTERNAL_TOOL_SOURCE_OUTPUT_ACTIVITY_HEAD_LIMIT: usize = 1024;
+pub const EXTERNAL_TOOL_SOURCE_OUTPUT_ACTIVITY_TAIL_LIMIT: usize = 1024;
+pub const EXTERNAL_TOOL_SOURCE_OUTPUT_ACTIVITY_TOTAL_LIMIT: usize = 4 * 1024;
+pub const EXTERNAL_TOOL_SOURCE_OUTPUT_DETECTION_MIN_BYTES: usize = 2 * 1024;
+pub const EXTERNAL_TOOL_SOURCE_OUTPUT_DETECTION_LINE_LIMIT: usize = 200;
+pub const EXTERNAL_TOOL_PREVIEW_ACTIVITY_LIMIT: usize = 512;
+pub const EXTERNAL_TOOL_FAILURE_REPEAT_LIMIT: usize = 2;
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ExternalToolOutputLimiter {
+pub struct ExternalToolOutputLimiter {
     items: std::collections::HashMap<String, ExternalToolOutputState>,
     total_emitted_bytes: usize,
     total_truncated: bool,
@@ -24,7 +24,7 @@ pub(crate) struct ExternalToolOutputLimiter {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ExternalToolOutputState {
+pub struct ExternalToolOutputState {
     seen_bytes: usize,
     emitted_head_bytes: usize,
     tail: String,
@@ -35,7 +35,7 @@ pub(crate) struct ExternalToolOutputState {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ExternalToolSourceSignals {
+pub struct ExternalToolSourceSignals {
     observed_lines: usize,
     non_empty_lines: usize,
     code_like_lines: usize,
@@ -46,12 +46,12 @@ pub(crate) struct ExternalToolSourceSignals {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ExternalToolFailureLogLimiter {
+pub struct ExternalToolFailureLogLimiter {
     counts: std::collections::HashMap<String, usize>,
 }
 
 impl ExternalToolOutputLimiter {
-    pub(crate) fn filter(&mut self, item_id: &str, text: String) -> Option<String> {
+    pub fn filter(&mut self, item_id: &str, text: String) -> Option<String> {
         if text.is_empty() {
             return None;
         }
@@ -123,7 +123,7 @@ impl ExternalToolOutputLimiter {
         emit.and_then(|out| self.emit_with_caps(out, item_source_like))
     }
 
-    pub(crate) fn complete(&mut self, item_id: &str) -> Option<String> {
+    pub fn complete(&mut self, item_id: &str) -> Option<String> {
         let key = if item_id.is_empty() {
             "<unknown>"
         } else {
@@ -149,7 +149,7 @@ impl ExternalToolOutputLimiter {
         self.emit_with_caps(out, state.source_like)
     }
 
-    pub(crate) fn emit_with_caps(&mut self, text: String, source_like: bool) -> Option<String> {
+    pub fn emit_with_caps(&mut self, text: String, source_like: bool) -> Option<String> {
         if source_like {
             self.emit_with_source_cap(text)
                 .and_then(|out| self.emit_with_total_cap(out))
@@ -158,7 +158,7 @@ impl ExternalToolOutputLimiter {
         }
     }
 
-    pub(crate) fn charge_prior_source_output(&mut self, bytes: usize) {
+    pub fn charge_prior_source_output(&mut self, bytes: usize) {
         if bytes == 0
             || self.source_emitted_bytes >= EXTERNAL_TOOL_SOURCE_OUTPUT_ACTIVITY_TOTAL_LIMIT
         {
@@ -170,7 +170,7 @@ impl ExternalToolOutputLimiter {
             .min(EXTERNAL_TOOL_SOURCE_OUTPUT_ACTIVITY_TOTAL_LIMIT);
     }
 
-    pub(crate) fn emit_with_source_cap(&mut self, text: String) -> Option<String> {
+    pub fn emit_with_source_cap(&mut self, text: String) -> Option<String> {
         if text.is_empty() {
             return None;
         }
@@ -197,7 +197,7 @@ impl ExternalToolOutputLimiter {
         Some(out)
     }
 
-    pub(crate) fn emit_with_total_cap(&mut self, text: String) -> Option<String> {
+    pub fn emit_with_total_cap(&mut self, text: String) -> Option<String> {
         if text.is_empty() {
             return None;
         }
@@ -225,7 +225,7 @@ impl ExternalToolOutputLimiter {
 }
 
 impl ExternalToolOutputState {
-    pub(crate) fn push_tail(&mut self, text: &str) {
+    pub fn push_tail(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
@@ -245,7 +245,7 @@ impl ExternalToolOutputState {
 }
 
 impl ExternalToolSourceSignals {
-    pub(crate) fn observe(&mut self, text: &str) {
+    pub fn observe(&mut self, text: &str) {
         if text.is_empty()
             || self.observed_lines >= EXTERNAL_TOOL_SOURCE_OUTPUT_DETECTION_LINE_LIMIT
         {
@@ -284,7 +284,7 @@ impl ExternalToolSourceSignals {
         }
     }
 
-    pub(crate) fn looks_like_large_source(&self, seen_bytes: usize) -> bool {
+    pub fn looks_like_large_source(&self, seen_bytes: usize) -> bool {
         if seen_bytes <= EXTERNAL_TOOL_SOURCE_OUTPUT_DETECTION_MIN_BYTES
             || self.non_empty_lines < 24
         {
@@ -305,7 +305,7 @@ impl ExternalToolSourceSignals {
 }
 
 impl ExternalToolFailureLogLimiter {
-    pub(crate) fn filter(&mut self, content: String) -> Option<String> {
+    pub fn filter(&mut self, content: String) -> Option<String> {
         if content.trim().is_empty() {
             return None;
         }
@@ -322,13 +322,13 @@ impl ExternalToolFailureLogLimiter {
     }
 }
 
-pub(crate) fn external_tool_output_omission_start_notice(shown_head_bytes: usize) -> String {
+pub fn external_tool_output_omission_start_notice(shown_head_bytes: usize) -> String {
     format!(
         "\n\n[Intendant is omitting additional external tool output; shown first {shown_head_bytes} bytes, final tail will be shown when the tool completes]\n",
     )
 }
 
-pub(crate) fn external_tool_output_omission_tail_notice(
+pub fn external_tool_output_omission_tail_notice(
     total_bytes: usize,
     head_bytes: usize,
     tail_bytes: usize,
@@ -339,14 +339,14 @@ pub(crate) fn external_tool_output_omission_tail_notice(
     )
 }
 
-pub(crate) fn external_tool_output_total_truncation_notice() -> String {
+pub fn external_tool_output_total_truncation_notice() -> String {
     format!(
         "\n\n[Intendant omitted additional external tool output after the {} KiB per-turn transcript cap]\n",
         EXTERNAL_TOOL_OUTPUT_ACTIVITY_TOTAL_LIMIT / 1024
     )
 }
 
-pub(crate) fn external_tool_source_output_total_truncation_notice() -> String {
+pub fn external_tool_source_output_total_truncation_notice() -> String {
     format!(
         "\n\n[Intendant omitted additional large source-like external tool output after the {} KiB per-turn source-output cap]\n",
         EXTERNAL_TOOL_SOURCE_OUTPUT_ACTIVITY_TOTAL_LIMIT / 1024
@@ -354,20 +354,20 @@ pub(crate) fn external_tool_source_output_total_truncation_notice() -> String {
 }
 
 #[allow(dead_code)]
-pub(crate) fn external_tool_output_looks_like_large_source(text: &str) -> bool {
+pub fn external_tool_output_looks_like_large_source(text: &str) -> bool {
     let mut signals = ExternalToolSourceSignals::default();
     signals.observe(text);
     signals.looks_like_large_source(text.len())
 }
 
-pub(crate) fn external_tool_output_strip_source_line_prefix(line: &str) -> &str {
+pub fn external_tool_output_strip_source_line_prefix(line: &str) -> &str {
     let Some(rest) = external_tool_output_strip_numeric_line_prefix(line) else {
         return external_tool_output_strip_path_line_prefix(line).unwrap_or(line);
     };
     rest
 }
 
-pub(crate) fn external_tool_output_strip_path_line_prefix(line: &str) -> Option<&str> {
+pub fn external_tool_output_strip_path_line_prefix(line: &str) -> Option<&str> {
     let colon = line.find(':')?;
     let prefix = &line[..colon];
     if !(prefix.contains('/') || prefix.contains('.') || prefix.contains('\\')) {
@@ -377,7 +377,7 @@ pub(crate) fn external_tool_output_strip_path_line_prefix(line: &str) -> Option<
     external_tool_output_strip_numeric_line_prefix(rest)
 }
 
-pub(crate) fn external_tool_output_strip_numeric_line_prefix(line: &str) -> Option<&str> {
+pub fn external_tool_output_strip_numeric_line_prefix(line: &str) -> Option<&str> {
     let digit_count = line.bytes().take_while(u8::is_ascii_digit).count();
     if digit_count == 0 || digit_count > 8 || digit_count >= line.len() {
         return None;
@@ -389,7 +389,7 @@ pub(crate) fn external_tool_output_strip_numeric_line_prefix(line: &str) -> Opti
     Some(line[digit_count + 1..].trim_start())
 }
 
-pub(crate) fn external_tool_source_line_has_code_token(line: &str) -> bool {
+pub fn external_tool_source_line_has_code_token(line: &str) -> bool {
     const TOKENS: &[&str] = &[
         "fn ",
         "impl ",
@@ -421,7 +421,7 @@ pub(crate) fn external_tool_source_line_has_code_token(line: &str) -> bool {
     TOKENS.iter().any(|token| line.contains(token))
 }
 
-pub(crate) fn external_tool_source_line_has_markup_token(line: &str) -> bool {
+pub fn external_tool_source_line_has_markup_token(line: &str) -> bool {
     let trimmed = line.trim_start();
     if trimmed.starts_with('<') && trimmed.contains('>') {
         return true;
@@ -436,7 +436,7 @@ pub(crate) fn external_tool_source_line_has_markup_token(line: &str) -> bool {
         || trimmed.contains(" id=")
 }
 
-pub(crate) fn external_tool_source_line_has_style_token(line: &str) -> bool {
+pub fn external_tool_source_line_has_style_token(line: &str) -> bool {
     let trimmed = line.trim_start();
     (trimmed.contains(':') && trimmed.ends_with(';'))
         || (trimmed.ends_with('{')
@@ -449,7 +449,7 @@ pub(crate) fn external_tool_source_line_has_style_token(line: &str) -> bool {
                 || trimmed.contains(" {")))
 }
 
-pub(crate) fn external_tool_source_line_has_structural_token(line: &str) -> bool {
+pub fn external_tool_source_line_has_structural_token(line: &str) -> bool {
     line.contains('{')
         || line.contains('}')
         || line.ends_with(';')
@@ -458,7 +458,7 @@ pub(crate) fn external_tool_source_line_has_structural_token(line: &str) -> bool
         || (line.contains('<') && line.contains('>'))
 }
 
-pub(crate) fn char_boundary_at_or_before(text: &str, max_bytes: usize) -> usize {
+pub fn char_boundary_at_or_before(text: &str, max_bytes: usize) -> usize {
     if max_bytes >= text.len() {
         return text.len();
     }
@@ -469,7 +469,7 @@ pub(crate) fn char_boundary_at_or_before(text: &str, max_bytes: usize) -> usize 
     idx
 }
 
-pub(crate) fn char_boundary_at_or_after(text: &str, min_bytes: usize) -> usize {
+pub fn char_boundary_at_or_after(text: &str, min_bytes: usize) -> usize {
     if min_bytes >= text.len() {
         return text.len();
     }
@@ -480,7 +480,7 @@ pub(crate) fn char_boundary_at_or_after(text: &str, min_bytes: usize) -> usize {
     idx
 }
 
-pub(crate) fn summarize_external_activity_text(text: &str, max_bytes: usize) -> String {
+pub fn summarize_external_activity_text(text: &str, max_bytes: usize) -> String {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -511,7 +511,7 @@ pub(crate) fn summarize_external_activity_text(text: &str, max_bytes: usize) -> 
     summary
 }
 
-pub(crate) fn external_tool_preview_text(tool_name: &str, preview: &str) -> Option<String> {
+pub fn external_tool_preview_text(tool_name: &str, preview: &str) -> Option<String> {
     let tool_name = tool_name.trim();
     let preview = summarize_external_activity_text(preview, EXTERNAL_TOOL_PREVIEW_ACTIVITY_LIMIT);
     match (tool_name.is_empty(), preview.is_empty()) {
@@ -522,7 +522,7 @@ pub(crate) fn external_tool_preview_text(tool_name: &str, preview: &str) -> Opti
     }
 }
 
-pub(crate) fn external_agent_log_source(agent_source: Option<&str>) -> String {
+pub fn external_agent_log_source(agent_source: Option<&str>) -> String {
     agent_source
         .filter(|source| !source.trim().is_empty())
         .unwrap_or("worker")
@@ -532,7 +532,7 @@ pub(crate) fn external_agent_log_source(agent_source: Option<&str>) -> String {
 /// One-line human preview of a structured question set, used for turn-status
 /// badges and log lines: the first question with its option labels, plus a
 /// count of any remaining questions.
-pub(crate) fn user_question_preview(questions: &[crate::types::UserQuestion]) -> String {
+pub fn user_question_preview(questions: &[crate::types::UserQuestion]) -> String {
     let Some(first) = questions.first() else {
         return "Question".to_string();
     };
@@ -551,7 +551,7 @@ pub(crate) fn user_question_preview(questions: &[crate::types::UserQuestion]) ->
 /// bare approve verbs): every question gets the same note so the model
 /// proceeds instead of blocking — mirroring Claude Code's own
 /// away-from-keyboard fallback text.
-pub(crate) fn unanswered_question_answers(
+pub fn unanswered_question_answers(
     questions: &[crate::types::UserQuestion],
     note: &str,
 ) -> std::collections::HashMap<String, String> {
@@ -561,7 +561,7 @@ pub(crate) fn unanswered_question_answers(
         .collect()
 }
 
-pub(crate) fn external_tool_failure_content(
+pub fn external_tool_failure_content(
     item_id: &str,
     message: &str,
     tool_preview: Option<&str>,
@@ -598,7 +598,7 @@ pub(crate) fn external_tool_failure_content(
     content
 }
 
-pub(crate) fn external_tool_failure_repeat_key(content: &str) -> String {
+pub fn external_tool_failure_repeat_key(content: &str) -> String {
     let mut lines = content.lines();
     let first = normalize_external_tool_failure_first_line(lines.next().unwrap_or_default());
     let detail = lines
@@ -611,7 +611,7 @@ pub(crate) fn external_tool_failure_repeat_key(content: &str) -> String {
     format!("{first}\n{detail}")
 }
 
-pub(crate) fn normalize_external_tool_failure_first_line(line: &str) -> String {
+pub fn normalize_external_tool_failure_first_line(line: &str) -> String {
     let line = line.trim();
     for prefix in ["Command failed", "Tool failed"] {
         let Some(rest) = line.strip_prefix(prefix) else {
@@ -628,7 +628,7 @@ pub(crate) fn normalize_external_tool_failure_first_line(line: &str) -> String {
     line.to_string()
 }
 
-pub(crate) fn external_tool_failure_repeat_notice(content: &str) -> String {
+pub fn external_tool_failure_repeat_notice(content: &str) -> String {
     let summary = external_tool_failure_repeat_key(content)
         .lines()
         .filter(|line| !line.trim().is_empty())

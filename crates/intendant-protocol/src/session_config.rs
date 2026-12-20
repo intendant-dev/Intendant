@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::external_agent::AgentBackend;
+use crate::dto::AgentBackend;
 use crate::project::Project;
 
 pub const SESSION_AGENT_CONFIG_FILE: &str = "session_agent_config.json";
@@ -1301,7 +1301,7 @@ fn external_overlays_for_source(home: &Path, source: &str) -> HashMap<String, Se
 }
 
 #[cfg(test)]
-pub(crate) fn lookup_external_overlay(
+pub fn lookup_external_overlay(
     home: &Path,
     source: &str,
     session_id: &str,

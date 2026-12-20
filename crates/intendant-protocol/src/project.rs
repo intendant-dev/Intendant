@@ -974,9 +974,9 @@ pub struct ProjectConfig {
     #[allow(dead_code)]
     pub sandbox: SandboxProjectConfig,
     #[serde(default)]
-    pub presence: crate::presence::PresenceConfig,
+    pub presence: crate::dto::PresenceConfig,
     #[serde(default)]
-    pub transcription: crate::transcription::TranscriptionConfig,
+    pub transcription: crate::dto::TranscriptionConfig,
     #[serde(default)]
     pub recording: RecordingConfig,
     #[serde(default)]
@@ -1015,7 +1015,7 @@ pub struct ProjectConfig {
     ///
     /// Each `[[peer]]` section in `intendant.toml` becomes one
     /// [`PeerConfig`] entry; the daemon hydrates them into the
-    /// [`crate::peer::PeerRegistry`] after the web gateway comes up,
+    /// `peer::PeerRegistry` after the web gateway comes up,
     /// so the dashboard shows them as known peers from first load
     /// without the user having to add each one through the UI.
     /// Peers added via the dashboard at runtime live only in the
@@ -1340,7 +1340,7 @@ fn write_owner_only(path: &Path, contents: &str) -> std::io::Result<()> {
 /// Which store a Connect config round-trips through — resolved once from
 /// the daemon's project root so every surface (HTTP route, dashboard
 /// tunnel, boot) agrees on where the config lives.
-pub(crate) enum ConnectConfigStore {
+pub enum ConnectConfigStore {
     /// Rooted daemon: `[connect]` in the project's `intendant.toml`.
     Project(PathBuf),
     /// Projectless daemon: the daemon-scoped `connect.toml` (path is
@@ -1350,14 +1350,14 @@ pub(crate) enum ConnectConfigStore {
 }
 
 impl ConnectConfigStore {
-    pub(crate) fn for_project_root(project_root: Option<&Path>) -> Self {
+    pub fn for_project_root(project_root: Option<&Path>) -> Self {
         match project_root {
             Some(root) => Self::Project(root.to_path_buf()),
             None => Self::DaemonFile(daemon_connect_config_path()),
         }
     }
 
-    pub(crate) fn load(&self) -> Result<ConnectConfig, String> {
+    pub fn load(&self) -> Result<ConnectConfig, String> {
         match self {
             Self::Project(root) => Ok(Project::from_root(root.clone())
                 .map_err(|e| format!("load project config: {e}"))?
@@ -1367,7 +1367,7 @@ impl ConnectConfigStore {
         }
     }
 
-    pub(crate) fn save(&self, config: &ConnectConfig) -> Result<(), String> {
+    pub fn save(&self, config: &ConnectConfig) -> Result<(), String> {
         match self {
             Self::Project(root) => {
                 let mut project = Project::from_root(root.clone())
@@ -1621,7 +1621,7 @@ pub struct ServerMutualTlsConfig {
 ///
 /// What this configures: what *peers* must present when connecting
 /// to *this* daemon. The advertised counterpart is
-/// [`crate::peer::AgentCard.auth`], which tells connecting peers what
+/// `peer::AgentCard.auth`, which tells connecting peers what
 /// to send. The two are normally kept consistent by the operator — if
 /// `[server.auth] bearer_token` is set, the daemon's Agent Card should
 /// advertise `application: Some(Bearer)` so peers know to send it.
@@ -1714,7 +1714,7 @@ impl Default for ServerAuthConfig {
 /// - **`transport = "openclaw-ws"`:** `url` (the gateway's WebSocket
 ///   endpoint, default port 18789) is the only required field — an
 ///   OpenClaw Gateway serves no Agent Card, so the daemon synthesizes
-///   one locally with a single [`crate::peer::TransportSpec::OpenClawWs`]
+///   one locally with a single `peer::TransportSpec::OpenClawWs`
 ///   entry (`role` defaults to `operator`). Bootstrap auth for the
 ///   pairing handshake comes from `bearer_token_env` /
 ///   `bearer_token_file` — never inline plaintext.
@@ -1917,7 +1917,7 @@ pub struct PeerConfig {
     /// independently operated from another network; `same_lan` is always a
     /// weak witness.
     #[serde(default)]
-    pub certificate_witness_vantage: crate::peer::PeerWitnessVantage,
+    pub certificate_witness_vantage: crate::dto::PeerWitnessVantage,
 }
 
 /// Recording configuration in intendant.toml.

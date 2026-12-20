@@ -28,7 +28,7 @@ use std::sync::{Mutex, OnceLock};
 
 /// Lifecycle state of one recorded task, from the backend's own signals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BackgroundTaskStatus {
+pub enum BackgroundTaskStatus {
     /// Armed by `task_started`; no notification yet.
     Running,
     Completed,
@@ -45,7 +45,7 @@ pub(crate) enum BackgroundTaskStatus {
 }
 
 impl BackgroundTaskStatus {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             BackgroundTaskStatus::Running => "running",
             BackgroundTaskStatus::Completed => "completed",
@@ -59,7 +59,7 @@ impl BackgroundTaskStatus {
     /// terminal record state. Unknown words read as completed — the
     /// notification is authoritative that the task ENDED, and inventing
     /// a status vocabulary beyond the probed one would be guessing.
-    pub(crate) fn from_wire_terminal(status: &str) -> Self {
+    pub fn from_wire_terminal(status: &str) -> Self {
         match status {
             "failed" | "error" | "errored" => BackgroundTaskStatus::Failed,
             "stopped" | "killed" | "cancelled" | "interrupted" => BackgroundTaskStatus::Stopped,
@@ -73,35 +73,35 @@ impl BackgroundTaskStatus {
 /// native task-output preview for Kimi. No backend statement means no peek
 /// affordance; paths and loopback credentials never cross this boundary.
 #[derive(Debug, Clone)]
-pub(crate) struct BackgroundTaskRecord {
+pub struct BackgroundTaskRecord {
     /// Canonical external-agent source (`claude-code`, `kimi`).
-    pub(crate) source: String,
+    pub source: String,
     /// Backend task id (`task_started.task_id`) — the public handle the
     /// routes use.
-    pub(crate) task_id: String,
+    pub task_id: String,
     /// The launching tool_use id — the adapter's correlation key.
-    pub(crate) tool_use_id: String,
+    pub tool_use_id: String,
     /// Short human description (the model's `description` input or the
     /// command head, as the adapter derived it).
-    pub(crate) description: String,
-    pub(crate) started_at_epoch: u64,
-    pub(crate) ended_at_epoch: Option<u64>,
-    pub(crate) status: BackgroundTaskStatus,
-    pub(crate) output_file: Option<PathBuf>,
+    pub description: String,
+    pub started_at_epoch: u64,
+    pub ended_at_epoch: Option<u64>,
+    pub status: BackgroundTaskStatus,
+    pub output_file: Option<PathBuf>,
     /// Backend-returned output tail. This is intentionally data-only: the
     /// registry never retains a Kimi loopback client or bearer token.
-    pub(crate) inline_output: Option<Vec<u8>>,
+    pub inline_output: Option<Vec<u8>>,
     /// Authoritative total byte count when the backend reports one.
-    pub(crate) output_size_bytes: Option<u64>,
+    pub output_size_bytes: Option<u64>,
     /// The named restart that killed the task, present exactly when
     /// `status` is [`BackgroundTaskStatus::DiedWithRestart`] (e.g. "the
     /// credential-reload restart", "the daemon restart").
-    pub(crate) died_cause: Option<String>,
+    pub died_cause: Option<String>,
 }
 
 /// Hard ceiling for one retained inline output preview. It matches the
 /// dashboard route's maximum response tail and bounds global registry memory.
-pub(crate) const INLINE_OUTPUT_RETAINED_BYTES: usize = 256 * 1024;
+pub const INLINE_OUTPUT_RETAINED_BYTES: usize = 256 * 1024;
 
 /// Retained finished records per session — enough for "what just ran",
 /// bounded so a long chatty session can't grow the registry unbounded.
@@ -121,14 +121,20 @@ struct SessionTasks {
 
 /// The task store proper. All mutation and lookup semantics live here;
 /// the module's free functions apply them to the process global.
-pub(crate) struct Registry {
+pub struct Registry {
     sessions: HashMap<String, SessionTasks>,
     /// Monotonic counter backing `SessionTasks::touched`.
     clock: u64,
 }
 
+impl Default for Registry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Registry {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             sessions: HashMap::new(),
             clock: 0,
@@ -177,7 +183,7 @@ impl Registry {
     /// A `task_started` for a main-thread background command: register
     /// it running. Re-announcing an id already registered running is a
     /// no-op (arming is idempotent, mirroring the adapter's armed set).
-    pub(crate) fn record_started(
+    pub fn record_started(
         &mut self,
         session_id: &str,
         task_id: &str,
@@ -197,7 +203,7 @@ impl Registry {
 
     /// Backend-qualified form of [`Self::record_started`]. New adapters use
     /// this so shared read surfaces can report and route the task honestly.
-    pub(crate) fn record_started_for_source(
+    pub fn record_started_for_source(
         &mut self,
         session_id: &str,
         source: &str,
@@ -238,7 +244,7 @@ impl Registry {
     /// record for `tool_use_id`. First writer wins — the ack is the
     /// earliest statement and re-parses must not churn it; the
     /// notification's authoritative path lands via [`Self::record_finished`].
-    pub(crate) fn record_output_file(
+    pub fn record_output_file(
         &mut self,
         session_id: &str,
         tool_use_id: &str,
@@ -259,7 +265,7 @@ impl Registry {
     /// Cache a backend-returned output preview under its public task id. The
     /// tail is retained, never a prefix, so the dashboard's tail semantics
     /// stay useful when a backend returns more than the memory ceiling.
-    pub(crate) fn record_inline_output(
+    pub fn record_inline_output(
         &mut self,
         session_id: &str,
         task_id: &str,
@@ -291,7 +297,7 @@ impl Registry {
     /// authoritative final statement, so it overrides an ack-parsed
     /// path). Trims retained finished records past the per-session
     /// bound.
-    pub(crate) fn record_finished(
+    pub fn record_finished(
         &mut self,
         session_id: &str,
         tool_use_id: &str,
@@ -348,7 +354,7 @@ impl Registry {
     /// Sessions with nothing running return empty and stay untouched, so
     /// pre-marked respawn seams compose with the generic shutdown
     /// backstop without double-marking.
-    pub(crate) fn mark_running_died_with_restart(
+    pub fn mark_running_died_with_restart(
         &mut self,
         session_id: &str,
         cause: &str,
@@ -377,7 +383,7 @@ impl Registry {
     /// Forget a session's records — the wrapper shut down, or a fresh
     /// process re-adopted the id (a new CLI process does not own the old
     /// process's background children, so their state is unknowable).
-    pub(crate) fn clear_session(&mut self, session_id: &str) {
+    pub fn clear_session(&mut self, session_id: &str) {
         let session_id = session_id.trim();
         if session_id.is_empty() {
             return;
@@ -386,7 +392,7 @@ impl Registry {
     }
 
     /// Snapshot of a session's records, launch order. Empty when unknown.
-    pub(crate) fn tasks_for_session(&self, session_id: &str) -> Vec<BackgroundTaskRecord> {
+    pub fn tasks_for_session(&self, session_id: &str) -> Vec<BackgroundTaskRecord> {
         self.sessions
             .get(session_id.trim())
             .map(|entry| entry.records.clone())
@@ -395,14 +401,14 @@ impl Registry {
 
     /// Whether the registry knows this session at all (distinguishes "no
     /// tasks recorded" from "session never seen").
-    pub(crate) fn session_known(&self, session_id: &str) -> bool {
+    pub fn session_known(&self, session_id: &str) -> bool {
         self.sessions.contains_key(session_id.trim())
     }
 
     /// Canonical source of a known session, if at least one task established
     /// it. Mixed-source rows under one backend-native id are refused instead
     /// of guessing which adapter owns the id.
-    pub(crate) fn session_source(&self, session_id: &str) -> Option<String> {
+    pub fn session_source(&self, session_id: &str) -> Option<String> {
         let records = &self.sessions.get(session_id.trim())?.records;
         let first = records.first()?.source.as_str();
         records
@@ -414,11 +420,7 @@ impl Registry {
     /// The record for `task_id` in `session_id`, if any. THE lookup the
     /// output route serves paths from — the client's task id resolves to
     /// the registry's stored path or nothing.
-    pub(crate) fn find_task(
-        &self,
-        session_id: &str,
-        task_id: &str,
-    ) -> Option<BackgroundTaskRecord> {
+    pub fn find_task(&self, session_id: &str, task_id: &str) -> Option<BackgroundTaskRecord> {
         let task_id = task_id.trim();
         if task_id.is_empty() {
             return None;
@@ -440,7 +442,7 @@ fn global() -> std::sync::MutexGuard<'static, Registry> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub(crate) fn record_started(
+pub fn record_started(
     session_id: &str,
     task_id: &str,
     tool_use_id: &str,
@@ -456,7 +458,7 @@ pub(crate) fn record_started(
     );
 }
 
-pub(crate) fn record_started_for_source(
+pub fn record_started_for_source(
     session_id: &str,
     source: &str,
     task_id: &str,
@@ -474,11 +476,11 @@ pub(crate) fn record_started_for_source(
     );
 }
 
-pub(crate) fn record_output_file(session_id: &str, tool_use_id: &str, output_file: PathBuf) {
+pub fn record_output_file(session_id: &str, tool_use_id: &str, output_file: PathBuf) {
     global().record_output_file(session_id, tool_use_id, output_file);
 }
 
-pub(crate) fn record_inline_output(
+pub fn record_inline_output(
     session_id: &str,
     task_id: &str,
     output: &[u8],
@@ -487,7 +489,7 @@ pub(crate) fn record_inline_output(
     global().record_inline_output(session_id, task_id, output, output_size_bytes);
 }
 
-pub(crate) fn record_finished(
+pub fn record_finished(
     session_id: &str,
     tool_use_id: &str,
     status: BackgroundTaskStatus,
@@ -497,11 +499,11 @@ pub(crate) fn record_finished(
     global().record_finished(session_id, tool_use_id, status, output_file, ended_at_epoch);
 }
 
-pub(crate) fn clear_session(session_id: &str) {
+pub fn clear_session(session_id: &str) {
     global().clear_session(session_id);
 }
 
-pub(crate) fn mark_running_died_with_restart(
+pub fn mark_running_died_with_restart(
     session_id: &str,
     cause: &str,
     died_at_epoch: u64,
@@ -509,19 +511,19 @@ pub(crate) fn mark_running_died_with_restart(
     global().mark_running_died_with_restart(session_id, cause, died_at_epoch)
 }
 
-pub(crate) fn tasks_for_session(session_id: &str) -> Vec<BackgroundTaskRecord> {
+pub fn tasks_for_session(session_id: &str) -> Vec<BackgroundTaskRecord> {
     global().tasks_for_session(session_id)
 }
 
-pub(crate) fn session_known(session_id: &str) -> bool {
+pub fn session_known(session_id: &str) -> bool {
     global().session_known(session_id)
 }
 
-pub(crate) fn session_source(session_id: &str) -> Option<String> {
+pub fn session_source(session_id: &str) -> Option<String> {
     global().session_source(session_id)
 }
 
-pub(crate) fn find_task(session_id: &str, task_id: &str) -> Option<BackgroundTaskRecord> {
+pub fn find_task(session_id: &str, task_id: &str) -> Option<BackgroundTaskRecord> {
     global().find_task(session_id, task_id)
 }
 
@@ -532,7 +534,7 @@ pub(crate) fn find_task(session_id: &str, task_id: &str) -> Option<BackgroundTas
 /// period is trimmed when the ack ends at the path. Only absolute paths
 /// are accepted — a relative path would be ambiguous about whose cwd
 /// anchors it, and guessing is exactly what this feature refuses to do.
-pub(crate) fn parse_output_path_from_ack(text: &str) -> Option<PathBuf> {
+pub fn parse_output_path_from_ack(text: &str) -> Option<PathBuf> {
     const MARKER: &str = "Output is being written to: ";
     let at = text.find(MARKER)? + MARKER.len();
     // Wire-first: paths never span lines — only the marker's own line

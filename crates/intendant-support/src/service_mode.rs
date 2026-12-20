@@ -454,13 +454,7 @@ fn supervisor_run_args(
 /// option value named `--owner` from the retired flag, or a `--` consumed as
 /// another option's value from the real task delimiter.
 fn validate_daemon_args(daemon_args: &[String]) -> Result<(), String> {
-    match super::parse_cli_flags_outcome(daemon_args.to_vec()) {
-        Ok(super::CliParseOutcome::Flags(_)) => Ok(()),
-        Ok(super::CliParseOutcome::Help) => {
-            Err("service daemon arguments cannot include --help".to_string())
-        }
-        Err(error) => Err(error.to_string()),
-    }
+    crate::hooks::validate_daemon_args(daemon_args)
 }
 
 /* ── install ── */

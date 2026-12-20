@@ -1,4 +1,15 @@
 #[allow(unused_imports)]
+pub(crate) use intendant_protocol::{
+    approval, display_requests, event, event_ring, external_output, external_wrapper_index,
+    file_watcher, frontend, project, session_config, session_identity, session_log, session_names,
+    transfer_store, types, upload_store,
+};
+#[allow(unused_imports)]
+pub(crate) use intendant_support::{
+    background_tasks, cli_descriptor, credential_egress, daemon_log_tee, diagnostics,
+    lease_transcript_staging, openai_chatgpt_auth, service_mode, vault_deposits, vault_store,
+};
+#[allow(unused_imports)]
 pub(crate) use intendant_access::{
     access, credential_audit, daemon_identity, fleet_cert, hosted_verify, key_custody,
     loopback_token, pgp_identity, sandbox, web_tls,
@@ -10,7 +21,6 @@ pub(crate) use intendant_storage::{
     app_state_pricing, builtin_skills, capacity, command_log, display_peer_ids, global_store,
     live_audio_types, quarantine, schema_validator, tool_batch, worktree, worktree_inventory,
 };
-mod approval;
 #[cfg(target_os = "macos")]
 #[allow(unused_imports)]
 pub(crate) use intendant_desktop::ax;
@@ -24,7 +34,6 @@ mod auth_ceremony;
 pub(crate) use intendant_core::autonomy;
 mod backend_install;
 mod backend_model_catalog;
-mod background_tasks;
 mod boot_readopt;
 mod bounded_cu_task;
 mod browser_workspace;
@@ -38,54 +47,36 @@ mod control_plane;
 mod coordination;
 mod kimi_auth_ceremony;
 pub(crate) use intendant_core::conversation;
-mod cli_descriptor;
-mod credential_egress;
 mod credential_leases;
 mod credential_watch;
 mod ctl;
-mod daemon_log_tee;
 mod dashboard_control;
 mod debug;
-mod diagnostics;
-mod display_requests;
 mod github_pr;
 pub(crate) use intendant_core::error;
 pub(crate) use intendant_display as display;
-mod event;
-mod event_ring;
 mod external_agent;
-mod external_wrapper_index;
-mod file_watcher;
 pub(crate) use intendant_core::frames;
-mod frontend;
 mod gateway_routes;
 mod handover;
-mod lease_transcript_staging;
 mod live_audio;
 mod mcp;
 mod mcp_client;
 mod memory;
 mod message_search;
 mod native_wakeup;
-mod openai_chatgpt_auth;
 mod peer;
 mod peer_file_transfer;
 mod plugin_registry;
 pub(crate) use intendant_platform::platform;
 mod presence;
-mod project;
 mod prompts;
 mod provider;
 mod provider_mock;
 mod recording;
 mod relay_tunnel;
-mod service_mode;
 mod session_activity;
-mod session_config;
 mod session_fork;
-mod session_identity;
-mod session_log;
-mod session_names;
 mod session_supervisor;
 mod session_vitals;
 mod session_vitals_restore;
@@ -105,11 +96,6 @@ mod terminal;
 mod test_support;
 mod tools;
 mod transcription;
-mod transfer_store;
-mod types;
-mod upload_store;
-mod vault_deposits;
-mod vault_store;
 mod virtual_display;
 pub(crate) use intendant_platform::vision;
 mod web_gateway;
@@ -126,7 +112,6 @@ mod claude_history;
 pub(crate) use claude_history::*;
 mod codex_history;
 pub(crate) use codex_history::*;
-mod external_output;
 pub(crate) use external_output::*;
 mod steering;
 pub(crate) use steering::*;
@@ -1909,9 +1894,56 @@ fn main() -> Result<(), CallerError> {
     normal_main()
 }
 
+struct CallerCredentialLeaseHook;
+
+impl intendant_support::hooks::CredentialLeaseHook for CallerCredentialLeaseHook {
+    fn kind_is_active(&self, kind: &str) -> bool {
+        crate::credential_leases::kind_is_active(kind)
+    }
+
+    fn leased_secret_snapshot(
+        &self,
+        kind: &str,
+    ) -> Option<intendant_support::hooks::LeasedSecretSnapshot> {
+        crate::credential_leases::leased_secret_snapshot(kind).map(|s| {
+            intendant_support::hooks::LeasedSecretSnapshot {
+                lease_id: s.lease_id,
+                material: s.material,
+            }
+        })
+    }
+
+    fn rotate_leased_secret_if_current(
+        &self,
+        kind: &str,
+        lease_id: &str,
+        replacement: String,
+    ) -> Result<bool, String> {
+        crate::credential_leases::rotate_leased_secret_if_current(kind, lease_id, replacement)
+    }
+}
+
+struct CallerDaemonArgsValidatorHook;
+
+impl intendant_support::hooks::DaemonArgsValidatorHook for CallerDaemonArgsValidatorHook {
+    fn validate_daemon_args(&self, daemon_args: &[String]) -> Result<(), String> {
+        match parse_cli_flags_outcome(daemon_args.to_vec()) {
+            Ok(CliParseOutcome::Flags(_)) => Ok(()),
+            Ok(CliParseOutcome::Help) => {
+                Err("service daemon arguments cannot include --help".to_string())
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
 #[tokio::main]
 async fn normal_main() -> Result<(), CallerError> {
     access_control_msg::register_access_hooks();
+    intendant_support::hooks::register_credential_lease_hook(Arc::new(CallerCredentialLeaseHook));
+    intendant_support::hooks::register_daemon_args_validator_hook(Arc::new(
+        CallerDaemonArgsValidatorHook,
+    ));
     // Install the process-wide rustls `CryptoProvider`. **Required
     // by rustls 0.23+**: without this, the first DTLS handshake
     // (typically when the WebRTC driver answers a federated peer's

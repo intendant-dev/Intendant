@@ -27,7 +27,7 @@ use std::path::Path;
 
 /// One persisted identity fact from a `session_identity` event.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PersistedExternalIdentity {
+pub struct PersistedExternalIdentity {
     /// Wrapper (Intendant) session id recorded on the event, if any.
     pub wrapper_id: Option<String>,
     /// Normalized short backend source ("codex", "claude-code", …).
@@ -38,7 +38,7 @@ pub(crate) struct PersistedExternalIdentity {
 
 /// Everything one pass over a `session.jsonl` yields about identity.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct IdentityScan {
+pub struct IdentityScan {
     /// Every parseable structured identity fact, in log order. Callers that
     /// scan multiple candidate directories must match these exact facts
     /// rather than applying the single-directory fallback policy below.
@@ -64,7 +64,7 @@ impl IdentityScan {
     /// another id form — e.g. a dir addressed by an alias the events don't
     /// carry). Multiple foreign identities resolve to nothing rather than
     /// guessing.
-    pub(crate) fn matching_or_unique(self) -> Option<PersistedExternalIdentity> {
+    pub fn matching_or_unique(self) -> Option<PersistedExternalIdentity> {
         let count = self.count;
         self.latest_matching
             .or_else(|| (count == 1).then_some(self.first).flatten())
@@ -73,7 +73,7 @@ impl IdentityScan {
 
 /// Scan a session dir: canonical id from `session_meta.json`, then the
 /// identity pass over `session.jsonl` (`None` when the log is unreadable).
-pub(crate) fn scan_session_dir(log_dir: &Path, requested_id: &str) -> Option<IdentityScan> {
+pub fn scan_session_dir(log_dir: &Path, requested_id: &str) -> Option<IdentityScan> {
     let canonical_session_id = canonical_session_id_from_meta(log_dir);
     let contents = std::fs::read_to_string(log_dir.join("session.jsonl")).ok()?;
     Some(scan_session_log(
@@ -85,7 +85,7 @@ pub(crate) fn scan_session_dir(log_dir: &Path, requested_id: &str) -> Option<Ide
 
 /// One pass over `session.jsonl` contents collecting structured identity
 /// events and (for pre-event dirs) the legacy prose scrape.
-pub(crate) fn scan_session_log(
+pub fn scan_session_log(
     contents: &str,
     requested_id: &str,
     canonical_session_id: Option<&str>,
@@ -123,7 +123,7 @@ pub(crate) fn scan_session_log(
     scan
 }
 
-pub(crate) fn identity_from_event(value: &serde_json::Value) -> Option<PersistedExternalIdentity> {
+pub fn identity_from_event(value: &serde_json::Value) -> Option<PersistedExternalIdentity> {
     let data = value.get("data")?;
     let source =
         json_str_field(data, "source").and_then(|source| normalized_external_source(&source))?;
@@ -151,7 +151,7 @@ pub(crate) fn identity_from_event(value: &serde_json::Value) -> Option<Persisted
 /// attribution let the daemon session's row absorb other sessions'
 /// identities and launch configs (the codex-for-claude-code incident,
 /// 2026-07-16).
-pub(crate) fn event_names_session(
+pub fn event_names_session(
     event_session_id: Option<&str>,
     session_id: &str,
     canonical_session_id: Option<&str>,
@@ -173,7 +173,7 @@ pub(crate) fn event_names_session(
 /// a dir — once the requested id is a prefix of the dir's canonical id, it
 /// accepts ANY event id. Never use it to decide whether an event belongs
 /// to a session; that is [`event_names_session`].
-pub(crate) fn wrapper_matches(
+pub fn wrapper_matches(
     identity_session_id: Option<&str>,
     requested_id: &str,
     canonical_session_id: Option<&str>,
@@ -195,15 +195,15 @@ pub(crate) fn wrapper_matches(
 
 /// Normalize a free-form source string to a known backend's short form
 /// ("codex", "claude-code", …); `None` for non-external sources.
-pub(crate) fn normalized_external_source(source: &str) -> Option<String> {
+pub fn normalized_external_source(source: &str) -> Option<String> {
     let normalized = crate::session_names::normalize_source(source);
-    crate::external_agent::AgentBackend::from_str_loose(&normalized)
+    crate::dto::AgentBackend::from_str_loose(&normalized)
         .map(|backend| backend.as_short_str().to_string())
 }
 
 /// The canonical session id a dir's `session_meta.json` records (dirs get
 /// renamed; the meta keeps the id identity events were written under).
-pub(crate) fn canonical_session_id_from_meta(log_dir: &Path) -> Option<String> {
+pub fn canonical_session_id_from_meta(log_dir: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(log_dir.join("session_meta.json")).ok()?;
     let value = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
     json_str_field(&value, "session_id")

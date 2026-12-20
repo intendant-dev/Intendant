@@ -12,9 +12,9 @@ use std::sync::{Mutex as StdMutex, MutexGuard as StdMutexGuard, OnceLock};
 use uuid::Uuid;
 
 mod replay;
-pub(crate) use replay::*;
+pub use replay::*;
 mod history;
-pub(crate) use history::*;
+pub use history::*;
 // bus_events carries only `impl SessionLog` methods — nothing importable,
 // so no glob re-export.
 mod bus_events;
@@ -46,7 +46,7 @@ struct LogEvent {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct TurnFileSpan {
+pub struct TurnFileSpan {
     relative: String,
     offset: u64,
     len: u64,
@@ -55,7 +55,7 @@ pub(crate) struct TurnFileSpan {
 /// First 16 hex chars of the SHA-256 of `text` — the content fingerprint the
 /// `conversation_message_epoch` mapping carries so historical extractors can
 /// correlate legacy-extracted messages with resume-time seq assignments.
-pub(crate) fn content_hash_hex16(text: &str) -> String {
+pub fn content_hash_hex16(text: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(text.as_bytes());
     let mut out = String::with_capacity(16);
@@ -379,7 +379,7 @@ fn unregister_open_session_log_dir(dir: &Path) {
 /// mix. Concurrent writers (e.g. session launch racing a rename) each get
 /// their own temp file and the last rename wins — the same last-write-wins
 /// outcome plain `fs::write` had.
-pub(crate) fn write_session_meta_atomic(dir: &Path, json: &str) -> std::io::Result<()> {
+pub fn write_session_meta_atomic(dir: &Path, json: &str) -> std::io::Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(json.as_bytes())?;
     crate::file_watcher::persist_tempfile(tmp, &dir.join("session_meta.json"))
@@ -389,7 +389,7 @@ pub(crate) fn write_session_meta_atomic(dir: &Path, json: &str) -> std::io::Resu
 /// unreadable meta is `None` — the same quiet degradation every marker
 /// writer above applies. The read is safe against writers because every
 /// production write goes through [`write_session_meta_atomic`].
-pub(crate) fn read_session_meta(dir: &Path) -> Option<SessionMeta> {
+pub fn read_session_meta(dir: &Path) -> Option<SessionMeta> {
     fs::read_to_string(dir.join("session_meta.json"))
         .ok()
         .and_then(|raw| serde_json::from_str::<SessionMeta>(&raw).ok())
@@ -636,7 +636,7 @@ impl SessionLog {
     /// (env resolved once per process); tests construct through this seam
     /// so an ambient `INTENDANT_CONTEXT_SNAPSHOT_KEEP_ALL` can neither
     /// skip the rotation-state seeding nor mask rotation itself.
-    pub(crate) fn open_with_retention(
+    pub fn open_with_retention(
         dir: PathBuf,
         keep_all_context_snapshots: bool,
     ) -> std::io::Result<Self> {
@@ -1152,7 +1152,7 @@ impl SessionLog {
     /// the next emit fails at flush — exercises contracts that must hold
     /// when a row cannot be made durable (disk full, revoked handle).
     #[cfg(test)]
-    pub(crate) fn sabotage_writer_for_tests(&mut self) {
+    pub fn sabotage_writer_for_tests(&mut self) {
         if let Ok(file) = File::open(self.dir.join("session.jsonl")) {
             self.writer = BufWriter::new(file);
         }

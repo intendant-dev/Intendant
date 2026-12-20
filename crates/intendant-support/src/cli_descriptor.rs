@@ -27,12 +27,12 @@
 
 use std::path::Path;
 
-pub(crate) const CLI_PATH_FILE: &str = "cli-path";
-pub(crate) const CLI_META_FILE: &str = "cli-path.meta.json";
+pub const CLI_PATH_FILE: &str = "cli-path";
+pub const CLI_META_FILE: &str = "cli-path.meta.json";
 
 /// Write/refresh the descriptor under `state_root`. Failure is non-fatal
 /// at the call site (discovery degrades to PATH / bare `intendant`).
-pub(crate) fn write_boot_descriptor(state_root: &Path, port: u16) -> std::io::Result<()> {
+pub fn write_boot_descriptor(state_root: &Path, port: u16) -> std::io::Result<()> {
     let controller = std::env::current_exe()?;
     std::fs::create_dir_all(state_root)?;
     let meta = serde_json::json!({
@@ -64,7 +64,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// The meta sidecar's `port` — the ACTIVE daemon's port since HS5
 /// (holder-wins descriptor). Tolerant: absent or unparseable is `None`
 /// (discovery data, never authority).
-pub(crate) fn meta_port(state_root: &Path) -> Option<u16> {
+pub fn meta_port(state_root: &Path) -> Option<u16> {
     let raw = std::fs::read_to_string(state_root.join(CLI_META_FILE)).ok()?;
     let meta: serde_json::Value = serde_json::from_str(&raw).ok()?;
     u16::try_from(meta.get("port")?.as_u64()?).ok()
@@ -139,7 +139,9 @@ mod tests {
     /// never resolve on app installs.
     #[test]
     fn repo_skills_that_invoke_the_cli_carry_the_canonical_resolver() {
-        let skills_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills");
+        let skills_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("skills");
         let canonical = "INTENDANT=\"${INTENDANT:-$(command -v intendant || cat \"${INTENDANT_HOME:-$HOME/.intendant}/cli-path\" 2>/dev/null || echo intendant)}\"";
         let mut checked = 0usize;
         for entry in std::fs::read_dir(&skills_root).expect("repo skills dir") {

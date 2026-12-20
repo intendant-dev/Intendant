@@ -108,18 +108,7 @@ impl FireabilityRefusal {
     }
 }
 
-/// The served shape of a refusal — decorated onto pending/suspended
-/// effects at the serving seam (the `next_fire_ms` pattern: display-only,
-/// never folded, never stored) so the dashboard can withhold the Approve
-/// affordance and open the editor on the named field instead.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct FireabilityRefusalView {
-    /// `project` | `executor` | `floor` — the editor-focus key.
-    pub(crate) field: String,
-    /// Human reason, exactly the refusal the propose/approve lane would
-    /// state (minus the grammar head).
-    pub(crate) reason: String,
-}
+pub use intendant_protocol::dto::FireabilityRefusalView;
 
 /// The manifest fields fireability reads — a borrow view so the propose
 /// intake (pre-manifest command fields) and the approve re-check (the

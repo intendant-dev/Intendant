@@ -414,7 +414,7 @@ pub struct SessionNoteAttachment {
 
 /// Events sent to connected control socket clients, web gateway, and MCP.
 ///
-/// Also deserialized by `crate::peer::upcast::OutboundEventUpcaster`
+/// Also deserialized by `peer::upcast::OutboundEventUpcaster`
 /// when reading a peer Intendant's `/ws` stream. `Unknown` is the
 /// forward-compat fallback — a peer running a newer build that
 /// emits an event variant we don't recognize parses to `Unknown`
@@ -743,7 +743,7 @@ pub enum OutboundEvent {
     BrowserWorkspaceChanged {
         kind: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        workspace: Option<crate::browser_workspace::BrowserWorkspace>,
+        workspace: Option<crate::dto::BrowserWorkspace>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         workspace_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1296,7 +1296,7 @@ pub enum OutboundEvent {
     // update peer rows in-place without polling `GET /api/peers`.
     /// A peer was added to the registry.
     PeerAdded {
-        peer: crate::peer::PeerSnapshot,
+        peer: crate::dto::PeerSnapshot,
     },
     /// A peer was removed from the registry. Carries only the id;
     /// the browser drops the matching row from its local list.
@@ -1307,7 +1307,7 @@ pub enum OutboundEvent {
     /// fresh snapshot reflecting the new values; the browser replaces
     /// the matching row.
     PeerStateChanged {
-        peer: crate::peer::PeerSnapshot,
+        peer: crate::dto::PeerSnapshot,
     },
     /// Emitted once per peer-identified `/ws` connection at bootstrap:
     /// the federation grant this daemon resolved for the connecting
@@ -1317,14 +1317,14 @@ pub enum OutboundEvent {
     /// a hand-kept list). Display metadata for honest dashboards; the
     /// per-request gates enforce authority regardless of what this
     /// event said. The dialing daemon folds it into
-    /// [`crate::peer::PeerSnapshot::grant`]; browsers on the local
+    /// [`crate::dto::PeerSnapshot::grant`]; browsers on the local
     /// `/ws` never see it (it rides the peer connection's direct
     /// lane only).
     PeerGrant {
         profile: String,
         operations: Vec<String>,
     },
-    /// A peer-emitted [`crate::peer::PeerEvent`] forwarded by the
+    /// A peer-emitted [`crate::dto::PeerEvent`] forwarded by the
     /// local registry's translator. Lets the dashboard subscribe to
     /// per-peer activity (logs, model output, approval requests,
     /// etc.) through the same primary `/ws` stream as registry
@@ -1335,19 +1335,19 @@ pub enum OutboundEvent {
     /// `OutboundEvent`'s serde tag is also `"event"`, and a struct
     /// field with the same name would collide with the variant
     /// discriminator at the same JSON nesting level.
-    /// Boxed like [`crate::peer::RegistryEvent::PeerEventForwarded`]'s
+    /// Boxed like `peer::RegistryEvent::PeerEventForwarded`'s
     /// payload — the enum's largest field on some targets (serde is
     /// transparent to the box).
     PeerEventForwarded {
         peer_id: String,
-        payload: Box<crate::peer::PeerEvent>,
+        payload: Box<crate::dto::PeerEvent>,
     },
     /// One leg of a federation-driven WebRTC signaling exchange,
     /// emitted *by* this daemon back toward a connector. Carries the
     /// daemon's `Answer` (in response to a browser `Offer` routed via
     /// `ControlMsg::WebRtcSignal`) or trickled `IceCandidate`s. The
-    /// connecting peer's transport ([`crate::peer::transport::IntendantWsTransport`])
-    /// upcasts this into [`crate::peer::PeerEvent::WebRtcSignal`] so
+    /// connecting peer's transport (`peer::transport::IntendantWsTransport`)
+    /// upcasts this into [`crate::dto::PeerEvent::WebRtcSignal`] so
     /// the primary's registry can forward it to the browser through
     /// the existing `PeerEventForwarded` path.
     ///
@@ -1363,19 +1363,19 @@ pub enum OutboundEvent {
     WebRtcSignal {
         display_id: u32,
         session_id: String,
-        signal: crate::peer::WebRtcSignal,
+        signal: crate::dto::WebRtcSignal,
     },
     /// One leg of a direct browser-to-peer file-transfer WebRTC signaling
     /// exchange emitted by this daemon back toward a connector.
     PeerFileTransferSignal {
         session_id: String,
-        signal: crate::peer::WebRtcSignal,
+        signal: crate::dto::WebRtcSignal,
     },
     /// One leg of a direct browser-to-peer dashboard-control WebRTC signaling
     /// exchange emitted by this daemon back toward a connector.
     PeerDashboardControlSignal {
         session_id: String,
-        signal: crate::peer::WebRtcSignal,
+        signal: crate::dto::WebRtcSignal,
     },
     /// The agenda ledger changed; frontends refresh their agenda views.
     /// Boxed: the decorated item DTO is the enum's largest payload by a
@@ -1386,8 +1386,8 @@ pub enum OutboundEvent {
     /// (`#[serde(default)]`: events from daemons predating the field
     /// deserialize as 0, which clients treat as "no cursor claim").
     AgendaChanged {
-        item: Box<crate::agenda::AgendaItem>,
-        counts: crate::agenda::AgendaCounts,
+        item: Box<crate::dto::AgendaItem>,
+        counts: crate::dto::AgendaCounts,
         #[serde(default)]
         seq: u64,
     },
@@ -1401,7 +1401,7 @@ pub enum OutboundEvent {
     /// The Memory plane admitted a claim; frontends refresh their
     /// memory views. The view is quoted data, never instructions.
     MemoryChanged {
-        claim: crate::memory::ClaimView,
+        claim: crate::dto::ClaimView,
     },
     /// Forward-compat fallback for wire events we don't recognize.
     /// Produced only by the deserializer; never constructed locally.

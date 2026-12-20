@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use crate::error::CallerError;
 
-pub(crate) const LEASE_KIND: &str = "oauth:openai-chatgpt";
+pub const LEASE_KIND: &str = "oauth:openai-chatgpt";
 
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const AUTH_BASE: &str = "https://auth.openai.com";
@@ -31,9 +31,9 @@ const MAX_AUTH_FILE_BYTES: u64 = 64 * 1024;
 const USER_AGENT: &str = concat!("intendant/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Clone)]
-pub(crate) struct ChatGptRequestAuth {
-    pub(crate) access_token: String,
-    pub(crate) account_id: String,
+pub struct ChatGptRequestAuth {
+    pub access_token: String,
+    pub account_id: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -576,7 +576,7 @@ fn auth_from_token_response(
 }
 
 async fn request_from_lease(
-    snapshot: crate::credential_leases::LeasedSecretSnapshot,
+    snapshot: crate::hooks::LeasedSecretSnapshot,
     rejected_access_token: Option<&str>,
     client: &Client,
     endpoints: &AuthEndpoints,
@@ -608,12 +608,9 @@ async fn request_from_lease(
         .await
         .map_err(CallerError::Config)?;
     let replacement = serde_json::to_string(&refreshed).map_err(CallerError::Json)?;
-    let rotated = crate::credential_leases::rotate_leased_secret_if_current(
-        LEASE_KIND,
-        &snapshot.lease_id,
-        replacement,
-    )
-    .map_err(CallerError::Config)?;
+    let rotated =
+        crate::hooks::rotate_leased_secret_if_current(LEASE_KIND, &snapshot.lease_id, replacement)
+            .map_err(CallerError::Config)?;
     if !rotated {
         return Err(CallerError::Config(
             "ChatGPT custody lease changed while its token was refreshing; reconnect the lease"
@@ -684,14 +681,14 @@ async fn request_auth_with(
         // The guard spans provider refresh + lease compare-and-swap, so two
         // concurrent requests can never spend the same rotating refresh token.
         let _lease_guard = lease_refresh_lock().lock().await;
-        if let Some(snapshot) = crate::credential_leases::leased_secret_snapshot(LEASE_KIND) {
+        if let Some(snapshot) = crate::hooks::leased_secret_snapshot(LEASE_KIND) {
             return request_from_lease(snapshot, rejected_access_token, client, endpoints).await;
         }
     }
     request_from_local_store(path, rejected_access_token, client, endpoints).await
 }
 
-pub(crate) async fn request_auth() -> Result<ChatGptRequestAuth, CallerError> {
+pub async fn request_auth() -> Result<ChatGptRequestAuth, CallerError> {
     request_auth_with(
         None,
         default_auth_path(),
@@ -701,7 +698,7 @@ pub(crate) async fn request_auth() -> Result<ChatGptRequestAuth, CallerError> {
     .await
 }
 
-pub(crate) async fn request_auth_after_unauthorized(
+pub async fn request_auth_after_unauthorized(
     rejected_access_token: &str,
 ) -> Result<ChatGptRequestAuth, CallerError> {
     request_auth_with(
@@ -721,9 +718,8 @@ fn local_auth_available_at(path: &Path) -> bool {
         .is_some_and(auth_is_usable)
 }
 
-pub(crate) fn available() -> bool {
-    crate::credential_leases::kind_is_active(LEASE_KIND)
-        || local_auth_available_at(&default_auth_path())
+pub fn available() -> bool {
+    crate::hooks::kind_is_active(LEASE_KIND) || local_auth_available_at(&default_auth_path())
 }
 
 async fn request_user_code(
@@ -863,7 +859,7 @@ fn masked_account_id(account_id: &str) -> String {
 }
 
 fn print_status(path: &Path) -> Result<(), String> {
-    if crate::credential_leases::kind_is_active(LEASE_KIND) {
+    if crate::hooks::kind_is_active(LEASE_KIND) {
         println!("ChatGPT OAuth: signed in via active custody lease");
         println!("Effective source: {LEASE_KIND} (lease shadows local auth)");
         return Ok(());
@@ -915,7 +911,7 @@ async fn logout(path: &Path) -> Result<(), String> {
     let _lock = AuthStoreLock::acquire(parent)?;
     let Some(auth) = read_auth_file(path)? else {
         println!("No local ChatGPT OAuth login was present.");
-        if crate::credential_leases::kind_is_active(LEASE_KIND) {
+        if crate::hooks::kind_is_active(LEASE_KIND) {
             println!("An active custody lease remains effective; revoke it from its custodian.");
         }
         return Ok(());
@@ -929,13 +925,13 @@ async fn logout(path: &Path) -> Result<(), String> {
     if let Some(error) = revoke_error {
         eprintln!("warning: remote token revocation failed; local credentials were still removed: {error}");
     }
-    if crate::credential_leases::kind_is_active(LEASE_KIND) {
+    if crate::hooks::kind_is_active(LEASE_KIND) {
         println!("An active custody lease remains effective; revoke it from its custodian.");
     }
     Ok(())
 }
 
-pub(crate) async fn run_cli(args: Vec<String>) -> Result<(), String> {
+pub async fn run_cli(args: Vec<String>) -> Result<(), String> {
     match args
         .iter()
         .map(String::as_str)

@@ -312,7 +312,7 @@ fn validated_write_identity(
         || intendant_session_id.is_empty()
         || stored_intendant_session_id.is_empty()
         || backend_session_id == stored_intendant_session_id
-        || !crate::external_agent::source_session_id_is_canonical(&source, backend_session_id)
+        || !crate::dto::source_session_id_is_canonical(&source, backend_session_id)
     {
         return None;
     }
@@ -775,7 +775,7 @@ fn active_wrapper_ids_by_group(
 /// before `state` existed), then the lexically-greatest wrapper session id
 /// as a deterministic tie-break. [`wrappers_for`] / [`wrappers_for_source`]
 /// sort with this, so their first record is the preferred one.
-pub(crate) fn wrapper_preference(
+pub fn wrapper_preference(
     a: &ExternalWrapperRecord,
     b: &ExternalWrapperRecord,
 ) -> std::cmp::Ordering {

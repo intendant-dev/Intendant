@@ -30,18 +30,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 /// Default wait for a raised request when the caller does not say.
-pub(crate) const DISPLAY_REQUEST_DEFAULT_WAIT_SECS: u64 = 120;
+pub const DISPLAY_REQUEST_DEFAULT_WAIT_SECS: u64 = 120;
 /// Hard cap on how long one tool call may block waiting for the user.
-pub(crate) const DISPLAY_REQUEST_MAX_WAIT_SECS: u64 = 600;
+pub const DISPLAY_REQUEST_MAX_WAIT_SECS: u64 = 600;
 /// Floor for the wait window (also what makes short timeouts testable).
-pub(crate) const DISPLAY_REQUEST_MIN_WAIT_SECS: u64 = 1;
+pub const DISPLAY_REQUEST_MIN_WAIT_SECS: u64 = 1;
 /// Reason cap: the popup shows a short justification, not a document.
-pub(crate) const DISPLAY_REQUEST_REASON_MAX_BYTES: usize = 280;
+pub const DISPLAY_REQUEST_REASON_MAX_BYTES: usize = 280;
 /// After a deny (or a timeout — declined by absence), new requests from
 /// the same session are refused for this long without raising a popup.
-pub(crate) const DISPLAY_REQUEST_DENY_COOLDOWN_SECS: u64 = 5 * 60;
+pub const DISPLAY_REQUEST_DENY_COOLDOWN_SECS: u64 = 5 * 60;
 /// The "15 minutes" grant duration offered by the popup.
-pub(crate) const DISPLAY_REQUEST_TIMED_GRANT_SECS: u64 = 15 * 60;
+pub const DISPLAY_REQUEST_TIMED_GRANT_SECS: u64 = 15 * 60;
 
 /// Access level a request asks for. `View` shares the user display's
 /// stream with the agent (frames / dashboard visibility) WITHOUT flipping
@@ -50,13 +50,13 @@ pub(crate) const DISPLAY_REQUEST_TIMED_GRANT_SECS: u64 = 15 * 60;
 /// `computer_use::execute_actions` chokepoint. `ViewAndControl` is the
 /// full grant (today's flag).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DisplayRequestAccess {
+pub enum DisplayRequestAccess {
     View,
     ViewAndControl,
 }
 
 impl DisplayRequestAccess {
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
+    pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "" | "view" => Some(Self::View),
             "view_and_control" | "control" | "view-and-control" => Some(Self::ViewAndControl),
@@ -64,7 +64,7 @@ impl DisplayRequestAccess {
         }
     }
 
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::View => "view",
             Self::ViewAndControl => "view_and_control",
@@ -78,14 +78,14 @@ impl DisplayRequestAccess {
 /// classic grant. Every auto-revocation goes through the existing
 /// `RevokeUserDisplay` path (guard clear + `UserDisplayRevoked`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DisplayGrantDuration {
+pub enum DisplayGrantDuration {
     ThisSession,
     Timed,
     UntilRevoked,
 }
 
 impl DisplayGrantDuration {
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
+    pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "this_session" | "session" | "this-session" => Some(Self::ThisSession),
             "15m" | "timed" | "15_minutes" | "15min" => Some(Self::Timed),
@@ -94,7 +94,7 @@ impl DisplayGrantDuration {
         }
     }
 
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::ThisSession => "this_session",
             Self::Timed => "15m",
@@ -105,7 +105,7 @@ impl DisplayGrantDuration {
 
 /// The outcome delivered to the blocked `request_user_display` call.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DisplayRequestOutcome {
+pub enum DisplayRequestOutcome {
     Approved {
         access: DisplayRequestAccess,
         duration: DisplayGrantDuration,
@@ -124,7 +124,7 @@ pub(crate) enum DisplayRequestOutcome {
 impl DisplayRequestOutcome {
     /// Wire label used by the `display_request_resolved` event and the
     /// structured tool result.
-    pub(crate) fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::Approved { .. } => "approved",
             Self::Denied => "denied",
@@ -135,7 +135,7 @@ impl DisplayRequestOutcome {
 }
 
 /// What `raise` decided.
-pub(crate) enum RaiseOutcome {
+pub enum RaiseOutcome {
     /// A new request was registered: emit the raised event, then block on
     /// `rx` (with the caller's timeout).
     Raised {
@@ -161,7 +161,7 @@ pub(crate) enum RaiseOutcome {
 
 /// What the control plane must do after a successful `resolve`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ResolveAction {
+pub enum ResolveAction {
     /// Mint the grant (through the existing grant path) and, for a timed
     /// duration, arm the auto-revoke timer carrying `grant_token`.
     MintGrant {
@@ -176,7 +176,7 @@ pub(crate) enum ResolveAction {
 
 /// Why a `resolve` did nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ResolveError {
+pub enum ResolveError {
     /// No pending request under that (session, id) — already resolved,
     /// timed out, or never existed.
     NotPending,
@@ -184,14 +184,14 @@ pub(crate) enum ResolveError {
 
 /// The user's decision, parsed from `ControlMsg::ResolveDisplayRequest`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DisplayRequestDecision {
+pub enum DisplayRequestDecision {
     Approve,
     Deny,
     DenyForSession,
 }
 
 impl DisplayRequestDecision {
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
+    pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "approve" | "allow" => Some(Self::Approve),
             "deny" => Some(Self::Deny),
@@ -203,7 +203,7 @@ impl DisplayRequestDecision {
 
 /// Did the tool's wait window close before a decision arrived?
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum TimeoutOutcome {
+pub enum TimeoutOutcome {
     /// The entry was still pending: it is now removed and the deny
     /// cooldown armed (declined by absence). The caller emits the
     /// `display_request_resolved` timeout event.
@@ -214,14 +214,14 @@ pub(crate) enum TimeoutOutcome {
 
 /// Actions `on_session_ended` tells the caller to perform.
 #[derive(Debug, Default)]
-pub(crate) struct SessionEndActions {
+pub struct SessionEndActions {
     /// A pending request from the session was cancelled (its waiter was
     /// notified); emit `display_request_resolved` with outcome
     /// "cancelled" for this id so dashboards drop the popup.
-    pub(crate) cancelled_request_id: Option<u64>,
+    pub cancelled_request_id: Option<u64>,
     /// An active this-session grant originated from this session: revoke
     /// it (dispatch the existing `RevokeUserDisplay` path).
-    pub(crate) revoke_display_id: Option<u32>,
+    pub revoke_display_id: Option<u32>,
 }
 
 struct PendingRequest {
@@ -259,23 +259,29 @@ struct RegistryInner {
 /// Snapshot of one pending request, for the `/ws` bootstrap re-send so a
 /// late-connecting dashboard still shows the popup.
 #[derive(Debug, Clone)]
-pub(crate) struct PendingSnapshot {
-    pub(crate) session_key: String,
-    pub(crate) id: u64,
-    pub(crate) access: DisplayRequestAccess,
-    pub(crate) reason: String,
-    pub(crate) expires_unix_ms: u64,
+pub struct PendingSnapshot {
+    pub session_key: String,
+    pub id: u64,
+    pub access: DisplayRequestAccess,
+    pub reason: String,
+    pub expires_unix_ms: u64,
 }
 
 /// Pending-request registry. Instance methods carry the whole behavior so
 /// unit tests run against their own instances; production uses the
 /// process-global [`registry`].
-pub(crate) struct DisplayRequestRegistry {
+pub struct DisplayRequestRegistry {
     inner: Mutex<RegistryInner>,
 }
 
+impl Default for DisplayRequestRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DisplayRequestRegistry {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             inner: Mutex::new(RegistryInner {
                 next_id: 1,
@@ -285,7 +291,7 @@ impl DisplayRequestRegistry {
     }
 
     /// Register a request for `session_key`. See [`RaiseOutcome`].
-    pub(crate) fn raise(
+    pub fn raise(
         &self,
         session_key: &str,
         access: DisplayRequestAccess,
@@ -341,7 +347,7 @@ impl DisplayRequestRegistry {
     /// The waiting tool is notified on its oneshot; deny arms the
     /// cooldown; deny-for-session arms suppression. On approve the caller
     /// (the control plane) mints the grant.
-    pub(crate) fn resolve(
+    pub fn resolve(
         &self,
         session_key: &str,
         id: u64,
@@ -405,12 +411,7 @@ impl DisplayRequestRegistry {
     /// The blocked tool's wait window elapsed. Removes the entry (if a
     /// resolution didn't win the race) and arms the deny cooldown —
     /// a timeout is a decline by absence.
-    pub(crate) fn timeout_pending(
-        &self,
-        session_key: &str,
-        id: u64,
-        now_unix_ms: u64,
-    ) -> TimeoutOutcome {
+    pub fn timeout_pending(&self, session_key: &str, id: u64, now_unix_ms: u64) -> TimeoutOutcome {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let matches = inner
             .pending
@@ -430,7 +431,7 @@ impl DisplayRequestRegistry {
     /// Take the active grant if `token` still names it — the timed
     /// auto-revoke's compare-and-take, so a stale timer can never revoke
     /// a newer arrangement.
-    pub(crate) fn take_grant_if_current(&self, token: u64) -> Option<u32> {
+    pub fn take_grant_if_current(&self, token: u64) -> Option<u32> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner
             .active_grant
@@ -445,14 +446,14 @@ impl DisplayRequestRegistry {
     /// An owner granted the display manually (dashboard toggle, MCP
     /// `grant_user_display`, control message): any rail-minted arrangement
     /// (timed / this-session auto-revoke) is superseded.
-    pub(crate) fn note_manual_grant(&self) {
+    pub fn note_manual_grant(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.active_grant = None;
     }
 
     /// The user display was revoked (any path): the rail's arrangement is
     /// over.
-    pub(crate) fn note_revoked(&self) {
+    pub fn note_revoked(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.active_grant = None;
     }
@@ -460,7 +461,7 @@ impl DisplayRequestRegistry {
     /// The requesting/originating session ended: cancel its pending
     /// request, clear its suppression + cooldown, and revoke a
     /// this-session grant it originated.
-    pub(crate) fn on_session_ended(&self, session_key: &str) -> SessionEndActions {
+    pub fn on_session_ended(&self, session_key: &str) -> SessionEndActions {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut actions = SessionEndActions::default();
         if let Some(pending) = inner.pending.remove(session_key) {
@@ -484,7 +485,7 @@ impl DisplayRequestRegistry {
     /// Still-pending requests, for the `/ws` bootstrap re-send. Entries
     /// whose wait window already passed are skipped (their waiter is
     /// about to time them out).
-    pub(crate) fn pending_snapshot(&self, now_unix_ms: u64) -> Vec<PendingSnapshot> {
+    pub fn pending_snapshot(&self, now_unix_ms: u64) -> Vec<PendingSnapshot> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut rows: Vec<PendingSnapshot> = inner
             .pending
@@ -505,7 +506,7 @@ impl DisplayRequestRegistry {
 
 /// Session key for requests that carry no session id (foreground /
 /// single-session shapes). Mirrors `attention_nudge::session_key`.
-pub(crate) fn session_key(session_id: Option<&str>) -> String {
+pub fn session_key(session_id: Option<&str>) -> String {
     session_id
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -513,7 +514,7 @@ pub(crate) fn session_key(session_id: Option<&str>) -> String {
         .to_string()
 }
 
-pub(crate) fn now_unix_ms() -> u64 {
+pub fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -521,7 +522,7 @@ pub(crate) fn now_unix_ms() -> u64 {
 }
 
 /// The process-global registry production paths share.
-pub(crate) fn registry() -> &'static DisplayRequestRegistry {
+pub fn registry() -> &'static DisplayRequestRegistry {
     static REGISTRY: LazyLock<DisplayRequestRegistry> = LazyLock::new(DisplayRequestRegistry::new);
     &REGISTRY
 }
@@ -533,10 +534,10 @@ static APPROVER_SURFACE_AVAILABLE: AtomicBool = AtomicBool::new(false);
 
 /// Called by the web gateway at spawn: dashboards can now (eventually)
 /// connect, so requests may block on the popup instead of failing closed.
-pub(crate) fn mark_approver_surface_available() {
+pub fn mark_approver_surface_available() {
     APPROVER_SURFACE_AVAILABLE.store(true, Ordering::SeqCst);
 }
 
-pub(crate) fn approver_surface_available() -> bool {
+pub fn approver_surface_available() -> bool {
     APPROVER_SURFACE_AVAILABLE.load(Ordering::SeqCst)
 }
