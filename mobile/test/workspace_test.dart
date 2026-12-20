@@ -79,7 +79,7 @@ class SampleRemote extends Remote {
                 'id': title,
                 'kind': 'task',
                 'title': title,
-                'completable': true,
+                'completable': false,
                 'status': 'open',
                 'blocked': false,
               },
@@ -115,6 +115,33 @@ void main() {
     expect(modelField('agy'), 'agy_model');
   });
 
+  test('question choices, skipping and stale responses stay session-bound', () {
+    final state = RemoteState();
+    state.event({
+      'event': 'user_question',
+      'session_id': 'a',
+      'id': 13,
+      'questions': [
+        <String, dynamic>{'question': 'Which?', 'multi_select': true},
+      ],
+    });
+    final item = state.pending[13]!;
+    final response = state.respond(
+      item,
+      true,
+      answers: {'Which?': 'A, B'},
+      selections: {
+        'Which?': ['A, B'],
+      },
+    );
+    expect(response['selections'], {
+      'Which?': ['A, B'],
+    });
+    expect(state.respond(item, false)['action'], 'skip');
+    state.disconnected();
+    expect(() => state.respond(item, false), throwsA(isA<PhoneError>()));
+  });
+
   for (final width in [320, 390, 430]) {
     testWidgets('Phone workspace at $width px', (t) async {
       t.view.devicePixelRatio = 1;
@@ -131,6 +158,16 @@ void main() {
         await t.tap(find.text(tab).last);
         await t.pumpAndSettle();
         expect(t.takeException(), isNull, reason: tab);
+        if (tab == 'Agenda') {
+          final done = t.widget<IconButton>(
+            find
+                .byWidgetPredicate(
+                  (w) => w is IconButton && w.tooltip == 'Complete task',
+                )
+                .first,
+          );
+          expect(done.onPressed, isNotNull);
+        }
       }
       expect(find.text('Antigravity'), findsOneWidget);
       expect(find.text('Signed in'), findsOneWidget);

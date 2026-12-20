@@ -437,6 +437,7 @@ class _Agenda extends State<AgendaPane> {
                   subtitle: Text(
                     [
                       field(item, 'kind'),
+                      if (item['completable'] == true) 'Ready for review',
                       ...((item['tags'] as List?) ?? []),
                     ].join('  ·  '),
                     maxLines: 1,
@@ -445,7 +446,10 @@ class _Agenda extends State<AgendaPane> {
                   ),
                   leading: IconButton(
                     tooltip: 'Complete task',
-                    onPressed: writing || item['completable'] != true
+                    onPressed:
+                        writing ||
+                            item['status'] != 'open' ||
+                            item['kind'] == 'question'
                         ? null
                         : () async {
                             final ok = await showDialog<bool>(
