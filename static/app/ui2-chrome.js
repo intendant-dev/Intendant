@@ -301,7 +301,7 @@ function ui2WireMirrors() {
         options.push([sid, label]);
       }
     }
-    const sig = options.map((o) => o[0]).join(',') + '|' + target;
+    const sig = JSON.stringify([options, target]);
     if (switcher.dataset.sig === sig) return;
     switcher.dataset.sig = sig;
     switcher.replaceChildren(...options.map(([value, label]) => {
@@ -357,11 +357,15 @@ function ui2WireMirrors() {
     const grid = document.getElementById('session-window-grid');
     // subtree: windows live inside lane wrappers, not as direct grid
     // children (renderSessionLanes) — childList alone would miss them.
-    // Filtered to window membership changes so per-log-entry appends
-    // under the same subtree never churn the switcher rebuild.
+    // Include late session names and renames, but ignore log appends
+    // under the same subtree.
     if (grid) {
       new MutationObserver((muts) => {
         for (const m of muts) {
+          if (m.target.classList?.contains('session-window-id')) {
+            rebuildSwitcher();
+            return;
+          }
           for (const n of [...m.addedNodes, ...m.removedNodes]) {
             if (n.nodeType === 1
                 && (n.classList?.contains('session-window') || n.querySelector?.('.session-window'))) {

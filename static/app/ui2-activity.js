@@ -964,6 +964,7 @@ function ui2BuildVitalsRail() {
       <div class="ui2-rail-session" id="ui2-rail-session">No session yet</div>
     </div>
     <div class="ui2-rail-section">
+      <div class="ui2-rail-row" id="ui2-rail-model" hidden><span class="ui2-rail-label">Model</span><span class="ui2-rail-value"></span></div>
       <div class="ui2-rail-row" id="ui2-rail-git"><span class="ui2-rail-label">Working tree</span><span class="ui2-rail-value">—</span></div>
       <div class="ui2-rail-row" id="ui2-rail-ctx"><span class="ui2-rail-label">Context budget</span><span class="ui2-rail-value">—</span><div class="ui2-rail-meter"><i id="ui2-rail-ctx-fill"></i></div></div>
       <div class="ui2-rail-row" id="ui2-rail-cache"><span class="ui2-rail-label">Prompt cache</span><span class="ui2-rail-value">—</span></div>
@@ -1076,6 +1077,12 @@ function ui2RailTick(force) {
   const meta = (sid && typeof sessionMetadataById !== 'undefined' && sessionMetadataById.get(sid)) || {};
   const vitals = meta.vitals || null;
 
+  // Use the focused session's own model and effort, including the
+  // provenance caveat for values recovered from a previous run.
+  const model = vitals?.config && vitalsChipModels({ config: vitals.config }, null, sid)
+    .find(chip => chip.key === 'model');
+  ui2RailSetRow('ui2-rail-model', vitalsChipFactTextFromChip(model?.text), model?.explainLines);
+
   const git = (vitals && typeof sessionVitalsGitSegment === 'function')
     ? sessionVitalsGitSegment(vitals.git) : null;
   ui2RailSetRow('ui2-rail-git', git ? git.text : '', git ? git.titleLines : null,
@@ -1105,10 +1112,10 @@ function ui2RailTick(force) {
     if (fill.style.width !== width) fill.style.width = width;
   }
 
-  // Changes count mirrors the sub-tab badge.
+  // An empty badge after a reload can mean the file list hasn't loaded.
   const badge = document.getElementById('badge-changes');
   const badgeShown = badge && badge.style.display !== 'none' && (badge.textContent || '').trim();
-  ui2RailSetRow('ui2-rail-changes', badgeShown ? `${badgeShown.trim()} — view diff` : 'none yet', null, null);
+  ui2RailSetRow('ui2-rail-changes', badgeShown ? `${badgeShown.trim()} — view diff` : 'View changes', null, null);
 }
 
 {

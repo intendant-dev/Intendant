@@ -682,6 +682,7 @@ async function saveSettings() {
   newSessionKimiGlobalAllowedTools = selectedKimiAllowedTools;
   newSessionAgentCommands.pi = selectedPiCommand;
   newSessionAgentCommands.agy = payload.agy_command;
+  newSessionAgyGlobalModel = payload.agy_model;
   newSessionPiGlobalModel = selectedPiModel;
   newSessionPiGlobalThinking = selectedPiThinking;
   newSessionPiGlobalAllowedTools = selectedPiAllowedTools;

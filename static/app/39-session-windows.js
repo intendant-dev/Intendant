@@ -5534,6 +5534,9 @@ function sessionWindowTranscriptContentAliasesForRecord(record = {}) {
 
 function sessionWindowTranscriptSignatureParts(record = {}, fallbackSessionId = '') {
   const sessionId = String(record.session_id || record.sessionId || fallbackSessionId || '').trim();
+  // The live WASM renderer labels system rows with ℹ. Session history
+  // uses the wire source. They denote the same sender on an exact replay.
+  const source = String(record.source || '').trim().toLowerCase();
   const contentAliases = sessionWindowTranscriptContentAliasesForRecord(record);
   const content = contentAliases[0] || '';
   const eventId = String(record.event_id || record.eventId || '').trim();
@@ -5548,7 +5551,7 @@ function sessionWindowTranscriptSignatureParts(record = {}, fallbackSessionId = 
     ts: String(record.ts || record.timestamp || '').trim(),
     tsMs: record.ts_ms ?? record.tsMs,
     level: String(record.level || '').trim().toLowerCase(),
-    source: String(record.source || '').trim().toLowerCase(),
+    source: source === 'ℹ' ? 'system' : source,
     kind: String(record.kind || '').trim().toLowerCase(),
     eventId,
     itemId,
@@ -5601,6 +5604,12 @@ function sessionWindowTranscriptSignaturesFromParts(parts, options = {}) {
       signatures.push(['text', ...textParts].join('\u001f'));
     }
     if (parts.ts) signatures.push(['exact', parts.ts, ...textParts].join('\u001f'));
+    // Live round markers have only second precision. Their numbered
+    // transcript counterparts also carry milliseconds.
+    if (parts.source === 'system' && parts.level === 'info' && parts.ts &&
+        /^Round \d+ complete \(\d+ turns\)$/.test(content)) {
+      signatures.push(['round', parts.ts.replace(/\.\d{3}$/, ''), ...textParts].join('\u001f'));
+    }
     if (parts.tsMs !== undefined && parts.tsMs !== null && parts.tsMs !== '') {
       signatures.push(['exact-ms', String(parts.tsMs), ...textParts].join('\u001f'));
     }

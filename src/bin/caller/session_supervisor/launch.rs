@@ -163,6 +163,7 @@ impl SessionSupervisor {
             kimi_allowed_tools,
             kimi_plan_mode,
             kimi_swarm_mode,
+            agy_model,
             pi_model,
             pi_thinking,
             pi_allowed_tools,
@@ -545,6 +546,19 @@ impl SessionSupervisor {
                 self.loop_error(format!("Session create failed: {e}"));
                 return None;
             }
+        }
+        if let Some(model) = agy_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+        {
+            if backend != Some(external_agent::AgentBackend::Agy) {
+                self.loop_error(
+                    "Session create failed: agy_model requires Antigravity".to_string(),
+                );
+                return None;
+            }
+            project.config.agent.agy.model = Some(model.to_owned());
         }
         if let Some(model) = crate::session_config::normalize_pi_model(pi_model.as_deref()) {
             let Some(ref backend) = backend else {

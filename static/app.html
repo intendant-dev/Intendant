@@ -19739,7 +19739,8 @@ html.ui-v2 #tab-sessions .sessions-agent-select,
 html.ui-v2 #tab-sessions .sessions-agent-managed-context-select,
 html.ui-v2 #tab-sessions .sessions-agent-command-input,
 html.ui-v2 #tab-sessions .sessions-new-session-field > select,
-html.ui-v2 #tab-sessions .sessions-new-external-grid input,
+html.ui-v2 #tab-sessions .sessions-new-external-grid input:not([type=checkbox]),
+html.ui-v2 #tab-sessions .sessions-new-external-grid textarea,
 html.ui-v2 #tab-sessions .sessions-new-external-grid select {
   height: auto;
   min-height: 36px;
@@ -19822,6 +19823,11 @@ html.ui-v2 #tab-sessions .sessions-project-status.ok { color: var(--green); }
 html.ui-v2 #tab-sessions .sessions-project-status.warn { color: var(--amber); }
 html.ui-v2 #tab-sessions .sessions-project-status.error { color: var(--rose); }
 
+html.ui-v2 #tab-sessions .sessions-new-agent-picker {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  align-items: start;
+}
+
 /* Execution segmented (accent choice variant); the v1 select hides under
    the flag — it stays the wire-format source of truth. */
 html.ui-v2 #tab-sessions #new-session-execution-wrap { display: none; }
@@ -19882,8 +19888,31 @@ html.ui-v2 #tab-sessions .sessions-new-external-fold > summary {
 }
 html.ui-v2 #tab-sessions .sessions-new-external-fold > summary::before { color: var(--text-3); }
 html.ui-v2 #tab-sessions .sessions-new-external-fold > summary:hover { color: var(--text); }
-html.ui-v2 #tab-sessions .sessions-new-external-fold .ui-fold-hint { color: var(--text-3); }
-html.ui-v2 #tab-sessions .sessions-new-external-grid input,
+html.ui-v2 #tab-sessions .sessions-new-external-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
+html.ui-v2 #tab-sessions .sessions-new-external-grid [data-external-agent=agy] { grid-column: 1 / -1; }
+html.ui-v2 #tab-sessions .sessions-new-external-grid input[type=checkbox] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--iris);
+}
+html.ui-v2 #tab-sessions .sessions-new-external-grid textarea {
+  width: 100%;
+  resize: vertical;
+  box-sizing: border-box;
+}
+html.ui-v2 #tab-sessions .sessions-new-external-fold .sessions-agent-note:not(.warn) {
+  color: var(--text-2);
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.5;
+  font-size: 12px;
+}
+html.ui-v2 #tab-sessions .sessions-new-external-fold .sessions-agent-note:empty { display: none; }
+html.ui-v2 #tab-sessions .sessions-new-external-grid textarea,
+html.ui-v2 #tab-sessions .sessions-new-external-grid input:not([type=checkbox]),
 html.ui-v2 #tab-sessions .sessions-new-external-grid select { background: var(--surface); }
 /* Technical option vocabularies read as values → mono. */
 html.ui-v2 #tab-sessions .sessions-new-external-grid select,
@@ -22215,6 +22244,15 @@ html.ui-v2 #approval-panel .approval-command {
   margin: 11px 0 8px;
   overflow-wrap: anywhere;
 }
+html.ui-v2 #approval-panel .approval-command.is-diff {
+  max-height: min(40dvh, 420px);
+  word-break: normal;
+  tab-size: 2;
+}
+html.ui-v2 #approval-panel .approval-command.is-diff > span {
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
 html.ui-v2 #approval-panel .approval-category {
   display: inline-block;
   font-family: var(--mono);
@@ -22566,6 +22604,7 @@ html.ui-v2 #ui2-vitals-rail { display: none; }
     overflow: hidden;
   }
   html.ui-v2:not([data-ui2-layout="grid"]) #activity-log-pane { padding-right: 288px; }
+  html.ui-v2:not([data-ui2-layout="grid"]) #activity-log-pane #approval-panel.visible { right: 288px; }
 }
 html.ui-v2 .ui2-rail-row[hidden] { display: none; }
 html.ui-v2 .ui2-rail-head { padding: 12px 14px 10px; border-bottom: 1px solid var(--line); }
@@ -34386,10 +34425,10 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
               </fieldset>
             </div>
             <div id="control-agy-section" class="control-hint" style="display:none">
-              Antigravity uses the local <code>agy</code> login. Change its model and terminal sandbox in Settings &rarr; Providers &amp; models. The changes apply on the next launch.
+              Antigravity uses the local <code>agy</code> login. Choose a model in New Session or set defaults in Settings &rarr; Models &amp; API keys. Changes apply at launch.
             </div>
             <div id="control-no-backend" class="control-disabled-overlay" style="display:none">
-              Choose an external agent in Settings &rarr; Providers &amp; models to see its controls.
+              Choose an external agent in Settings &rarr; Models &amp; API keys to see its controls.
             </div>
           </div>
         </div>
@@ -35187,10 +35226,9 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                   <button type="button" class="ui-btn sessions-unfueled-add-keys" onclick="focusSettingsApiKeys()">Add API keys</button>
                   <button type="button" class="ui-btn sessions-unfueled-signin" onclick="focusSettingsAgentSignin()">Agent accounts</button>
                 </div>
-                <details class="ui-fold sessions-new-external-fold" id="new-session-external-fold">
+                <details class="ui-fold sessions-new-external-fold hidden" id="new-session-external-fold">
                   <summary>External agent options</summary>
                   <div class="ui-fold-body">
-                    <p class="ui-fold-hint">Choose an external agent above to enable its options.</p>
                     <div class="sessions-new-agent-row sessions-new-external-grid">
                       <div class="sessions-new-session-field">
                         <label for="new-session-agent-command">Binary path</label>
@@ -35199,7 +35237,12 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                           <button type="button" id="new-session-agent-command-browse" class="sessions-project-browse" onclick="openAgentBinaryPicker()" disabled>Browse</button>
                         </div>
                       </div>
-                      <label class="sessions-new-session-field" for="new-session-codex-model-select">
+                      <label class="sessions-new-session-field" for="new-session-agy-model" data-external-agent="agy">
+                        Model for this session
+                        <input id="new-session-agy-model" class="sessions-agent-command-input" type="text" autocomplete="off" spellcheck="false" placeholder="Account default" aria-describedby="new-session-agy-help" disabled>
+                        <span class="sessions-agent-note" id="new-session-agy-help">Use an ID from <code>agy models</code> or leave blank for the default.</span>
+                      </label>
+                      <label class="sessions-new-session-field" for="new-session-codex-model-select" data-external-agent="codex">
                         Codex model
                         <select id="new-session-codex-model-select" onchange="onNewSessionCodexModelSelectChange()" disabled>
                           <option value="">Global setting</option>
@@ -35210,13 +35253,13 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                         Custom model id
                         <input id="new-session-codex-model" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. staged-model-id" disabled>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-codex-reasoning-effort">
+                      <label class="sessions-new-session-field" for="new-session-codex-reasoning-effort" data-external-agent="codex">
                         Reasoning effort
                         <select id="new-session-codex-reasoning-effort" disabled>
                           <option value="">Model / global default</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-claude-model-select">
+                      <label class="sessions-new-session-field" for="new-session-claude-model-select" data-external-agent="claude-code">
                         Claude model
                         <select id="new-session-claude-model-select" onchange="onNewSessionClaudeModelSelectChange()" disabled>
                           <option value="">Global setting</option>
@@ -35231,7 +35274,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                         Custom model id
                         <input id="new-session-claude-model" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. claude-haiku-4-5-20251001" disabled>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-claude-permission-mode">
+                      <label class="sessions-new-session-field" for="new-session-claude-permission-mode" data-external-agent="claude-code">
                         Permissions
                         <select id="new-session-claude-permission-mode" disabled>
                           <option value="">Global setting</option>
@@ -35243,7 +35286,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                           <option value="bypassPermissions">bypassPermissions</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-claude-effort">
+                      <label class="sessions-new-session-field" for="new-session-claude-effort" data-external-agent="claude-code">
                         Effort
                         <select id="new-session-claude-effort" disabled>
                           <option value="">Global setting</option>
@@ -35255,7 +35298,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                           <option value="ultracode">ultracode</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-model-select">
+                      <label class="sessions-new-session-field" for="new-session-kimi-model-select" data-external-agent="kimi">
                         Kimi model
                         <!-- Options are the daemon-learned Kimi catalog
                              (populateNewSessionKimiModelSelect); no
@@ -35269,7 +35312,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                         Custom model id
                         <input id="new-session-kimi-model" type="text" autocomplete="off" spellcheck="false" placeholder="model id from Kimi's catalog" disabled>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-thinking">
+                      <label class="sessions-new-session-field" for="new-session-kimi-thinking" data-external-agent="kimi">
                         Kimi thinking
                         <select id="new-session-kimi-thinking" disabled>
                           <option value="">Global setting</option>
@@ -35281,7 +35324,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                           <option value="max">max</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-permission-mode">
+                      <label class="sessions-new-session-field" for="new-session-kimi-permission-mode" data-external-agent="kimi">
                         Kimi permissions
                         <select id="new-session-kimi-permission-mode" disabled>
                           <option value="">Global setting</option>
@@ -35290,15 +35333,15 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                           <option value="yolo">yolo</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-plan-mode">
+                      <label class="sessions-new-session-field" for="new-session-kimi-plan-mode" data-external-agent="kimi">
                         Kimi plan mode
                         <input id="new-session-kimi-plan-mode" type="checkbox" disabled>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-swarm-mode">
+                      <label class="sessions-new-session-field" for="new-session-kimi-swarm-mode" data-external-agent="kimi">
                         Kimi swarm mode
                         <input id="new-session-kimi-swarm-mode" type="checkbox" disabled>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-tools-mode">
+                      <label class="sessions-new-session-field" for="new-session-kimi-tools-mode" data-external-agent="kimi">
                         Kimi active tools
                         <select id="new-session-kimi-tools-mode" onchange="onNewSessionKimiToolsModeChange()" disabled>
                           <option value="inherit">Global setting</option>
@@ -35306,15 +35349,15 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                           <option value="none">No optional tools</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-allowed-tools">
+                      <label class="sessions-new-session-field" for="new-session-kimi-allowed-tools" data-external-agent="kimi">
                         Exact tool names
                         <textarea id="new-session-kimi-allowed-tools" rows="2" autocomplete="off" spellcheck="false" placeholder="Read, Write" disabled></textarea>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-pi-model">
+                      <label class="sessions-new-session-field" for="new-session-pi-model" data-external-agent="pi">
                         Pi model
                         <input id="new-session-pi-model" type="text" autocomplete="off" spellcheck="false" placeholder="Global setting, or provider/model" disabled>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-pi-thinking">
+                      <label class="sessions-new-session-field" for="new-session-pi-thinking" data-external-agent="pi">
                         Pi thinking
                         <select id="new-session-pi-thinking" disabled>
                           <option value="">Global setting</option>
@@ -35327,7 +35370,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                           <option value="max">max</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-pi-tools-mode">
+                      <label class="sessions-new-session-field" for="new-session-pi-tools-mode" data-external-agent="pi">
                         Pi active tools
                         <select id="new-session-pi-tools-mode" onchange="onNewSessionPiToolsModeChange()" disabled>
                           <option value="inherit">Global setting</option>
@@ -35335,11 +35378,11 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                           <option value="none">No tools</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-pi-allowed-tools">
+                      <label class="sessions-new-session-field" for="new-session-pi-allowed-tools" data-external-agent="pi">
                         Exact Pi tool names
                         <textarea id="new-session-pi-allowed-tools" rows="2" autocomplete="off" spellcheck="false" placeholder="read, bash, edit, write" disabled></textarea>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-codex-sandbox">
+                      <label class="sessions-new-session-field" for="new-session-codex-sandbox" data-external-agent="codex">
                         Sandbox
                         <select id="new-session-codex-sandbox" disabled>
                           <option value="workspace-write">workspace-write</option>
@@ -35347,7 +35390,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                           <option value="read-only">read-only</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-codex-approval-policy">
+                      <label class="sessions-new-session-field" for="new-session-codex-approval-policy" data-external-agent="codex">
                         Approval
                         <select id="new-session-codex-approval-policy" disabled>
                           <option value="on-request">on-request</option>
@@ -35355,14 +35398,14 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                           <option value="untrusted">untrusted</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-codex-managed-context">
+                      <label class="sessions-new-session-field" for="new-session-codex-managed-context" data-external-agent="codex">
                         Managed context
                         <select id="new-session-codex-managed-context" class="sessions-agent-managed-context-select" disabled>
                           <option value="vanilla">vanilla</option>
                           <option value="managed">managed</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-codex-context-archive">
+                      <label class="sessions-new-session-field" for="new-session-codex-context-archive" data-external-agent="codex">
                         Context replay
                         <select id="new-session-codex-context-archive" class="sessions-agent-context-archive-select" disabled>
                           <option value="summary">summary</option>
@@ -35370,7 +35413,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
                           <option value="off">off</option>
                         </select>
                       </label>
-                      <div class="sessions-new-session-field">
+                      <div class="sessions-new-session-field" data-external-agent="codex">
                         Service tier
                         <label class="sessions-new-fast-toggle disabled" id="new-session-codex-fast-wrap" title="Start the new Codex session with Fast service tier">
                           <input id="new-session-codex-fast" type="checkbox" disabled>
@@ -37658,7 +37701,7 @@ function ui2WireMirrors() {
         options.push([sid, label]);
       }
     }
-    const sig = options.map((o) => o[0]).join(',') + '|' + target;
+    const sig = JSON.stringify([options, target]);
     if (switcher.dataset.sig === sig) return;
     switcher.dataset.sig = sig;
     switcher.replaceChildren(...options.map(([value, label]) => {
@@ -37714,11 +37757,15 @@ function ui2WireMirrors() {
     const grid = document.getElementById('session-window-grid');
     // subtree: windows live inside lane wrappers, not as direct grid
     // children (renderSessionLanes) — childList alone would miss them.
-    // Filtered to window membership changes so per-log-entry appends
-    // under the same subtree never churn the switcher rebuild.
+    // Include late session names and renames, but ignore log appends
+    // under the same subtree.
     if (grid) {
       new MutationObserver((muts) => {
         for (const m of muts) {
+          if (m.target.classList?.contains('session-window-id')) {
+            rebuildSwitcher();
+            return;
+          }
           for (const n of [...m.addedNodes, ...m.removedNodes]) {
             if (n.nodeType === 1
                 && (n.classList?.contains('session-window') || n.querySelector?.('.session-window'))) {
@@ -39754,6 +39801,7 @@ function ui2BuildVitalsRail() {
       <div class="ui2-rail-session" id="ui2-rail-session">No session yet</div>
     </div>
     <div class="ui2-rail-section">
+      <div class="ui2-rail-row" id="ui2-rail-model" hidden><span class="ui2-rail-label">Model</span><span class="ui2-rail-value"></span></div>
       <div class="ui2-rail-row" id="ui2-rail-git"><span class="ui2-rail-label">Working tree</span><span class="ui2-rail-value">—</span></div>
       <div class="ui2-rail-row" id="ui2-rail-ctx"><span class="ui2-rail-label">Context budget</span><span class="ui2-rail-value">—</span><div class="ui2-rail-meter"><i id="ui2-rail-ctx-fill"></i></div></div>
       <div class="ui2-rail-row" id="ui2-rail-cache"><span class="ui2-rail-label">Prompt cache</span><span class="ui2-rail-value">—</span></div>
@@ -39866,6 +39914,12 @@ function ui2RailTick(force) {
   const meta = (sid && typeof sessionMetadataById !== 'undefined' && sessionMetadataById.get(sid)) || {};
   const vitals = meta.vitals || null;
 
+  // Use the focused session's own model and effort, including the
+  // provenance caveat for values recovered from a previous run.
+  const model = vitals?.config && vitalsChipModels({ config: vitals.config }, null, sid)
+    .find(chip => chip.key === 'model');
+  ui2RailSetRow('ui2-rail-model', vitalsChipFactTextFromChip(model?.text), model?.explainLines);
+
   const git = (vitals && typeof sessionVitalsGitSegment === 'function')
     ? sessionVitalsGitSegment(vitals.git) : null;
   ui2RailSetRow('ui2-rail-git', git ? git.text : '', git ? git.titleLines : null,
@@ -39895,10 +39949,10 @@ function ui2RailTick(force) {
     if (fill.style.width !== width) fill.style.width = width;
   }
 
-  // Changes count mirrors the sub-tab badge.
+  // An empty badge after a reload can mean the file list hasn't loaded.
   const badge = document.getElementById('badge-changes');
   const badgeShown = badge && badge.style.display !== 'none' && (badge.textContent || '').trim();
-  ui2RailSetRow('ui2-rail-changes', badgeShown ? `${badgeShown.trim()} — view diff` : 'none yet', null, null);
+  ui2RailSetRow('ui2-rail-changes', badgeShown ? `${badgeShown.trim()} — view diff` : 'View changes', null, null);
 }
 
 {
@@ -39985,7 +40039,7 @@ import * as THREE from '/three.module.min.js';
 // daemon upgrade, tabs left open would otherwise keep running old code
 // against the new daemon indefinitely (the "stale photograph" multi-tab
 // failure class).
-const INTENDANT_APP_BUILD = '3c70615b6cbf3a16';
+const INTENDANT_APP_BUILD = '8ffa8ec0f4d4020d';
 
 let staleBuildNudged = false;
 function maybeNudgeStaleBuild(serverBuild) {
@@ -41095,7 +41149,7 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
     if (needsAgyLogin) {
       const command = document.createElement('code');
       command.textContent = 'agy login --no-browser';
-      note.append('Antigravity uses its own account. To sign in, run ', command, ' on the host.');
+      note.append('Antigravity uses your local account. If prompted to sign in, run ', command, ' on the host.');
     }
   }
   applyUnfueledInstallActions(empty);
@@ -60131,6 +60185,7 @@ let newSessionKimiGlobalPermissionMode = 'manual';
 let newSessionKimiGlobalPlanMode = false;
 let newSessionKimiGlobalSwarmMode = false;
 let newSessionKimiGlobalAllowedTools = null;
+let newSessionAgyGlobalModel = '';
 let newSessionPiGlobalModel = '';
 let newSessionPiGlobalThinking = '';
 let newSessionPiGlobalAllowedTools = null;
@@ -64127,6 +64182,7 @@ function retireExternalWrapperSessionWindow(wrapperId, backendId) {
     ended: wrapperWin.ended,
   });
   transferSessionWindowHistory(wrapperWin, backendWin, backendSid);
+  wrapperWin.logResizeObserver?.disconnect();
   wrapperWin.el.remove();
   sessionWindows.delete(wrapperSid);
   if (maximizedSessionWindowId === wrapperSid) maximizedSessionWindowId = backendSid;
@@ -69800,6 +69856,9 @@ function sessionWindowTranscriptContentAliasesForRecord(record = {}) {
 
 function sessionWindowTranscriptSignatureParts(record = {}, fallbackSessionId = '') {
   const sessionId = String(record.session_id || record.sessionId || fallbackSessionId || '').trim();
+  // The live WASM renderer labels system rows with ℹ. Session history
+  // uses the wire source. They denote the same sender on an exact replay.
+  const source = String(record.source || '').trim().toLowerCase();
   const contentAliases = sessionWindowTranscriptContentAliasesForRecord(record);
   const content = contentAliases[0] || '';
   const eventId = String(record.event_id || record.eventId || '').trim();
@@ -69814,7 +69873,7 @@ function sessionWindowTranscriptSignatureParts(record = {}, fallbackSessionId = 
     ts: String(record.ts || record.timestamp || '').trim(),
     tsMs: record.ts_ms ?? record.tsMs,
     level: String(record.level || '').trim().toLowerCase(),
-    source: String(record.source || '').trim().toLowerCase(),
+    source: source === 'ℹ' ? 'system' : source,
     kind: String(record.kind || '').trim().toLowerCase(),
     eventId,
     itemId,
@@ -69867,6 +69926,12 @@ function sessionWindowTranscriptSignaturesFromParts(parts, options = {}) {
       signatures.push(['text', ...textParts].join('\u001f'));
     }
     if (parts.ts) signatures.push(['exact', parts.ts, ...textParts].join('\u001f'));
+    // Live round markers have only second precision. Their numbered
+    // transcript counterparts also carry milliseconds.
+    if (parts.source === 'system' && parts.level === 'info' && parts.ts &&
+        /^Round \d+ complete \(\d+ turns\)$/.test(content)) {
+      signatures.push(['round', parts.ts.replace(/\.\d{3}$/, ''), ...textParts].join('\u001f'));
+    }
     if (parts.tsMs !== undefined && parts.tsMs !== null && parts.tsMs !== '') {
       signatures.push(['exact-ms', String(parts.tsMs), ...textParts].join('\u001f'));
     }
@@ -74246,6 +74311,7 @@ function removeSessionWindow(sessionId) {
     for (const entry of win.logHistory || []) {
       if (entry?.dataset) delete entry.dataset.sessionWindowHistory;
     }
+    win.logResizeObserver?.disconnect();
     win.el.remove();
     sessionWindows.delete(sid);
   }
@@ -75253,6 +75319,16 @@ function ensureSessionWindow(sessionId, meta = {}) {
     laneExpanded: false,
   };
   sessionWindows.set(sid, win);
+  // Composer wrapping and switching tabs can resize the log after the
+  // window resize event, or without one. Preserve a reader's scrollback.
+  if (typeof ResizeObserver === 'function') {
+    win.logResizeObserver = new ResizeObserver(([entry]) => {
+      if (win.followOutput && !win.minimized && entry.contentRect.height > 0) {
+        log.scrollTop = log.scrollHeight;
+      }
+    });
+    win.logResizeObserver.observe(log);
+  }
   renderSessionWindowLogPlaceholder(win);
   updateSessionWindowHeaderCollapseState(sid);
   syncSessionWindowMetadataRefresh();
@@ -76536,6 +76612,16 @@ function renderInlineMarkdown(text) {
   });
 
   escaped = escaped
+    // Local agent references point into the daemon's filesystem. Render
+    // the location as escaped code, never a navigable browser file URL.
+    .replace(/\[([^\]\n]+)\]\((file:\/\/\/[^\s)#]+)(?:#L(\d+)(?:-L?(\d+))?)?\)/g,
+      (match, label, path, start, end) => {
+        if (match.includes('\u0000')) return match;
+        const lines = start ? ':' + start + (end ? '–' + end : '') : '';
+        const key = `\u0000CODE${codeSpans.length}\u0000`;
+        codeSpans.push(`<code title="${path}">${label}${lines}</code>`);
+        return key;
+      })
     .replace(
       /\[([^\]\n]+)\]\((?:&lt;([^\n]*?)&gt;|(https?:\/\/[^\s)]+|mailto:[^\s)]+|#[^\s)]+|\/[^\s)]+))\)/g,
       (match, label, bracketedTarget, bareTarget) => {
@@ -79077,6 +79163,31 @@ function revealActivityLogPanel() {
   }
 }
 
+// Approval text is untrusted. Keep its exact textContent for copying and
+// for the other approval surfaces, including newlines and the final line.
+function renderApprovalCommand(command, category) {
+  const box = document.getElementById('approval-command');
+  const text = String(command ?? '');
+  const diff = String(category).toLowerCase() === 'file_write' && /^@@ /m.test(text);
+  box.classList.toggle('is-diff', diff);
+  box.textContent = text;
+  if (diff && text.length <= 160000) {
+    const fragment = document.createDocumentFragment();
+    for (const line of text.split('\n')) {
+      if (fragment.lastChild) fragment.append('\n');
+      const span = document.createElement('span');
+      if (line.startsWith('@@ ')) span.className = 'diff-line-hunk';
+      else if (line.startsWith('+++ ') || line.startsWith('--- ')) span.className = 'diff-line-file';
+      else if (line.startsWith('+')) span.className = 'diff-line-add';
+      else if (line.startsWith('-')) span.className = 'diff-line-del';
+      span.textContent = line;
+      fragment.append(span);
+    }
+    box.replaceChildren(fragment);
+  }
+  box.scrollTop = 0;
+}
+
 function showApproval(id, command, category, sessionId, hostId) {
   if (processingLogReplay) return;
   const host = hostId || '';
@@ -79122,7 +79233,7 @@ function showApproval(id, command, category, sessionId, hostId) {
       focusSessionWindow(pendingApprovalSessionId);
     }
   }
-  document.getElementById('approval-command').textContent = command;
+  renderApprovalCommand(command, category);
   const approvalCategoryEl = document.getElementById('approval-category');
   approvalCategoryEl.textContent = category || '';
   // No category (older sessions, rehydrated approvals) → no empty pill.
@@ -126610,6 +126721,7 @@ async function saveSettings() {
   newSessionKimiGlobalAllowedTools = selectedKimiAllowedTools;
   newSessionAgentCommands.pi = selectedPiCommand;
   newSessionAgentCommands.agy = payload.agy_command;
+  newSessionAgyGlobalModel = payload.agy_model;
   newSessionPiGlobalModel = selectedPiModel;
   newSessionPiGlobalThinking = selectedPiThinking;
   newSessionPiGlobalAllowedTools = selectedPiAllowedTools;
@@ -136508,6 +136620,7 @@ function setNewSessionAgentDefaults(settings) {
   newSessionKimiGlobalPlanMode = !!settings.kimi_plan_mode;
   newSessionKimiGlobalSwarmMode = !!settings.kimi_swarm_mode;
   newSessionKimiGlobalAllowedTools = kimiAllowedToolsFromSettings(settings);
+  newSessionAgyGlobalModel = String(settings.agy_model || '').trim();
   newSessionPiGlobalModel = String(settings.pi_model || '').trim();
   newSessionPiGlobalThinking = String(settings.pi_thinking || '').trim();
   newSessionPiGlobalAllowedTools = piAllowedToolsFromSettings(settings);
@@ -136589,33 +136702,48 @@ function renderNewSessionAgentControls(options = {}) {
   const selectedAgent = normalizeAgentId(select.value);
   const effectiveAgent = effectiveNewSessionAgentId();
   const hasExternalAgent = !!selectedAgent;
-  // The external-options fold follows the backend choice: open while an
-  // external agent is selected (or is the configured default), closed for
-  // the internal agent.
+  const isExternalEffective = !!normalizeAgentId(effectiveAgent);
+  // The external-options fold follows the backend choice: visible and open
+  // while an external agent is selected (or is the configured default),
+  // hidden for the internal agent. Only options for the effective external
+  // agent (plus the shared binary picker) are shown.
   const externalFold = document.getElementById('new-session-external-fold');
   if (externalFold) {
-    externalFold.open = hasExternalAgent ||
-      (!!effectiveAgent && effectiveAgent !== 'internal' && effectiveAgent !== 'intendant');
+    externalFold.classList.toggle('hidden', !isExternalEffective);
+    // Keep a manual collapse through availability and settings refreshes.
+    if (externalFold.dataset.agent !== effectiveAgent) {
+      externalFold.dataset.agent = effectiveAgent;
+      externalFold.open = isExternalEffective;
+      externalFold.querySelector('summary').textContent = isExternalEffective
+        ? prettyAgentName(effectiveAgent) + ' options' : 'External agent options';
+    }
+    externalFold.querySelectorAll('[data-external-agent]').forEach((el) => {
+      el.classList.toggle('hidden', el.dataset.externalAgent !== effectiveAgent);
+    });
   }
   // Execution shape (auto / orchestrate / direct) only applies to the
   // internal agent — external CLIs run their own loops.
   const executionSel = document.getElementById('new-session-execution');
   if (executionSel) {
-    const appliesToInternal =
-      !effectiveAgent || effectiveAgent === 'internal' || effectiveAgent === 'intendant';
-    executionSel.disabled = !appliesToInternal;
-    if (!appliesToInternal) executionSel.value = '';
-    document
-      .getElementById('new-session-execution-wrap')
-      ?.classList.toggle('disabled', !appliesToInternal);
+    executionSel.disabled = isExternalEffective;
+    if (isExternalEffective) executionSel.value = '';
+    document.getElementById('new-session-execution-wrap')?.classList.toggle('hidden', isExternalEffective);
   }
   commandInput.disabled = !hasExternalAgent;
   if (browseBtn) browseBtn.disabled = !hasExternalAgent;
-  commandInput.placeholder = hasExternalAgent
-    ? commandDefaultForNewSessionAgent(selectedAgent)
+  commandInput.placeholder = isExternalEffective
+    ? commandDefaultForNewSessionAgent(effectiveAgent)
     : 'Select an external agent';
+  commandInput.title = isExternalEffective && !hasExternalAgent
+    ? 'Select the agent directly to override its binary path.' : '';
   if (!hasExternalAgent || options.replaceCommand) {
     commandInput.value = '';
+  }
+  const agyModelInput = document.getElementById('new-session-agy-model');
+  if (agyModelInput) {
+    agyModelInput.disabled = effectiveAgent !== 'agy';
+    if (agyModelInput.disabled) agyModelInput.value = '';
+    agyModelInput.placeholder = newSessionAgyGlobalModel || 'Account default';
   }
   const claudeModelSel = document.getElementById('new-session-claude-model-select');
   const claudeModelInp = document.getElementById('new-session-claude-model');
@@ -136941,7 +137069,7 @@ function ui2SyncExecSeg() {
   if (!sel) return;
   const value = sel.value || '';
   const disabled = !!sel.disabled;
-  ui2ExecSegEl.classList.toggle('disabled', disabled);
+  ui2ExecSegEl.parentElement.classList.toggle('hidden', disabled);
   for (const btn of ui2ExecSegEl.querySelectorAll('button[data-exec]')) {
     const active = (btn.dataset.exec || '') === value;
     btn.classList.toggle('is-accent', active && !disabled);
@@ -136950,9 +137078,7 @@ function ui2SyncExecSeg() {
   }
   if (ui2ExecNoteEl) {
     const choice = UI2_EXEC_CHOICES.find(c => c.value === value) || UI2_EXEC_CHOICES[0];
-    ui2ExecNoteEl.textContent = disabled
-      ? 'Execution shape applies to the internal agent — external CLIs run their own loops.'
-      : choice.note;
+    ui2ExecNoteEl.textContent = choice.note;
   }
 }
 
@@ -137357,6 +137483,10 @@ async function startNewSession() {
       msg.kimi_allowed_tools = toolsMode;
     }
   }
+  if (effectiveNewSessionAgentId() === 'agy') {
+    const model = document.getElementById('new-session-agy-model')?.value.trim();
+    if (model) msg.agy_model = model;
+  }
   if (effectiveNewSessionAgentId() === 'pi') {
     const model = document.getElementById('new-session-pi-model')?.value.trim() || '';
     if (model) msg.pi_model = model;
@@ -137404,6 +137534,8 @@ async function startNewSession() {
   // The request is on the wire: remember the submitted launch options as
   // the next visit's prefill (applyNewSessionAgentPrefs).
   saveNewSessionAgentPrefs();
+  // The Antigravity pin belongs to this session only.
+  if (msg.agy_model) document.getElementById('new-session-agy-model').value = '';
 
   updateNewSessionSpawnNotice('pending', 'Spawning new session...');
   showControlToast('info', 'Spawning new session...');

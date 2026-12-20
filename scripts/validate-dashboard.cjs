@@ -1941,7 +1941,7 @@ async function runDashboardClaudeBillingSelfTests() {
     };
   };
   const elements = new Map([
-    'new-session-input', 'new-session-agent', 'new-session-agent-command',
+    'new-session-input', 'new-session-agent', 'new-session-agent-command', 'new-session-agy-model',
     'new-session-claude-auth-mode', 'new-session-claude-auth-mode-wrap', 'new-session-external-fold',
     'session-config-modal', 'session-config-save', 'session-config-save-restart',
     'session-config-close', 'session-config-cancel',
@@ -1950,6 +1950,15 @@ async function runDashboardClaudeBillingSelfTests() {
     'session-config-claude-model', 'session-config-claude-model-row',
   ].map(id => [id, makeElement()]));
   const get = id => elements.get(id);
+  const fold = get('new-session-external-fold');
+  const summary = makeElement();
+  fold.dataset = {};
+  fold.querySelector = selector => selector === 'summary' ? summary : null;
+  const fields = [...shell.matchAll(/data-external-agent="([^"]+)"/g)].map(match =>
+    Object.assign(makeElement(), { dataset: { externalAgent: match[1] } }));
+  assert.deepStrictEqual([...new Set(fields.map(field => field.dataset.externalAgent))].sort(),
+    ['agy', 'claude-code', 'codex', 'kimi', 'pi']);
+  fold.querySelectorAll = selector => selector === '[data-external-agent]' ? fields : [];
   const configActions = [...dialogs.matchAll(/<button\b([^>]*)>([^<]*)<\/button>/g)]
     .map(match => ({
       id: match[1].match(/\bid="(session-config-(?:save|save-restart))"/)?.[1],
@@ -1987,6 +1996,7 @@ async function runDashboardClaudeBillingSelfTests() {
     sessionMetadataById: new Map(), sessionWindows: new Map(), _cachedSessions: [fixture],
     stationSessionConfigDrafts: new Map(), stationSessionConfigResult: null,
     newSessionConfiguredAgent: '', newSessionAgentCommands: {}, externalAgentAvailability: [],
+    newSessionAgyGlobalModel: 'project-model',
     newSessionSpawnPending: false, newSessionCodexLaunchDefaultsLoaded: false, pendingAttachments: [],
     document: { getElementById: id => elements.get(id) || null, createElement: makeElement },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; },
@@ -2065,10 +2075,17 @@ async function runDashboardClaudeBillingSelfTests() {
     get('new-session-agent').value = agent;
     sandbox.renderNewSessionAgentControls();
     assert.strictEqual(get('new-session-claude-auth-mode-wrap').classList.contains('hidden'), agent !== 'claude-code');
+    assert.strictEqual(fold.classList.contains('hidden'), agent === 'internal');
+    assert.strictEqual(fold.open, agent !== 'internal');
+    for (const field of fields) {
+      assert.strictEqual(field.classList.contains('hidden'), field.dataset.externalAgent !== agent);
+    }
+    assert.strictEqual(get('new-session-agy-model').disabled, agent !== 'agy');
     await sandbox.startNewSession();
     const message = sent.pop();
     assert.strictEqual(message.action, 'create_session');
     assert.strictEqual(message.agent, agent);
+    assert.strictEqual(message.agy_model, undefined);
     assert.strictEqual(message.claude_auth_mode, agent === 'claude-code' ? 'api-key' : undefined);
     assert.ok(Object.keys(message).every(key => !/api_key|secret|token/.test(key)), 'only the mode travels to the daemon');
   }
@@ -2078,11 +2095,31 @@ async function runDashboardClaudeBillingSelfTests() {
   }
   assert.strictEqual(sandbox.normalizeAgentId('gemini'), '');
   assert.strictEqual(get('new-session-agent-command').placeholder, 'agy');
+  const agyModel = get('new-session-agy-model');
+  assert.strictEqual(agyModel.placeholder, 'project-model');
+  agyModel.value = ' session-model ';
   get('new-session-agent-command').value = ' /opt/agy ';
   await sandbox.startNewSession();
   assert.deepStrictEqual(sent.pop(), {
     action: 'create_session', task: get('new-session-input').value, agent: 'agy', agent_command: '/opt/agy',
+    agy_model: 'session-model',
   });
+  assert.strictEqual(agyModel.value, '', 'a session override does not become the next default');
+  get('new-session-agent').value = '';
+  sandbox.newSessionConfiguredAgent = 'agy';
+  sandbox.renderNewSessionAgentControls();
+  assert.strictEqual(summary.textContent, 'Antigravity options');
+  assert.strictEqual(agyModel.disabled, false);
+  agyModel.value = 'one-off';
+  await sandbox.startNewSession();
+  assert.deepStrictEqual(sent.pop(), {
+    action: 'create_session', task: get('new-session-input').value, agy_model: 'one-off',
+  });
+  agyModel.value = 'discard-on-switch';
+  sandbox.newSessionConfiguredAgent = '';
+  sandbox.renderNewSessionAgentControls();
+  assert.strictEqual(agyModel.value, '');
+  assert.ok(fold.classList.contains('hidden'));
   const agy = {
     session_id: 'wrapper', source: 'intendant', source_label: 'Intendant',
     backend_session_id: 'thread', backend_source: 'agy',
@@ -3086,6 +3123,33 @@ async function checkDashboardViewport() {
   })) {
     await visit(tab);
     fits(selector);
+    if (tab === 'sessions') {
+      const previous = find('#sessions-subtabs .active');
+      find('#sessions-subtabs [data-sessions-tab="new"]').click();
+      await paint();
+      const agent = find('#new-session-agent');
+      const initial = agent.value;
+      const select = value => {
+        agent.value = value;
+        agent.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      const fold = find('#new-session-external-fold');
+      select('internal');
+      assert(!fold.offsetWidth, 'internal launch shows external settings');
+      if (find('#new-session-agent option[value="agy"]:enabled')) {
+        select('agy');
+        await paint();
+        fits('#new-session-agent-command');
+        fits('#new-session-agy-model');
+        fits('#new-session-start-btn');
+        assert(!find('#new-session-agy-model').disabled, 'Antigravity model is disabled');
+        assert(![...fold.querySelectorAll('input,select,textarea')].some(el =>
+          el.offsetWidth && !['new-session-agent-command', 'new-session-agy-model'].includes(el.id)),
+          'Antigravity displays settings for another backend');
+      }
+      select(initial);
+      previous?.click();
+    }
     if (tab === 'files') fits('#files-ide-save-btn');
   }
   await visit(original);
@@ -7938,6 +8002,17 @@ async function runSelfTest() {
     dashboardHelpers.formatLogTimestampLabel(`${dateStamp(otherYearDay)}T07:48:37`),
     `${dateStamp(otherYearDay)} 07:48`,
   );
+  const systemRecord = {
+    session_id: 'backend-session', level: 'info', source: 'system',
+    ts: '07:49:30.123', content: 'Round 1 complete',
+  };
+  const systemKeys = new Set(dashboardHelpers.sessionWindowTranscriptSignaturesForRecord(systemRecord));
+  const sameSystemEvent = overrides => dashboardHelpers.sessionWindowTranscriptSignaturesForRecord({
+    ...systemRecord, source: 'ℹ', ...overrides,
+  }).some(signature => systemKeys.has(signature));
+  assert.ok(sameSystemEvent({}), 'WASM labels must match the system event in the replay');
+  assert.ok(!sameSystemEvent({ ts: '07:49:30.124' }), 'keep genuine repeat events');
+  assert.ok(!sameSystemEvent({ source: 'worker' }), 'keep other senders');
   const liveRecord = {
     session_id: 'backend-session',
     level: 'model',

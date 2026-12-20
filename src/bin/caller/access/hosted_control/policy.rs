@@ -401,6 +401,7 @@ pub fn hosted_control_msg_allowed(
             kimi_plan_mode,
             kimi_swarm_mode,
             kimi_allowed_tools,
+            agy_model,
             pi_model,
             pi_thinking,
             pi_allowed_tools,
@@ -437,6 +438,7 @@ pub fn hosted_control_msg_allowed(
                 && kimi_plan_mode.is_none()
                 && kimi_swarm_mode.is_none()
                 && kimi_allowed_tools.is_none()
+                && agy_model.is_none()
                 && pi_model.is_none()
                 && pi_thinking.is_none()
                 && pi_allowed_tools.is_none()
@@ -1138,6 +1140,16 @@ mod tests {
             }))
         ));
 
+        assert!(!hosted_control_msg_allowed(
+            &state,
+            HostedPreset::Tasks,
+            &control(serde_json::json!({
+                "action": "create_session",
+                "task": "run the task",
+                "agy_model": "model-id"
+            }))
+        ));
+
         for action in ["start_task", "follow_up", "steer"] {
             let text_key = if action == "start_task" {
                 "task"
@@ -1186,6 +1198,7 @@ mod tests {
             ("claude_effort", serde_json::json!("max")),
             ("claude_auth_mode", serde_json::json!("api-key")),
             ("claude_model", serde_json::json!("haiku")),
+            ("agy_model", serde_json::json!("model-id")),
             ("codex_reasoning_effort", serde_json::json!("xhigh")),
             ("agent_command", serde_json::json!("/tmp/evil")),
         ] {

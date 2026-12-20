@@ -596,11 +596,17 @@ const JUMP_BUTTON_PROBE_EXPRESSION = `(async () => {
     await settle();
     check(atTail(), 'seeded and anchored at the tail');
     check(!visible(), 'at tail: button hidden');
+    log.style.maxHeight = '72px';
+    await settle();
+    check(atTail() && !visible(), 'a shorter viewport keeps the newest output in view');
     // (1) QUIET window scrolled up: nothing appends afterwards — the scroll
     // recompute alone must reveal the button.
     log.scrollTop = 0;
     await settle();
     check(visible(), 'scrolled-up quiet window: button visible');
+    log.style.maxHeight = '120px';
+    await settle();
+    check(visible() && log.scrollTop === 0, 'resizing preserves scrollback while reading');
     // (4) streaming appends while scrolled up: stays visible with no
     // hidden-flicker (any class mutation whose OLD value contains "hidden"
     // means the button was hidden at some point mid-burst) and no follow
@@ -845,6 +851,11 @@ const MARKDOWN_TABLE_PROBE_EXPRESSION = `(() => {
   check(qa.render('**bold** *em* \`code\` plain')
     === '<p><strong>bold</strong> <em>em</em> <code>code</code> plain</p>',
     'non-table markdown byte-identical (control vector)');
+  const fileRef = qa.render('[index.js](file:///work/index.js#L13-L17)');
+  check(fileRef.includes('>index.js:13–17</code>') && !fileRef.includes('href='),
+    'local file references stay readable without navigating the browser');
+  check(!qa.render('[<img>](file:///work/file.js)').includes('<img>'),
+    'file reference labels stay escaped');
   check(qa.render('| a | b |') === '<p>| a | b |</p>',
     'lone piped line without a delimiter stays prose');
   return out;

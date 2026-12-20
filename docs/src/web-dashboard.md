@@ -921,7 +921,7 @@ directory is safe to delete; it rebuilds on the next scan.
   defaults on every visit so a one-off escalation or execution-shape change
   never becomes a sticky default.
 
-**Settings → Providers & models** exposes the daemon's global Codex, Claude,
+**Settings → Models & API keys** exposes the daemon's global Codex, Claude,
 Kimi, Pi, and Antigravity defaults independently of whichever backend is selected.
 With an attached project, Save writes that project's `intendant.toml`; a projectless
 daemon writes `<state-root>/intendant.toml` (normally
@@ -934,8 +934,15 @@ overlay (the overlay wins), while supported live changes use RPC.
 
 To run [Antigravity CLI](./external-agent-orchestration.md#antigravity-cli),
 sign in with `agy` on the daemon host and select **Antigravity** in **New
-Session**. Set the binary path, optional model ID, and terminal sandbox in
-**Settings → Providers & models**. Changes take effect at launch.
+Session**. The form shows only options for the selected agent, including
+when **Current setting** uses the project's default agent.
+
+In **Antigravity options**, enter an ID from `agy models` in **Model for
+this session** or leave it blank to inherit the default. The choice stays
+with that session on resume. Future sessions still use the defaults in
+**Settings → Models & API keys**, where you can also set the binary
+path and terminal sandbox. The Activity inspector shows the model and
+reasoning effort when the agent reports them.
 
 Internal sessions' window menus additionally expose **Delegate…** — spawn a
 supervised sub-agent (task, optional name, role, backend, worktree isolation)

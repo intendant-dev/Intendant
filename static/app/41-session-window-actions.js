@@ -507,6 +507,16 @@ function ensureSessionWindow(sessionId, meta = {}) {
     laneExpanded: false,
   };
   sessionWindows.set(sid, win);
+  // Composer wrapping and switching tabs can resize the log after the
+  // window resize event, or without one. Preserve a reader's scrollback.
+  if (typeof ResizeObserver === 'function') {
+    win.logResizeObserver = new ResizeObserver(([entry]) => {
+      if (win.followOutput && !win.minimized && entry.contentRect.height > 0) {
+        log.scrollTop = log.scrollHeight;
+      }
+    });
+    win.logResizeObserver.observe(log);
+  }
   renderSessionWindowLogPlaceholder(win);
   updateSessionWindowHeaderCollapseState(sid);
   syncSessionWindowMetadataRefresh();
@@ -1790,6 +1800,16 @@ function renderInlineMarkdown(text) {
   });
 
   escaped = escaped
+    // Local agent references point into the daemon's filesystem. Render
+    // the location as escaped code, never a navigable browser file URL.
+    .replace(/\[([^\]\n]+)\]\((file:\/\/\/[^\s)#]+)(?:#L(\d+)(?:-L?(\d+))?)?\)/g,
+      (match, label, path, start, end) => {
+        if (match.includes('\u0000')) return match;
+        const lines = start ? ':' + start + (end ? '–' + end : '') : '';
+        const key = `\u0000CODE${codeSpans.length}\u0000`;
+        codeSpans.push(`<code title="${path}">${label}${lines}</code>`);
+        return key;
+      })
     .replace(
       /\[([^\]\n]+)\]\((?:&lt;([^\n]*?)&gt;|(https?:\/\/[^\s)]+|mailto:[^\s)]+|#[^\s)]+|\/[^\s)]+))\)/g,
       (match, label, bracketedTarget, bareTarget) => {
@@ -4331,6 +4351,31 @@ function revealActivityLogPanel() {
   }
 }
 
+// Approval text is untrusted. Keep its exact textContent for copying and
+// for the other approval surfaces, including newlines and the final line.
+function renderApprovalCommand(command, category) {
+  const box = document.getElementById('approval-command');
+  const text = String(command ?? '');
+  const diff = String(category).toLowerCase() === 'file_write' && /^@@ /m.test(text);
+  box.classList.toggle('is-diff', diff);
+  box.textContent = text;
+  if (diff && text.length <= 160000) {
+    const fragment = document.createDocumentFragment();
+    for (const line of text.split('\n')) {
+      if (fragment.lastChild) fragment.append('\n');
+      const span = document.createElement('span');
+      if (line.startsWith('@@ ')) span.className = 'diff-line-hunk';
+      else if (line.startsWith('+++ ') || line.startsWith('--- ')) span.className = 'diff-line-file';
+      else if (line.startsWith('+')) span.className = 'diff-line-add';
+      else if (line.startsWith('-')) span.className = 'diff-line-del';
+      span.textContent = line;
+      fragment.append(span);
+    }
+    box.replaceChildren(fragment);
+  }
+  box.scrollTop = 0;
+}
+
 function showApproval(id, command, category, sessionId, hostId) {
   if (processingLogReplay) return;
   const host = hostId || '';
@@ -4376,7 +4421,7 @@ function showApproval(id, command, category, sessionId, hostId) {
       focusSessionWindow(pendingApprovalSessionId);
     }
   }
-  document.getElementById('approval-command').textContent = command;
+  renderApprovalCommand(command, category);
   const approvalCategoryEl = document.getElementById('approval-category');
   approvalCategoryEl.textContent = category || '';
   // No category (older sessions, rehydrated approvals) → no empty pill.

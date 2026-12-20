@@ -2865,6 +2865,7 @@ function removeSessionWindow(sessionId) {
     for (const entry of win.logHistory || []) {
       if (entry?.dataset) delete entry.dataset.sessionWindowHistory;
     }
+    win.logResizeObserver?.disconnect();
     win.el.remove();
     sessionWindows.delete(sid);
   }

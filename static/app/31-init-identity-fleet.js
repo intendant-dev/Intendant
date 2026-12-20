@@ -1123,7 +1123,7 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
     if (needsAgyLogin) {
       const command = document.createElement('code');
       command.textContent = 'agy login --no-browser';
-      note.append('Antigravity uses its own account. To sign in, run ', command, ' on the host.');
+      note.append('Antigravity uses your local account. If prompted to sign in, run ', command, ' on the host.');
     }
   }
   applyUnfueledInstallActions(empty);

@@ -27,7 +27,7 @@ struct Tool {
     output: String,
     // ACP can send proposed edits before permission is granted. Publish
     // changes only after the tool actually reports success.
-    diffs: Vec<(String, String)>,
+    diffs: BTreeMap<String, String>,
 }
 
 impl Updates {
@@ -189,7 +189,7 @@ impl Updates {
             let preview = update
                 .get("rawInput")
                 .filter(|v| !v.is_null())
-                .map(crate::external_agent::claude_code::tool_input_preview)
+                .map(agy_tool_preview)
                 .unwrap_or_default();
             events.push(AgentEvent::ToolStarted {
                 item_id: id.to_owned(),
@@ -287,11 +287,7 @@ impl Updates {
             .to_owned();
         if category == ApprovalCategory::FileChange {
             let diffs = match call["content"].as_array() {
-                Some(blocks) => blocks
-                    .iter()
-                    .filter_map(tool_diff)
-                    .map(|(path, diff)| (path.to_owned(), diff))
-                    .collect(),
+                Some(blocks) => tool_diffs(blocks),
                 None => tool.map(|t| t.diffs.clone()).unwrap_or_default(),
             };
             if diffs.len() == 1 {
@@ -311,10 +307,25 @@ impl Updates {
             .filter(|v| !v.is_null())
             .or_else(|| tool.and_then(|t| t.input.as_ref()))
         {
-            if !preview.is_empty() {
-                preview.push('\n');
+            // Agy often sends the exact command as both title and input.
+            // Keep all arguments when the title differs or the tool passes
+            // anything beyond its display summary and wait duration.
+            let duplicate = category == ApprovalCategory::CommandExecution
+                && input["CommandLine"].as_str() == Some(preview.as_str())
+                && input.as_object().is_some_and(|args| {
+                    args.keys().all(|key| {
+                        matches!(
+                            key.as_str(),
+                            "CommandLine" | "WaitMsBeforeAsync" | "toolSummary"
+                        )
+                    })
+                });
+            if !duplicate {
+                if !preview.is_empty() {
+                    preview.push('\n');
+                }
+                preview.push_str(&input.to_string());
             }
-            preview.push_str(&input.to_string());
         }
         (!preview.is_empty()).then_some(AgentEvent::ApprovalRequest {
             request_id,
@@ -345,11 +356,9 @@ impl Tool {
         // status-only update leaves the preceding snapshot in force.
         let mut output = String::new();
         if let Some(blocks) = update["content"].as_array() {
-            self.diffs.clear();
+            self.diffs = tool_diffs(blocks);
             for block in blocks {
-                if let Some((path, diff)) = tool_diff(block) {
-                    self.diffs.push((path.to_owned(), diff));
-                } else if let Some(text) = text_content(&block["content"]) {
+                if let Some(text) = text_content(&block["content"]) {
                     if !output.is_empty() {
                         output.push('\n');
                     }
@@ -387,6 +396,39 @@ fn text_content(content: &Value) -> Option<&str> {
         .filter(|s| content["type"] == "text" && !s.is_empty())
 }
 
+// The timeline gets a bounded preview. Permission prompts use the full
+// request above, including any command arguments or file changes.
+fn agy_tool_preview(input: &Value) -> String {
+    [
+        "CommandLine",
+        "AbsolutePath",
+        "Path",
+        "TargetFile",
+        "SearchPath",
+        "toolSummary",
+    ]
+    .iter()
+    .find_map(|key| input[*key].as_str().filter(|s| !s.is_empty()))
+    .map(|s| s.chars().take(200).collect())
+    .unwrap_or_else(|| crate::external_agent::claude_code::tool_input_preview(input))
+}
+
+// Agy sends one diff block per replacement, including many replacements
+// within a single file. Keep every hunk in order under one file header.
+fn tool_diffs(blocks: &[Value]) -> BTreeMap<String, String> {
+    let mut files = BTreeMap::new();
+    for (path, diff) in blocks.iter().filter_map(tool_diff) {
+        let entry: &mut String = files.entry(path.to_owned()).or_default();
+        if entry.is_empty() {
+            *entry = diff;
+        } else {
+            // compute_unified_diff emits exactly two file header lines.
+            entry.extend(diff.split_inclusive('\n').skip(2));
+        }
+    }
+    files
+}
+
 fn tool_diff(block: &Value) -> Option<(&str, String)> {
     if block["type"] != "diff" {
         return None;
@@ -402,7 +444,9 @@ fn tool_diff(block: &Value) -> Option<(&str, String)> {
     let new = block["newText"].as_str()?;
     Some((
         path,
-        crate::file_watcher::compute_unified_diff(old, new, path.trim_start_matches('/')),
+        // Keep the leading slash. The tracker removes the a/ and b/
+        // prefixes itself, then matches this path against files_changed.
+        crate::file_watcher::compute_unified_diff(old, new, path),
     ))
 }
 
@@ -512,6 +556,78 @@ mod tests {
             &json!({"type": "diff", "path": "file", "oldText": [], "newText": "bad"})
         )
         .is_none());
+    }
+
+    #[test]
+    fn repeated_edits_share_a_file_approval_and_a_single_change() {
+        let mut updates = Updates::default();
+        let mut edit = json!({"sessionUpdate":"tool_call","kind":"edit","toolCallId":"e",
+            "content":[{"type":"diff","path":"file","oldText":"old","newText":"new"},
+                       {"type":"diff","path":"file","oldText":"two","newText":"three"}]});
+        updates.translate(&edit);
+        for request in [edit.clone(), json!({"toolCallId":"e"})] {
+            assert!(matches!(updates.permission_event("gate".into(),&request),
+                Some(AgentEvent::FileApprovalRequest{path,diff,..}) if path=="file"
+                    && diff.matches("--- a/file").count() == 1
+                    && diff.contains("+new") && diff.contains("+three")));
+        }
+        edit["content"][1]["path"] = json!("other");
+        assert!(matches!(updates.permission_event("gate".into(), &edit),
+            Some(AgentEvent::ApprovalRequest{command,category: ApprovalCategory::FileChange,..})
+                if command.contains("+++ b/file") && command.contains("+++ b/other")));
+        let done = updates.translate(&json!({
+            "sessionUpdate":"tool_call_update","toolCallId":"e","status":"completed"
+        }));
+        assert!(
+            matches!(&done[0], AgentEvent::DiffUpdated{files_changed, unified_diff}
+            if files_changed == &["file"] && unified_diff.contains("+new") && unified_diff.contains("+three"))
+        );
+    }
+
+    #[test]
+    fn absolute_edit_does_not_create_a_second_whole_file_addition() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("existing file.txt");
+        std::fs::write(&path, "unchanged\nnew\n").unwrap();
+        let mut updates = Updates::default();
+        let events = updates.translate(&json!({
+            "sessionUpdate":"tool_call","kind":"edit","toolCallId":"e","status":"completed",
+            "content":[{"type":"diff","path":path,"oldText":"old\n","newText":"new\n"}]
+        }));
+        let AgentEvent::DiffUpdated {
+            files_changed,
+            unified_diff,
+        } = &events[1]
+        else {
+            panic!("expected a completed edit");
+        };
+        let delta = crate::ExternalDiffDeltaTracker::default()
+            .delta(root.path(), files_changed, unified_diff)
+            .unwrap();
+        assert_eq!(delta.files_changed, [path.to_str().unwrap()]);
+        assert_eq!(delta.unified_diff, *unified_diff);
+        assert!(!delta.unified_diff.contains("+unchanged"));
+    }
+
+    #[test]
+    fn agy_previews_keep_command_approvals_complete() {
+        let updates = Updates::default();
+        let mut call = json!({"toolCallId":"cmd","kind":"execute","title":"cargo test",
+            "rawInput":{"CommandLine":"cargo test","WaitMsBeforeAsync":5000,"toolSummary":"Test"}});
+        assert_eq!(agy_tool_preview(&call["rawInput"]), "cargo test");
+        assert_eq!(
+            agy_tool_preview(&json!({"Path":"src/main.rs","Edits":[]})),
+            "src/main.rs"
+        );
+        let command = |call: &Value| match updates.permission_event("gate".into(), call) {
+            Some(AgentEvent::ApprovalRequest { command, .. }) => command,
+            other => panic!("expected command approval, got {other:?}"),
+        };
+        assert_eq!(command(&call), "cargo test");
+        call["rawInput"]["Cwd"] = json!("/workspace/test");
+        assert!(command(&call).contains("/workspace/test"));
+        call["rawInput"] = json!({"CommandLine": "cargo build"});
+        assert!(command(&call).contains("cargo build"));
     }
 
     #[test]

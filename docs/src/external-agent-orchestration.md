@@ -1204,6 +1204,11 @@ expose forks, rewind, or live configuration changes. Intendant applies the
 optional `model` with `session/set_config_option` at launch. Set
 `sandbox = true` to add `--sandbox` for Antigravity's terminal commands.
 
+A local dashboard can send `agy_model` with `create_session` to override
+`[agent.agy].model` for that session. Run `agy models` on the daemon host
+to find an available ID. The session retains the selection on resume.
+Hosted control does not accept model overrides.
+
 ## Rate-limit Parking
 
 Claude Code's `rate_limit_event` with status `rejected`, correlated with the
