@@ -248,13 +248,41 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
   }
 
   // ── Device enumeration ──
-  async function refreshAudioDevices() {
+  let deviceProbeInFlight = false;
+
+  async function refreshAudioDevices(options = {}) {
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
       return;
     }
     try {
-      const list = await navigator.mediaDevices.enumerateDevices();
+      let list = await navigator.mediaDevices.enumerateDevices();
       audioDevices = list.filter((d) => d.kind === 'audioinput');
+      const hasLabeled = audioDevices.some((d) => d.deviceId && d.label);
+      // Browsers (and macOS WKWebView's nonPersistent data store) withhold
+      // audioinput deviceIds/labels until getUserMedia has been granted once
+      // in the current page session. Probe briefly when the user opens Input
+      // settings so USB interfaces / Roland LX708 / BlackHole populate right away.
+      if (
+        options.probePermission &&
+        !hasLabeled &&
+        !deviceProbeInFlight &&
+        state !== 'recording' &&
+        state !== 'paused' &&
+        state !== 'starting' &&
+        typeof navigator.mediaDevices.getUserMedia === 'function'
+      ) {
+        deviceProbeInFlight = true;
+        try {
+          const probeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          try { probeStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+          list = await navigator.mediaDevices.enumerateDevices();
+          audioDevices = list.filter((d) => d.kind === 'audioinput');
+        } catch (_) {
+          // Permission denied or no mic — leave System Default cleanly
+        } finally {
+          deviceProbeInFlight = false;
+        }
+      }
       renderDeviceSelect();
     } catch (_) { /* ignore enumeration failures */ }
   }
@@ -1424,7 +1452,7 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
     state = 'config';
     settingsOpen = true;
     ensureTrayBuilt();
-    refreshAudioDevices();
+    refreshAudioDevices({ probePermission: true });
     ensureMidiAccess();
     renderTrayState();
   }
@@ -1641,7 +1669,19 @@ registerProcessor('${WORKLET_PROCESSOR_NAME}', AudioComposeCaptureProcessor);
       settings.deviceId = deviceSelect.value || '';
       writeStorage('deviceId', settings.deviceId);
     });
-    devField.append(devLabel, deviceSelect);
+    const devRefreshBtn = document.createElement('button');
+    devRefreshBtn.type = 'button';
+    devRefreshBtn.className = 'audio-compose-btn ghost';
+    devRefreshBtn.textContent = '↻';
+    devRefreshBtn.title = 'Rescan audio inputs (grants mic access to list USB interfaces/pianos)';
+    devRefreshBtn.setAttribute('aria-label', 'Rescan audio inputs');
+    devRefreshBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      refreshAudioDevices({ probePermission: true });
+      refreshMidiInputs();
+    });
+    devField.append(devLabel, deviceSelect, devRefreshBtn);
 
     const presetField = document.createElement('label');
     presetField.className = 'audio-compose-field';

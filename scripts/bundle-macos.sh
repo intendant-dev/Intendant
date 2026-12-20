@@ -664,6 +664,15 @@ if [ "$INSTALL_APP" = "1" ]; then
     # computer-use MCP can take a minute or two to notice).
     "$LS" -f "$INSTALLED_APP"
 
+    # Keep `intendant` on PATH pointing at the installed bundle binary so
+    # `intendant ctl ...` works from shells and agent sessions out of the box.
+    for bin_dir in "$HOME/.cargo/bin" "$HOME/.local/bin"; do
+        if [ -d "$bin_dir" ]; then
+            ln -sf "$INSTALLED_APP/Contents/MacOS/intendant-bin" "$bin_dir/intendant"
+            break
+        fi
+    done
+
     # Unregister the `target/` build path. Both paths holding the
     # same CFBundleIdentifier re-introduces the ambiguity the
     # top-of-script cleanup exists to prevent — with two copies
