@@ -703,7 +703,7 @@ function focusSettingsAgentSignin(backendId) {
       const provider = Object.keys(AGENT_SIGNIN_PROVIDERS).find(
         key => AGENT_SIGNIN_PROVIDERS[key]?.sessionKind === backendId,
       );
-      const card = provider && document.getElementById(`agent-signin-card-${provider}`);
+      const card = document.getElementById(`agent-signin-card-${provider || backendId}`);
       if (card?.scrollIntoView) {
         card.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;

@@ -2126,6 +2126,65 @@ pub(crate) async fn api_claude_auth_cancel_response(
     )
 }
 
+pub(crate) async fn api_agy_auth_start_response(
+    id: String,
+    params: Option<&serde_json::Value>,
+    runtime: &ControlRuntime,
+) -> serde_json::Value {
+    let body_text = params_body_text(params);
+    frame_api_response(
+        id,
+        crate::web_gateway::agy_auth_start_api_response(
+            control_grant_is_hosted(&runtime.grant),
+            &body_text,
+            runtime.project_root.as_deref(),
+        ),
+        "agy auth start",
+    )
+}
+
+pub(crate) async fn api_agy_auth_status_response(
+    id: String,
+    runtime: &ControlRuntime,
+) -> serde_json::Value {
+    frame_api_response(
+        id,
+        crate::web_gateway::agy_auth_status_api_response(
+            control_grant_is_hosted(&runtime.grant),
+            runtime.project_root.as_deref(),
+        )
+        .await,
+        "agy auth status",
+    )
+}
+
+pub(crate) async fn api_agy_auth_code_response(
+    id: String,
+    params: Option<&serde_json::Value>,
+    runtime: &ControlRuntime,
+) -> serde_json::Value {
+    let body_text = params_body_text(params);
+    frame_api_response(
+        id,
+        crate::web_gateway::agy_auth_code_api_response(
+            control_grant_is_hosted(&runtime.grant),
+            &body_text,
+        ),
+        "agy auth code",
+    )
+}
+
+pub(crate) async fn api_agy_auth_cancel_response(
+    id: String,
+    runtime: &ControlRuntime,
+) -> serde_json::Value {
+    frame_api_response(
+        id,
+        crate::web_gateway::agy_auth_cancel_api_response(control_grant_is_hosted(&runtime.grant)),
+        "agy auth cancel",
+    )
+}
+
 pub(crate) async fn api_codex_auth_start_response(
     id: String,
     params: Option<&serde_json::Value>,

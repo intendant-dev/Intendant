@@ -35941,7 +35941,7 @@ html.ui-v2 .ui2-xr-status[data-state="error"] {
             <section class="ui-card" aria-labelledby="settings-accounts-heading">
               <div class="ui-section-head">
                 <h3 class="ui-section-title" id="settings-accounts-heading">Agent accounts</h3>
-                <div class="ui-section-sub">Sign in to Claude Code, Codex or Kimi Code on this computer. Each agent keeps its own login. Finish one sign-in before starting another.</div>
+                <div class="ui-section-sub">Manage sign-in for agents on this computer. Finish one sign-in before starting another.</div>
               </div>
               <div id="agent-signin-section"></div>
               <p class="settings-note ui2-crosslink">Using a provider key? <a href="#settings/providers">Manage API keys and models</a>.</p>
@@ -39985,7 +39985,7 @@ import * as THREE from '/three.module.min.js';
 // daemon upgrade, tabs left open would otherwise keep running old code
 // against the new daemon indefinitely (the "stale photograph" multi-tab
 // failure class).
-const INTENDANT_APP_BUILD = '3c70615b6cbf3a16';
+const INTENDANT_APP_BUILD = 'b66cd1968ee7080d';
 
 let staleBuildNudged = false;
 function maybeNudgeStaleBuild(serverBuild) {
@@ -41068,8 +41068,8 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
     // Signed in but unonboarded (kimi's credential-without-providers
     // state): sessions die at their first prompt until setup finishes.
     parts.push(incomplete.length === 1
-      ? `${names(incomplete)} is signed in but its setup never finished — use Finish setup on its Vault card`
-      : `${names(incomplete)} are signed in but their setup never finished — use Finish setup on their Vault cards`);
+      ? `${names(incomplete)} is signed in but its setup never finished — use Finish setup in Agent accounts`
+      : `${names(incomplete)} are signed in but their setup never finished — use Finish setup in Agent accounts`);
   }
   if (signedOut.length) {
     parts.push(signedOut.length === 1
@@ -41093,9 +41093,7 @@ function applyUnfueledExternalAgentNote(empty, { omitReady = false } = {}) {
     }
     note.textContent = parts.length ? parts.join('. ') + '. ' : '';
     if (needsAgyLogin) {
-      const command = document.createElement('code');
-      command.textContent = 'agy login --no-browser';
-      note.append('Antigravity uses its own account. To sign in, run ', command, ' on the host.');
+      note.append('Manage Antigravity in Settings → Agent accounts.');
     }
   }
   applyUnfueledInstallActions(empty);
@@ -43362,6 +43360,10 @@ const DAEMON_API_HTTP_MAP = Object.freeze({
   api_claude_auth_status: { verb: 'GET', path: '/api/claude-auth/status' },
   api_claude_auth_code: { verb: 'POST', path: '/api/claude-auth/code' },
   api_claude_auth_cancel: { verb: 'POST', path: '/api/claude-auth/cancel' },
+  api_agy_auth_start: { verb: 'POST', path: '/api/agy-auth/start' },
+  api_agy_auth_status: { verb: 'GET', path: '/api/agy-auth/status' },
+  api_agy_auth_code: { verb: 'POST', path: '/api/agy-auth/code' },
+  api_agy_auth_cancel: { verb: 'POST', path: '/api/agy-auth/cancel' },
   api_codex_auth_start: { verb: 'POST', path: '/api/codex-auth/start' },
   api_codex_auth_status: { verb: 'GET', path: '/api/codex-auth/status' },
   api_codex_auth_cancel: { verb: 'POST', path: '/api/codex-auth/cancel' },
@@ -46051,6 +46053,30 @@ function renderAccessCustodySection() {
    the daemon states. One credential ceremony runs at a time across
    all external-agent providers (the daemon's status reports `busy_with`). */
 const AGENT_SIGNIN_PROVIDERS = {
+  agy: {
+    label: 'Antigravity',
+    sessionKind: 'agy',
+    statusMethod: 'api_agy_auth_status',
+    startMethod: 'api_agy_auth_start',
+    codeMethod: 'api_agy_auth_code',
+    cancelMethod: 'api_agy_auth_cancel',
+    startParams: { mode: 'google' },
+    startLabel: 'Sign in with Google',
+    openLabel: 'Continue with Google',
+    checkNote: 'Continue only if you started this sign-in. Check for accounts.google.com.',
+    blastCopy: 'This changes the Antigravity account for new sessions on this computer.',
+    unsupportedNote: 'Update Intendant or run agy login --no-browser in Terminal.',
+    sessionsTitle: 'Live Antigravity sessions',
+    noSessionsNote: 'New sessions will use this account.',
+    lines: {
+      idle: 'Use your Google account.',
+      starting: 'Starting Antigravity…',
+      awaiting_browser: 'Finish in your browser and paste the code here.',
+      awaiting_code: 'Finish in your browser and paste the code here.',
+      verifying: 'Checking with Antigravity…',
+      success: 'Antigravity is signed in.',
+    },
+  },
   claude: {
     label: 'Claude',
     statusMethod: 'api_claude_auth_status',
@@ -46165,6 +46191,7 @@ function agentSigninProviderState() {
   };
 }
 const agentSigninState = {
+  agy: agentSigninProviderState(),
   claude: agentSigninProviderState(),
   codex: agentSigninProviderState(),
   kimi: agentSigninProviderState(),
@@ -46845,6 +46872,21 @@ function renderAgentSigninSection() {
   const open = new Set(Array.from(mount.querySelectorAll('.agent-signin-path[open]'),
     el => el.closest('.agent-signin').id));
   const cards = Object.keys(AGENT_SIGNIN_PROVIDERS).map(agentSigninProviderCard);
+  const pi = externalAgentAvailability?.find(row => row.id === 'pi');
+  if (pi) {
+    const card = document.createElement('div');
+    card.id = 'agent-signin-card-pi';
+    card.className = 'vault-card agent-signin';
+    const name = document.createElement('strong');
+    name.textContent = 'Pi';
+    const detail = document.createElement('p');
+    detail.className = 'vault-note';
+    detail.textContent = !pi.installed ? 'Install Pi on this computer to use it.'
+      : (pi.local_login ? 'Login found. ' : '') + 'Run pi in Terminal and enter /login to choose a provider.';
+    card.append(name, detail);
+    if (pi.installed) card.appendChild(vaultButton('Open Terminal', () => routeTo('terminal','shell')));
+    cards.push(card);
+  }
   for (const card of cards) {
     if (open.has(card.id)) card.querySelector('.agent-signin-path')?.setAttribute('open', '');
   }
@@ -46882,7 +46924,7 @@ function agentSigninProviderCard(provider) {
   const title = document.createElement('span');
   title.className = 'lbl';
   title.style.fontWeight = '600';
-  title.textContent = provider === 'codex' ? spec.label : spec.label + ' Code';
+  title.textContent = ['claude', 'kimi'].includes(provider) ? spec.label + ' Code' : spec.label;
   head.appendChild(title);
   card.appendChild(head);
 
@@ -46930,7 +46972,7 @@ function agentSigninProviderCard(provider) {
   const status = state.status;
   const phase = agentSigninPhase(provider);
   const chipDefs = {
-    idle: ['ready to sign in', ''],
+    idle: status?.logged_in === true ? ['signed in', 'ok'] : ['ready to sign in', ''],
     starting: ['starting', ''],
     awaiting_browser: ['waiting for you', 'warn'],
     awaiting_code: ['waiting for the code', 'warn'],
@@ -46967,7 +47009,7 @@ function agentSigninProviderCard(provider) {
     // credential truth, and it carries the reload panel with it.
     const outOfBand = agentSigninOutOfBandSection(provider, spec, status);
     if (outOfBand) card.appendChild(outOfBand);
-    agentSigninWatchNotes(status, note);
+    if (provider !== 'agy') agentSigninWatchNotes(status, note);
     // The shared single-flight slot: the daemon reports which provider
     // holds it, and a start here would 409 until that ceremony ends.
     const busyWith = String(status?.busy_with || '');
@@ -46998,7 +47040,7 @@ function agentSigninProviderCard(provider) {
     note(spec.blastCopy, 'vault-warning');
     actionsRow(
       vaultButton(
-        phase === 'idle' ? spec.startLabel : 'Try again',
+        phase === 'idle' ? (status?.logged_in === true ? 'Switch account' : spec.startLabel) : 'Try again',
         () => agentSigninStart(provider),
         { primary: true }
       )
@@ -47119,7 +47161,7 @@ function agentSigninProviderCard(provider) {
       stepTwo.className = 'agent-signin-step';
       const stepTwoLabel = document.createElement('div');
       stepTwoLabel.className = 'vault-note';
-      stepTwoLabel.textContent = '2. Paste the code Anthropic shows you';
+      stepTwoLabel.textContent = provider === 'agy' ? '2. Paste the authorization code from Antigravity' : '2. Paste the code Anthropic shows you';
       stepTwo.appendChild(stepTwoLabel);
       const codeRow = document.createElement('div');
       codeRow.className = 'vault-actions';
@@ -66277,7 +66319,7 @@ const VITALS_SYMBOLS = {
         return lines;
       }
       if (v.state === 'signed-out') {
-        if (v.authBackend === 'agy') return ['Run agy on the daemon host to sign in to Antigravity, then resume the session.'];
+        if (v.authBackend === 'agy') return ['Sign in to Antigravity under Settings → Agent accounts, then resume the session.'];
         return [
           v.authFailure || 'This agent’s backend is signed out — sign in under Settings → Agent accounts.',
           'The raw failure lines are in the session log; nothing will work until the account is signed in again (or its vault lease renewed).',
@@ -66295,7 +66337,7 @@ const VITALS_SYMBOLS = {
           ? `A background task died with ${v.diedCause} — re-run is one tap away`
           : `${v.diedCount} background tasks died with ${v.diedCause} — re-run is one tap away`;
       }
-      if (v.state === 'signed-out' && v.authBackend === 'agy') return 'Run agy on the daemon host to sign in';
+      if (v.state === 'signed-out' && v.authBackend === 'agy') return 'Sign in to Antigravity under Settings → Agent accounts';
       if (v.state === 'signed-out') return v.authFailure || 'Backend signed out — sign in under Settings → Agent accounts';
       return '';
     },
@@ -66305,7 +66347,6 @@ const VITALS_SYMBOLS = {
     // routes to the Settings sign-in card instead (the classified remedy).
     action: (v, sessionId) => {
       if (v.state === 'signed-out') {
-        if (v.authBackend === 'agy') return null;
         return {
           label: 'Sign in to agent',
           run: () => focusSettingsAgentSignin(v.authBackend || undefined),
@@ -113544,7 +113585,7 @@ function focusSettingsAgentSignin(backendId) {
       const provider = Object.keys(AGENT_SIGNIN_PROVIDERS).find(
         key => AGENT_SIGNIN_PROVIDERS[key]?.sessionKind === backendId,
       );
-      const card = provider && document.getElementById(`agent-signin-card-${provider}`);
+      const card = document.getElementById(`agent-signin-card-${provider || backendId}`);
       if (card?.scrollIntoView) {
         card.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;

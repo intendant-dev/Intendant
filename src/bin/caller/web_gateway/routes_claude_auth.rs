@@ -175,6 +175,10 @@ pub(crate) fn claude_auth_code_api_response(
     if hosted_provenance {
         return hosted_refusal_response();
     }
+    pasted_auth_code(Provider::Claude, body_text)
+}
+
+pub(super) fn pasted_auth_code(provider: Provider, body_text: &str) -> ApiResponse {
     let code = match serde_json::from_str::<serde_json::Value>(body_text.trim()) {
         Ok(value) => match value.get("code").and_then(|v| v.as_str()) {
             Some(code) => code.to_string(),
@@ -182,7 +186,7 @@ pub(crate) fn claude_auth_code_api_response(
         },
         Err(e) => return ApiResponse::json_error(400, format!("invalid JSON body: {e}")),
     };
-    match auth_ceremony::manager().submit_code(&code) {
+    match auth_ceremony::manager().submit_code(provider, &code) {
         Ok(phase) => ApiResponse::json(
             200,
             JsonBody::Value(serde_json::json!({
@@ -200,7 +204,11 @@ pub(crate) fn claude_auth_cancel_api_response(hosted_provenance: bool) -> ApiRes
     if hosted_provenance {
         return hosted_refusal_response();
     }
-    match auth_ceremony::manager().cancel() {
+    cancel_agent_auth(Provider::Claude)
+}
+
+pub(super) fn cancel_agent_auth(provider: Provider) -> ApiResponse {
+    match auth_ceremony::manager().cancel(provider) {
         Ok(()) => ApiResponse::json(
             200,
             JsonBody::Value(serde_json::json!({

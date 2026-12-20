@@ -353,6 +353,10 @@ pub(crate) async fn control_request_frame(
             api_claude_auth_code_response(id, params.as_ref(), &runtime).await
         }
         "api_claude_auth_cancel" => api_claude_auth_cancel_response(id, &runtime).await,
+        "api_agy_auth_start" => api_agy_auth_start_response(id, params.as_ref(), &runtime).await,
+        "api_agy_auth_status" => api_agy_auth_status_response(id, &runtime).await,
+        "api_agy_auth_code" => api_agy_auth_code_response(id, params.as_ref(), &runtime).await,
+        "api_agy_auth_cancel" => api_agy_auth_cancel_response(id, &runtime).await,
         "api_codex_auth_start" => {
             api_codex_auth_start_response(id, params.as_ref(), &runtime).await
         }
