@@ -391,7 +391,7 @@ pub(crate) fn peer_identity_allows_ws_control(
         });
         return false;
     }
-    let op = crate::peer::access_policy::control_msg_operation(ctrl);
+    let op = crate::access_control_msg::control_msg_operation(ctrl);
     let decision = crate::access::iam::evaluate_principal_operation(
         &peer_identity_access_principal(identity, "peer-ws"),
         op,
@@ -524,7 +524,7 @@ pub(crate) fn ws_grant_allows_control(
     ctrl: &ControlMsg,
     bus: &EventBus,
 ) -> bool {
-    if crate::access::access_policy::control_msg_requires_owner_dashboard(ctrl)
+    if crate::access_control_msg::control_msg_requires_owner_dashboard(ctrl)
         && !grant.has_owner_dashboard_authority()
     {
         bus.send(AppEvent::PresenceLog {

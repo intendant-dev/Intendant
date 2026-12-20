@@ -348,8 +348,7 @@ pub(super) async fn validate_native(
     authority.check().await?;
     if !authority.owner_surface
         && !authority
-            .task
-            .as_ref()
+            .task_as::<super::task_access::Permit>()
             .is_some_and(|p| p.allows_page_input(workspace))
     {
         return Err("managed browser keyboard requires owner or exact task authority".into());
@@ -397,8 +396,7 @@ pub(super) async fn validate_native(
                 && observation.cg.validate().is_ok()
                 && observation.ax.close(observation.cg)
                 && authority
-                    .task
-                    .as_ref()
+                    .task_as::<super::task_access::Permit>()
                     .is_none_or(|p| p.checks_window(*observation))
         }
         _ => false,
@@ -431,7 +429,7 @@ pub(crate) async fn execute(
     authority: crate::macos_monitor::Authority,
 ) -> ResultReceipt {
     let mut result = ResultReceipt::new(request.request_id.clone());
-    let task_workspace = if let Some(task) = authority.task.as_ref() {
+    let task_workspace = if let Some(task) = authority.task_as::<super::task_access::Permit>() {
         global_registry()
             .read()
             .await

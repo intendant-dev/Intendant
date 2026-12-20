@@ -1281,7 +1281,7 @@ impl IntendantServer {
             .fetch_add(10, std::sync::atomic::Ordering::Relaxed);
         // Sessionless surface: the dashboard shows the capture flash but
         // attributes it to no session.
-        let cu_observer = crate::computer_use::CuActionObserver::new(self.bus.clone(), None);
+        let cu_observer = self.bus.cu_action_observer(None);
         let outcome = execute_actions(
             &[CuAction::Screenshot],
             target,
@@ -1536,7 +1536,7 @@ impl IntendantServer {
             .screenshot_counter
             .fetch_add(10, std::sync::atomic::Ordering::Relaxed);
         // Sessionless surface: overlays/feed render, attributed to no session.
-        let cu_observer = crate::computer_use::CuActionObserver::new(self.bus.clone(), None);
+        let cu_observer = self.bus.cu_action_observer(None);
         let options = crate::computer_use::CuExecOptions {
             observe: params.observe.unwrap_or_default(),
             annotate: params.annotate.unwrap_or(false),

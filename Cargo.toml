@@ -2,14 +2,17 @@
 members = [
     ".",
     "crates/app-html-assembler",
+    "crates/intendant-access",
     "crates/intendant-assets",
     "crates/intendant-build-info",
     "crates/intendant-connect",
     "crates/intendant-core",
     "crates/intendant-custody",
+    "crates/intendant-desktop",
     "crates/intendant-display",
     "crates/intendant-platform",
     "crates/intendant-runtime",
+    "crates/intendant-storage",
     "crates/presence-core",
     "crates/presence-web",
     "crates/rustc-governor",
@@ -66,10 +69,13 @@ dirs = "6"
 # Windows, which `CreateProcess` (and thus `Command::new`) does not do. Pure
 # Rust, so no setup-script changes are needed.
 which = "8"
+intendant-access = { path = "crates/intendant-access" }
 intendant-core = { path = "crates/intendant-core" }
 intendant-custody = { path = "crates/intendant-custody" }
+intendant-desktop = { path = "crates/intendant-desktop" }
 intendant-display = { path = "crates/intendant-display" }
 intendant-platform = { path = "crates/intendant-platform" }
+intendant-storage = { path = "crates/intendant-storage" }
 rmcp = { version = "3.3.0", features = ["server", "transport-io", "client", "transport-child-process"] }
 schemars = "1"
 base64 = "0.22"

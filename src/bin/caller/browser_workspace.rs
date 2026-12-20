@@ -1268,7 +1268,10 @@ async fn create_workspace_inner(
         id,
     };
 
-    if let Some(task) = macos_authority.as_ref().and_then(|a| a.task.as_ref()) {
+    if let Some(task) = macos_authority
+        .as_ref()
+        .and_then(|a| a.task_as::<task_access::Permit>())
+    {
         task.record_workspace(&workspace)
             .map_err(BrowserWorkspaceError::Unsupported)?;
     }
@@ -1320,7 +1323,10 @@ async fn create_workspace_inner(
                 reservation.cleanup(&message).await;
                 return Err(BrowserWorkspaceError::Io(message));
             }
-            if let Some(task) = macos_authority.as_ref().and_then(|a| a.task.as_ref()) {
+            if let Some(task) = macos_authority
+                .as_ref()
+                .and_then(|a| a.task_as::<task_access::Permit>())
+            {
                 task.record_profile(&profile_dir)
                     .map_err(BrowserWorkspaceError::Unsupported)?;
             }
@@ -1808,10 +1814,7 @@ pub async fn close_workspace(
             "closing a macOS-bound browser workspace requires an owner surface".into(),
         ));
     }
-    bus.macos_monitors
-        .task_browsers
-        .invalidate_workspace(id)
-        .await;
+    bus.task_browsers.invalidate_workspace(id).await;
     let bus = bus.clone();
     let id = id.to_owned();
     let (send, receive) = tokio::sync::oneshot::channel();
@@ -2065,10 +2068,7 @@ pub async fn close_macos_workspaces_for_display(
     }
     let mut closed = Vec::new();
     for id in ids {
-        bus.macos_monitors
-            .task_browsers
-            .invalidate_workspace(&id)
-            .await;
+        bus.task_browsers.invalidate_workspace(&id).await;
         let workspace =
             close_workspace_inner(&id, Some(reason.into()), bus, Some(authority.clone())).await?;
         publish_workspace_event(bus, "display_retired", &workspace);

@@ -440,7 +440,7 @@ async fn bind_and_place(
             ));
         }
     };
-    if let Some(task) = &authority.task {
+    if let Some(task) = authority.task_as::<super::task_access::Permit>() {
         task.record_binding(&binding)
             .map_err(BrowserWorkspaceError::Launch)?;
     }
@@ -483,7 +483,7 @@ async fn bind_and_place(
     if let (
         Some(task),
         crate::macos_monitor::Value::Window(crate::macos_monitor::WindowValue::Placed(result)),
-    ) = (&authority.task, &receipt.value)
+    ) = (authority.task_as::<super::task_access::Permit>(), &receipt.value)
     {
         task.record_placement(result)
             .map_err(BrowserWorkspaceError::Launch)?;
@@ -612,7 +612,7 @@ pub(super) async fn launch(
         let endpoint = browser_endpoint(&mut child, profile_dir).await?;
         let target_id = create_background_target(&endpoint, navigation).await?;
         let page_ws = exact_page_websocket(&mut child, &endpoint, &target_id).await?;
-        if let Some(task) = &authority.task {
+        if let Some(task) = authority.task_as::<super::task_access::Permit>() {
             task.record_process(browser_pid, birth)
                 .map_err(BrowserWorkspaceError::Launch)?;
         }

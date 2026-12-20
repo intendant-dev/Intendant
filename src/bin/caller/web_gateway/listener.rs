@@ -501,9 +501,7 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
     access_cert_dir: std::path::PathBuf,
     relay_ingress_listener: Option<TcpListener>,
 ) -> tokio::task::JoinHandle<()> {
-    bus.macos_monitors
-        .task_browsers
-        .configure(access_cert_dir.clone());
+    bus.task_browsers.configure(access_cert_dir.clone());
     let config_json = serde_json::to_string(&config).unwrap_or_else(|_| "{}".to_string());
     let peer_access_request_config = config.peer_access_requests.clone();
     let display_media_relay_configured = config.ice_servers.iter().any(|server| {
@@ -899,7 +897,11 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
         crate::terminal::TerminalRegistry::new(project_root.clone().unwrap_or_else(|| {
             std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
         }))
-        .with_command_log(crate::command_log::default_root()),
+        .with_command_log(if cfg!(test) {
+            None
+        } else {
+            crate::command_log::default_root()
+        }),
     );
     if let Some(runtime) = mcp_server
         .as_ref()

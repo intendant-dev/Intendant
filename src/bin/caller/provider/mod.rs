@@ -136,18 +136,7 @@ fn anthropic_rate_limit_windows_from_headers(
     windows
 }
 
-/// A tool call returned by the model.
-#[derive(Debug, Clone)]
-pub struct ToolCall {
-    /// Provider item identity when the provider exposes one.
-    pub id: String,
-    /// Local correlation key used to pair calls with tool results.
-    /// For some providers this is distinct from `id`; for others it equals
-    /// the provider item identity or a synthetic local id.
-    pub call_id: String,
-    pub name: String,
-    pub arguments: String,
-}
+pub use crate::tool_batch::ToolCall;
 
 #[derive(Debug, Clone)]
 pub struct ChatResponse {

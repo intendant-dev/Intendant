@@ -107,7 +107,7 @@ pub(crate) async fn execute(
     if let Err(error) = request.validate() {
         return failure(&error);
     }
-    let registry = &bus.macos_monitors.task_browsers;
+    let registry = &bus.task_browsers;
     let (key, probe) = match registry
         .identity(&actor, epoch.as_deref(), request.input())
         .await
@@ -210,9 +210,15 @@ fn operation_authority(
     mode: Mode,
     cancelled: &Arc<AtomicBool>,
 ) -> crate::macos_monitor::Authority {
-    let mut authority = entry.authority(mode);
-    authority.task.as_mut().expect("task authority").cancelled = Some(cancelled.clone());
-    authority
+    crate::macos_monitor::Authority {
+        owner_surface: false,
+        autonomy: entry.autonomy.clone(),
+        task: Some(Arc::new(Permit {
+            allocation: entry.clone(),
+            mode,
+            cancelled: Some(cancelled.clone()),
+        })),
+    }
 }
 
 fn summary(entry: &Allocation) -> Result<Value, String> {
@@ -428,8 +434,7 @@ async fn ready_workspace(entry: &Arc<Allocation>) -> Result<BrowserWorkspace, St
         .ok_or("task browser was closed")?;
     if !entry
         .authority(Mode::Observe)
-        .task
-        .as_ref()
+        .task_as::<Permit>()
         .is_some_and(|p| p.uses_workspace(&workspace))
     {
         return Err("task browser identity or readiness changed".into());
@@ -461,8 +466,7 @@ async fn verify_window(
             .map_err(|_| "task window observation unavailable")?;
         let valid = match &receipt.value {
             MonitorValue::Window(WindowValue::ValidatedPageWindow(window)) => authority
-                .task
-                .as_ref()
+                .task_as::<Permit>()
                 .is_some_and(|p| p.checks_window(*window)),
             _ => false,
         };
@@ -562,8 +566,7 @@ async fn pointer(
         MonitorValue::Window(WindowValue::PreparedPointer(p))
             if delta_y.is_none()
                 && authority
-                    .task
-                    .as_ref()
+                    .task_as::<Permit>()
                     .is_some_and(|permit| permit.checks_window(p.window)) =>
         {
             p.token.clone()
@@ -571,8 +574,7 @@ async fn pointer(
         MonitorValue::Window(WindowValue::PreparedScroll(p))
             if delta_y == Some(p.delta_y)
                 && authority
-                    .task
-                    .as_ref()
+                    .task_as::<Permit>()
                     .is_some_and(|permit| permit.checks_window(p.window)) =>
         {
             p.token.clone()
@@ -708,7 +710,7 @@ async fn cleanup(entry: &Arc<Allocation>, bus: &EventBus) -> Result<(), String> 
             return Err("task monitor cleanup could not be confirmed".into());
         }
     }
-    bus.macos_monitors.task_browsers.forget(entry).await;
+    bus.task_browsers.forget(entry).await;
     Ok(())
 }
 

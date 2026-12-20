@@ -10,6 +10,72 @@ use url::Url;
 pub const PROVIDER_KEY_ENV_VARS: &[&str] =
     &["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"];
 
+/// Default hosted rendezvous origin when `[connect] rendezvous_url` is unset.
+pub const DEFAULT_CONNECT_RENDEZVOUS_URL: &str = "https://connect.intendant.dev";
+
+/// Case-insensitive HTTP header lookup on a raw request head (`\r\n` or `\n` delimited).
+pub fn http_header_value<'a>(header_text: &'a str, header_name: &str) -> Option<&'a str> {
+    header_text.lines().skip(1).find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if name.trim().eq_ignore_ascii_case(header_name) {
+            Some(value.trim())
+        } else {
+            None
+        }
+    })
+}
+
+/// Minimal `application/x-www-form-urlencoded` decoder (`%HH` → byte, `+` → space).
+pub fn url_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                let h = &bytes[i + 1..i + 3];
+                match std::str::from_utf8(h)
+                    .ok()
+                    .and_then(|hs| u8::from_str_radix(hs, 16).ok())
+                {
+                    Some(b) => {
+                        out.push(b);
+                        i += 3;
+                    }
+                    None => {
+                        out.push(bytes[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Extract and URL-decode a single query parameter from an HTTP request line.
+pub fn query_param(request_line: &str, key: &str) -> Option<String> {
+    let path_and_q = request_line.split_whitespace().nth(1)?;
+    let query = path_and_q.split_once('?')?.1;
+    for pair in query.split('&') {
+        let mut it = pair.splitn(2, '=');
+        let k = it.next()?;
+        let v = it.next().unwrap_or("");
+        if url_decode(k) == key {
+            return Some(url_decode(v));
+        }
+    }
+    None
+}
+
 /// Truncate a string to a maximum byte length, respecting UTF-8 char boundaries.
 pub fn truncate_str(s: &str, max: usize) -> &str {
     if s.len() <= max {

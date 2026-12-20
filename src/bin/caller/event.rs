@@ -3125,6 +3125,7 @@ pub type SessionLogLaneItem = (AppEvent, Instant);
 #[derive(Clone)]
 pub struct EventBus {
     pub(crate) macos_monitors: Arc<crate::macos_monitor::Broker>,
+    pub(crate) task_browsers: Arc<crate::browser_workspace::task_access::Registry>,
     tx: tokio::sync::broadcast::Sender<AppEvent>,
     session_log_sinks: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<SessionLogLaneItem>>>>,
     intent_sinks: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<AppEvent>>>>,
@@ -3137,12 +3138,37 @@ impl EventBus {
         let (tx, _) = tokio::sync::broadcast::channel(4096);
         Self {
             macos_monitors: Arc::new(crate::macos_monitor::Broker::default()),
+            task_browsers: Arc::new(crate::browser_workspace::task_access::Registry::default()),
             tx,
             session_log_sinks: Arc::new(Mutex::new(Vec::new())),
             intent_sinks: Arc::new(Mutex::new(Vec::new())),
             virtual_display_create_waiters: Arc::new(Mutex::new(HashMap::new())),
             virtual_display_destroy_waiters: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub(crate) fn cu_action_observer(
+        &self,
+        session_id: Option<String>,
+    ) -> crate::computer_use::CuActionObserver {
+        let bus = self.clone();
+        crate::computer_use::CuActionObserver::with_sink(
+            session_id,
+            Arc::new(move |ev| {
+                bus.send(AppEvent::CuActionExecuted {
+                    event_id: ev.event_id,
+                    session_id: ev.session_id,
+                    display_id: ev.display_id,
+                    kind: ev.kind,
+                    x: ev.x,
+                    y: ev.y,
+                    ref_w: ev.ref_w,
+                    ref_h: ev.ref_h,
+                    raw: ev.raw,
+                    ts: ev.ts,
+                });
+            }),
+        )
     }
 
     /// Register one lossless terminal-result channel before emitting its

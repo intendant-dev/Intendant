@@ -1,0 +1,49 @@
+[package]
+name = "intendant-access"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+intendant-core = { path = "../intendant-core" }
+intendant-platform = { path = "../intendant-platform" }
+intendant-custody = { path = "../intendant-custody" }
+tokio = { version = "1.0", features = ["full"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = "1.0"
+chrono = "0.4"
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream", "multipart"], default-features = false }
+uuid = { version = "1", features = ["v4", "serde"] }
+url = "2"
+instant-acme = { version = "0.8", default-features = false, features = ["ring", "hyper-rustls"] }
+tempfile = "3"
+futures-util = "0.3"
+dirs = "6"
+base64 = "0.22"
+rustls = { version = "0.23.45", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls-native-certs = "0.8"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+sha2 = "0.10"
+ring = "0.17"
+qrcode = { version = "0.14", default-features = false }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring", "x509-parser"] }
+x509-parser = "0.18"
+p12-keystore = "0.2.1"
+pem = "3"
+rsa = "0.9.8"
+rand = "0.8"
+time = "0.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+
+[dev-dependencies]
+intendant-assets = { path = "../intendant-assets" }
+axum = "0.8"
+regex = "1.5"
+tempfile = "3"
+tokio = { version = "1.0", features = ["full", "test-util"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+security-framework = "3"

@@ -64,18 +64,7 @@ impl ToolDefinition {
 }
 
 /// Maps a snake_case tool name to the runtime's camelCase function name.
-pub fn tool_name_to_function(tool_name: &str) -> Option<&'static str> {
-    match tool_name {
-        "exec_command" => Some("execAsAgent"),
-        "capture_screen" => Some("captureScreen"),
-        "inspect_path" => Some("inspectPath"),
-        "edit_file" => Some("editFile"),
-        "browse_url" => Some("browse"),
-        "ask_human" => Some("askHuman"),
-        "exec_pty" => Some("execPty"),
-        _ => None,
-    }
-}
+pub use crate::tool_batch::tool_name_to_function;
 
 /// Returns all built-in tool definitions plus any runtime-registered extras.
 ///

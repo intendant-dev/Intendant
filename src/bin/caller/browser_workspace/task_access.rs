@@ -292,12 +292,31 @@ impl Allocation {
         crate::macos_monitor::Authority {
             owner_surface: false,
             autonomy: self.autonomy.clone(),
-            task: Some(Permit {
+            task: Some(Arc::new(Permit {
                 allocation: self.clone(),
                 mode,
                 cancelled: None,
-            }),
+            })),
         }
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::macos_monitor::TaskPermit for Permit {
+    async fn check(&self) -> Result<(), String> {
+        Permit::check(self).await
+    }
+    fn cleanup_box(&self) -> Arc<dyn crate::macos_monitor::TaskPermit> {
+        Arc::new(self.cleanup())
+    }
+    fn allows(&self, action: &MonitorAction) -> bool {
+        Permit::allows(self, action)
+    }
+    fn creates_on(&self, selector: &str) -> bool {
+        Permit::creates_on(self, selector)
+    }
+    fn cleans_workspace(&self, id: &str, selector: Option<&str>) -> bool {
+        Permit::cleans_workspace(self, id, selector)
     }
 }
 

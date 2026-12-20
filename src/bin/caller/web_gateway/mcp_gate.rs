@@ -549,7 +549,7 @@ impl<'a> McpCallLogEntry<'a> {
     ) -> Self {
         // A supervised session's tool calls are already in its own session
         // log; recording them here would rotate the rest of the log away.
-        let root = if session.is_some() {
+        let root = if session.is_some() || cfg!(test) {
             None
         } else {
             crate::command_log::default_root()

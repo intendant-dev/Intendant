@@ -1711,7 +1711,8 @@ pub(crate) fn dashboard_session_control_msg_allowed(ctrl: &ControlMsg) -> bool {
 /// exists to fail closed locally with an honest error instead of
 /// spending a doomed remote round-trip.
 pub(crate) fn peer_session_control_allowed(ctrl: &ControlMsg) -> bool {
-    use crate::access::access_policy::{control_msg_operation, PeerOperation};
+    use crate::access::access_policy::PeerOperation;
+    use crate::access_control_msg::control_msg_operation;
     dashboard_session_control_msg_allowed(ctrl)
         && matches!(
             control_msg_operation(ctrl),

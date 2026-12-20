@@ -2489,12 +2489,15 @@ dependencies = [
  "futures-util",
  "image",
  "instant-acme",
+ "intendant-access",
  "intendant-assets",
  "intendant-build-info",
  "intendant-core",
  "intendant-custody",
+ "intendant-desktop",
  "intendant-display",
  "intendant-platform",
+ "intendant-storage",
  "landlock",
  "libc",
  "nix 0.28.0",
@@ -2538,6 +2541,45 @@ dependencies = [
  "windows 0.59.0",
  "x509-parser 0.18.1",
  "zip",
+]
+
+[[package]]
+name = "intendant-access"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "dirs",
+ "futures-util",
+ "instant-acme",
+ "intendant-assets",
+ "intendant-core",
+ "intendant-custody",
+ "intendant-platform",
+ "landlock",
+ "p12-keystore",
+ "pem",
+ "qrcode",
+ "rand 0.8.6",
+ "rcgen",
+ "regex",
+ "reqwest",
+ "ring",
+ "rsa",
+ "rustls",
+ "rustls-native-certs",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "uuid",
+ "x509-parser 0.18.1",
 ]
 
 [[package]]
@@ -2612,6 +2654,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "intendant-desktop"
+version = "0.1.0"
+dependencies = [
+ "accessibility-sys",
+ "ashpd",
+ "async-trait",
+ "atspi",
+ "base64 0.22.1",
+ "core-foundation",
+ "core-graphics",
+ "image",
+ "intendant-core",
+ "intendant-display",
+ "intendant-platform",
+ "libc",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "windows 0.59.0",
+]
+
+[[package]]
 name = "intendant-display"
 version = "0.1.0"
 dependencies = [
@@ -2681,6 +2748,21 @@ dependencies = [
  "url",
  "uuid",
  "windows 0.59.0",
+]
+
+[[package]]
+name = "intendant-storage"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "intendant-core",
+ "intendant-display",
+ "intendant-platform",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

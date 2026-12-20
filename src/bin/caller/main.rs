@@ -1,15 +1,27 @@
-mod access;
+#[allow(unused_imports)]
+pub(crate) use intendant_access::{
+    access, credential_audit, daemon_identity, fleet_cert, hosted_verify, key_custody,
+    loopback_token, pgp_identity, sandbox, web_tls,
+};
+mod access_control_msg;
 mod agenda;
 mod agent_runner;
-mod app_state_pricing;
+pub(crate) use intendant_storage::{
+    app_state_pricing, builtin_skills, capacity, command_log, display_peer_ids, global_store,
+    live_audio_types, quarantine, schema_validator, tool_batch, worktree, worktree_inventory,
+};
 mod approval;
-mod atspi_read;
+#[cfg(target_os = "macos")]
+#[allow(unused_imports)]
+pub(crate) use intendant_desktop::ax;
+#[allow(unused_imports)]
+pub(crate) use intendant_desktop::{
+    atspi_read, audio_routing, computer_use, cu_observation, cu_readiness, linux_display_env,
+    macos_monitor, windows_uia,
+};
 mod attention_nudge;
-mod audio_routing;
 mod auth_ceremony;
 pub(crate) use intendant_core::autonomy;
-#[cfg(target_os = "macos")]
-mod ax;
 mod backend_install;
 mod backend_model_catalog;
 mod background_tasks;
@@ -17,12 +29,9 @@ mod boot_readopt;
 mod bounded_cu_task;
 mod browser_workspace;
 pub(crate) use intendant_build_info as build_info;
-mod builtin_skills;
-mod capacity;
 mod claude_auth_ceremony;
 mod codex_auth_ceremony;
 mod commission_sweep;
-mod computer_use;
 mod connect_rendezvous;
 mod control;
 mod control_plane;
@@ -30,15 +39,10 @@ mod coordination;
 mod kimi_auth_ceremony;
 pub(crate) use intendant_core::conversation;
 mod cli_descriptor;
-mod command_log;
-mod credential_audit;
 mod credential_egress;
 mod credential_leases;
 mod credential_watch;
 mod ctl;
-mod cu_observation;
-mod cu_readiness;
-mod daemon_identity;
 mod daemon_log_tee;
 mod dashboard_control;
 mod debug;
@@ -47,25 +51,17 @@ mod display_requests;
 mod github_pr;
 pub(crate) use intendant_core::error;
 pub(crate) use intendant_display as display;
-mod display_peer_ids;
 mod event;
 mod event_ring;
 mod external_agent;
 mod external_wrapper_index;
 mod file_watcher;
-mod fleet_cert;
 pub(crate) use intendant_core::frames;
 mod frontend;
 mod gateway_routes;
-mod global_store;
 mod handover;
-mod hosted_verify;
-mod key_custody;
 mod lease_transcript_staging;
-mod linux_display_env;
 mod live_audio;
-mod live_audio_types;
-mod loopback_token;
 mod mcp;
 mod mcp_client;
 mod memory;
@@ -74,7 +70,6 @@ mod native_wakeup;
 mod openai_chatgpt_auth;
 mod peer;
 mod peer_file_transfer;
-mod pgp_identity;
 mod plugin_registry;
 pub(crate) use intendant_platform::platform;
 mod presence;
@@ -82,11 +77,8 @@ mod project;
 mod prompts;
 mod provider;
 mod provider_mock;
-mod quarantine;
 mod recording;
 mod relay_tunnel;
-mod sandbox;
-mod schema_validator;
 mod service_mode;
 mod session_activity;
 mod session_config;
@@ -106,13 +98,11 @@ mod usage_rail;
 mod user_skills;
 mod user_templates;
 pub(crate) use intendant_core::skills;
-mod macos_monitor;
 mod sub_agent;
 mod task_dispatch;
 mod terminal;
 #[cfg(test)]
 mod test_support;
-mod tool_batch;
 mod tools;
 mod transcription;
 mod transfer_store;
@@ -123,13 +113,9 @@ mod vault_store;
 mod virtual_display;
 pub(crate) use intendant_platform::vision;
 mod web_gateway;
-mod web_tls;
 #[cfg(windows)]
 #[path = "../../../crates/intendant-runtime/src/win_sandbox.rs"]
 mod win_sandbox;
-mod windows_uia;
-mod worktree;
-mod worktree_inventory;
 #[cfg(target_os = "linux")]
 pub(crate) use intendant_display::x11_input;
 
@@ -1925,6 +1911,7 @@ fn main() -> Result<(), CallerError> {
 
 #[tokio::main]
 async fn normal_main() -> Result<(), CallerError> {
+    access_control_msg::register_access_hooks();
     // Install the process-wide rustls `CryptoProvider`. **Required
     // by rustls 0.23+**: without this, the first DTLS handshake
     // (typically when the WebRTC driver answers a federated peer's

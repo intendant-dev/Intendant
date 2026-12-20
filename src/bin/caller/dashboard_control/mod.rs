@@ -1241,7 +1241,7 @@ impl DashboardControlGrant {
         &self,
         ctrl: &ControlMsg,
     ) -> crate::access::iam::AccessDecision {
-        let operation = crate::access::access_policy::control_msg_operation(ctrl);
+        let operation = crate::access_control_msg::control_msg_operation(ctrl);
         if let Self::UserClient { principal, .. } = self {
             if crate::access::hosted_control::is_hosted_lease_principal(principal) {
                 let allowed = self
@@ -1253,7 +1253,7 @@ impl DashboardControlGrant {
                         )
                         .ok()
                         .map(|preset| {
-                            crate::access::hosted_control::hosted_control_msg_allowed(
+                            crate::access_control_msg::hosted_control_msg_allowed(
                                 &state, preset, ctrl,
                             )
                         })
@@ -1268,7 +1268,7 @@ impl DashboardControlGrant {
                 }
             }
         }
-        if crate::access::access_policy::control_msg_requires_owner_dashboard(ctrl)
+        if crate::access_control_msg::control_msg_requires_owner_dashboard(ctrl)
             && !self.has_owner_dashboard_authority()
         {
             let principal = self.access_principal();
@@ -1441,9 +1441,7 @@ impl DashboardControlGrant {
                 crate::access::hosted_control::hosted_preset_for_principal(&state, principal)
                     .ok()
                     .map(|preset| {
-                        crate::access::hosted_control::hosted_ws_frame_allowed(
-                            &state, preset, value,
-                        )
+                        crate::access_control_msg::hosted_ws_frame_allowed(&state, preset, value)
                     })
             })
             .unwrap_or(false)
