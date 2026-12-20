@@ -211,6 +211,11 @@ struct SchedulerState {
     /// Spawn-governor pacing memory (the occurrence-dispatch burst
     /// limiter — see [`dispatch_governed`]).
     governor: SpawnGovernor,
+    /// True when the last `dispatch_governed` pass held one or more due
+    /// occurrences because the daemon's capacity controller was deferring
+    /// admissions. Allows `observe_event` to ignore `CapacityState` chatter
+    /// normally while still waking promptly when headroom returns.
+    capacity_held: bool,
 }
 
 impl SchedulerState {
@@ -391,34 +396,52 @@ async fn scheduler_loop(
         // the 2026-08-01 "10-minute approve-to-fire" read was floors
         // still in the future plus a drain/handover window, not a
         // missing wake). The tick is the no-signal backstop only.
-        tokio::select! {
-            _ = handle.reminder_nudged() => {}
-            _ = tokio::time::sleep(sleep_for) => {}
-            // Drain/takeover wake (Track HS3): entry must not wait
-            // out a sleep — the requester's flock acquire is gated on
-            // it. Pends forever without a runtime.
-            _ = async {
-                match &handover {
-                    Some(runtime) => runtime.drain_wake().await,
-                    None => std::future::pending().await,
-                }
-            } => {}
-            event = events.recv() => match event {
-                Ok(event) => observe_event(&handle, &mut journal, &mut state, &event),
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                    // Receipts and terminal events cannot be reconstructed
-                    // from the broadcast stream. Apply the same fail-closed
-                    // terminal state as restart recovery so an occurrence
-                    // cannot remain excluded from planning indefinitely.
-                    let resolved =
-                        resolve_lagged_occurrences(&handle, &mut journal, &mut state);
-                    eprintln!(
-                        "[agenda] scheduler lagged on the event bus \
-                         (skipped {skipped}, resolved {resolved} in-flight occurrences)"
-                    );
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
-            },
+        //
+        // Pin the wake futures outside the inner loop so ignored bus
+        // events (`ModelResponseDelta`, `SessionVitals`, `AgentOutput`,
+        // etc.) neither trigger redundant `run_pass` sweeps nor reset
+        // the sleep deadline or drop `Notify` registrations.
+        let sleep = tokio::time::sleep(sleep_for);
+        tokio::pin!(sleep);
+        let nudged = handle.reminder_nudged();
+        tokio::pin!(nudged);
+        let drain = async {
+            match &handover {
+                Some(runtime) => runtime.drain_wake().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::pin!(drain);
+        loop {
+            tokio::select! {
+                _ = &mut nudged => break,
+                _ = &mut sleep => break,
+                // Drain/takeover wake (Track HS3): entry must not wait
+                // out a sleep — the requester's flock acquire is gated on
+                // it. Pends forever without a runtime.
+                _ = &mut drain => break,
+                event = events.recv() => match event {
+                    Ok(event) => {
+                        if observe_event(&handle, &mut journal, &mut state, &event) {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        // Receipts and terminal events cannot be reconstructed
+                        // from the broadcast stream. Apply the same fail-closed
+                        // terminal state as restart recovery so an occurrence
+                        // cannot remain excluded from planning indefinitely.
+                        let resolved =
+                            resolve_lagged_occurrences(&handle, &mut journal, &mut state);
+                        eprintln!(
+                            "[agenda] scheduler lagged on the event bus \
+                             (skipped {skipped}, resolved {resolved} in-flight occurrences)"
+                        );
+                        break;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                },
+            }
         }
     }
 }
@@ -538,7 +561,7 @@ fn resolve_lost_sessions(
             "daemon restarted before the session dispatched — outcome unknown",
         ),
     };
-    let items = handle.snapshot();
+    let items = handle.raw_snapshot();
     for row in unresolved {
         let (occurrence_id, session_id) = (row.occurrence_id, row.session_id);
         let _ = journal.append(&OccurrenceRecord {
@@ -827,7 +850,7 @@ async fn run_pass(
             return Some(now_ms() + runtime.secondary_poll_interval().as_millis() as u64);
         }
     }
-    let items = handle.snapshot();
+    let items = handle.raw_snapshot();
     let policy = handle.reminder_policy();
     let now = now_ms();
     let quiet_until = policy
@@ -927,6 +950,7 @@ fn dispatch_governed(
     // the fire lands when headroom returns instead of dispatching into
     // a capacity refusal.
     if capacity_deferred && !due.is_empty() {
+        state.capacity_held = true;
         eprintln!(
             "[agenda] capacity: holding {} due occurrence{} — the daemon is \
              deferring session admissions; re-planning when headroom returns",
@@ -935,6 +959,7 @@ fn dispatch_governed(
         );
         return Some(now + CAPACITY_HOLD_RECHECK_MS);
     }
+    state.capacity_held = false;
     due.sort_by(|a, b| {
         (a.fire_at_ms, a.approved_at_ms, &a.occurrence_id).cmp(&(
             b.fire_at_ms,
@@ -1208,23 +1233,31 @@ fn sweep_pending_dispatches(
         .min()
 }
 
-/// Receipt + completion correlation, factored for tests.
+/// Receipt + completion correlation, factored for tests. Returns `true`
+/// (`should_run_pass`) only when the event can affect scheduler state,
+/// pending dispatches, lineage/readopt watches, or due plans — ignoring the
+/// high-rate bus chatter (`ModelResponseDelta`, `SessionVitals`,
+/// `AgentOutput`, `UsageSnapshot`, `FileChanged`, `PresenceLog`, etc.)
+/// that cannot move any occurrence.
 fn observe_event(
     handle: &AgendaHandle,
     journal: &mut OccurrenceJournal,
     state: &mut SchedulerState,
     event: &AppEvent,
-) {
+) -> bool {
     match event {
+        // Every accepted agenda op (and foreign refold batch) queues
+        // `AgendaChanged` here so ops landing mid-pass force a re-plan.
+        AppEvent::AgendaChanged { .. } => true,
         AppEvent::TaskReceived {
             delegation_id,
             session_id,
         } => {
             let Some(occurrence_id) = delegation_id.strip_prefix(DELEGATION_PREFIX) else {
-                return;
+                return false;
             };
             let Some(PendingDispatch { spawn, .. }) = state.awaiting.remove(occurrence_id) else {
-                return;
+                return false;
             };
             session_record(
                 journal,
@@ -1255,17 +1288,26 @@ fn observe_event(
                     }
                 }
             }
+            true
         }
         // External sessions upgrade their primary address to the
         // backend-native id mid-turn; the terminal events that follow
         // carry the upgraded id while the receipt registered the
-        // original. Remember the pair so either address resolves.
+        // original. Remember the pair so either address resolves. Only
+        // wake a pass when a lineage/readopt watch is waiting on a
+        // successor's eager resume identity row.
         AppEvent::SessionIdentity {
             session_id,
             backend_session_id,
             ..
         } => {
             state.note_session_alias(session_id, backend_session_id);
+            !state.lineage_pending.is_empty() || !state.readopt_watch.is_empty()
+        }
+        // A newly admitted session can resolve a held lineage end or
+        // boot-readopt watch promptly; ignore when no watches are active.
+        AppEvent::SessionStarted { .. } => {
+            !state.lineage_pending.is_empty() || !state.readopt_watch.is_empty()
         }
         // The two normal-completion shapes: `signal_done` exits emit
         // DoneSignal (the common case — proven live), while no-commands
@@ -1277,8 +1319,10 @@ fn observe_event(
             let note = message.clone().unwrap_or_else(|| "done".to_string());
             if let Some(key) = state.running_key(session_id) {
                 complete_running(handle, journal, state, &key, note);
+                true
             } else {
                 state.remember_early_outcome(session_id, EarlyOutcome { failed: None, note });
+                false
             }
         }
         AppEvent::TaskComplete {
@@ -1302,6 +1346,7 @@ fn observe_event(
                     let note = summary.clone().unwrap_or_else(|| reason.clone());
                     complete_running(handle, journal, state, &key, note);
                 }
+                true
             } else if failed {
                 state.remember_early_outcome(
                     session_id,
@@ -1310,9 +1355,11 @@ fn observe_event(
                         note: reason.clone(),
                     },
                 );
+                false
             } else {
                 let note = summary.clone().unwrap_or_else(|| reason.clone());
                 state.remember_early_outcome(session_id, EarlyOutcome { failed: None, note });
+                false
             }
         }
         AppEvent::SessionEnded {
@@ -1333,6 +1380,7 @@ fn observe_event(
                 classify_ended_running_session(
                     handle, journal, state, &key, session_id, reason, now, now,
                 );
+                true
             } else {
                 state.remember_early_outcome(
                     session_id,
@@ -1341,9 +1389,13 @@ fn observe_event(
                         note: reason.clone(),
                     },
                 );
+                false
             }
         }
-        _ => {}
+        // Only wake on capacity-state changes when due occurrences were
+        // actively held by admission deferral and headroom has returned.
+        AppEvent::CapacityState { view } => state.capacity_held && !view.admissions_deferred,
+        _ => false,
     }
 }
 

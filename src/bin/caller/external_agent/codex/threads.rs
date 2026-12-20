@@ -943,10 +943,34 @@ pub(crate) fn extract_thread_path(value: &serde_json::Value) -> Option<PathBuf> 
         .map(PathBuf::from)
 }
 
+const CODEX_ROLLOUT_TOKEN_USAGE_TAIL_BYTES: u64 = 2 * 1024 * 1024;
+const CODEX_ROLLOUT_TOKEN_USAGE_FALLBACK_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+fn parse_codex_token_usage_line(line: &str) -> Option<serde_json::Value> {
+    if !line.contains("token_count") {
+        return None;
+    }
+    let event = serde_json::from_str::<serde_json::Value>(line).ok()?;
+    if event.get("type").and_then(|v| v.as_str()) != Some("event_msg") {
+        return None;
+    }
+    let payload = event.get("payload")?;
+    if payload.get("type").and_then(|v| v.as_str()) != Some("token_count") {
+        return None;
+    }
+    payload
+        .get("info")
+        .filter(|value| !value.is_null())
+        .cloned()
+}
+
 pub(crate) async fn latest_codex_token_usage_from_rollout(
     path: &Path,
 ) -> Result<Option<serde_json::Value>, CallerError> {
-    let file = match tokio::fs::File::open(path).await {
+    use std::io::SeekFrom;
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+    let mut file = match tokio::fs::File::open(path).await {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
@@ -957,24 +981,88 @@ pub(crate) async fn latest_codex_token_usage_from_rollout(
             )));
         }
     };
-    let mut lines = BufReader::new(file).lines();
+    let file_len = file
+        .metadata()
+        .await
+        .map_err(|e| {
+            CallerError::ExternalAgent(format!("stat Codex rollout {}: {}", path.display(), e))
+        })?
+        .len();
+    if file_len == 0 {
+        return Ok(None);
+    }
+
+    // Fast path for files larger than the tail window: seek to the last 2 MiB,
+    // skip the torn first line, and scan backwards for the latest token_count.
+    if file_len > CODEX_ROLLOUT_TOKEN_USAGE_TAIL_BYTES {
+        let seek_offset = -(CODEX_ROLLOUT_TOKEN_USAGE_TAIL_BYTES as i64);
+        let pos = match file.seek(SeekFrom::End(seek_offset)).await {
+            Ok(pos) => pos,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
+                file.seek(SeekFrom::Start(0)).await.map_err(|e| {
+                    CallerError::ExternalAgent(format!(
+                        "seek Codex rollout {}: {}",
+                        path.display(),
+                        e
+                    ))
+                })?
+            }
+            Err(e) => {
+                return Err(CallerError::ExternalAgent(format!(
+                    "seek Codex rollout {}: {}",
+                    path.display(),
+                    e
+                )));
+            }
+        };
+        let mut tail = Vec::new();
+        (&mut file)
+            .take(CODEX_ROLLOUT_TOKEN_USAGE_TAIL_BYTES.saturating_add(1024 * 1024))
+            .read_to_end(&mut tail)
+            .await
+            .map_err(|e| {
+                CallerError::ExternalAgent(format!("read Codex rollout {}: {}", path.display(), e))
+            })?;
+        let tail_slice: &[u8] = if pos > 0 {
+            match tail.iter().position(|&b| b == b'\n') {
+                Some(nl) => &tail[nl + 1..],
+                None => &[],
+            }
+        } else {
+            &tail
+        };
+        let tail_text = String::from_utf8_lossy(tail_slice);
+        if let Some(latest) = tail_text
+            .lines()
+            .rev()
+            .find_map(parse_codex_token_usage_line)
+        {
+            return Ok(Some(latest));
+        }
+        if file_len > CODEX_ROLLOUT_TOKEN_USAGE_FALLBACK_MAX_BYTES {
+            return Ok(None);
+        }
+        // Tail had no token_count and file is <= 64 MiB: fall back to a
+        // bounded streaming scan from byte 0.
+        file.seek(SeekFrom::Start(0)).await.map_err(|e| {
+            CallerError::ExternalAgent(format!("seek Codex rollout {}: {}", path.display(), e))
+        })?;
+    }
+
+    let mut reader = BufReader::new(file.take(CODEX_ROLLOUT_TOKEN_USAGE_FALLBACK_MAX_BYTES));
+    let mut line = String::new();
     let mut latest = None;
 
-    while let Some(line) = lines.next_line().await.map_err(|e| {
-        CallerError::ExternalAgent(format!("read Codex rollout {}: {}", path.display(), e))
-    })? {
-        let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) else {
-            continue;
-        };
-        if event.get("type").and_then(|v| v.as_str()) != Some("event_msg") {
-            continue;
+    loop {
+        line.clear();
+        let read = reader.read_line(&mut line).await.map_err(|e| {
+            CallerError::ExternalAgent(format!("read Codex rollout {}: {}", path.display(), e))
+        })?;
+        if read == 0 {
+            break;
         }
-        let payload = event.get("payload").unwrap_or(&serde_json::Value::Null);
-        if payload.get("type").and_then(|v| v.as_str()) != Some("token_count") {
-            continue;
-        }
-        if let Some(info) = payload.get("info").filter(|value| !value.is_null()) {
-            latest = Some(info.clone());
+        if let Some(info) = parse_codex_token_usage_line(&line) {
+            latest = Some(info);
         }
     }
 

@@ -10,7 +10,8 @@
 //! recipient.
 //!
 //! Platform support:
-//! - **macOS**: `pbpaste` / `pbcopy`, `osascript` for image clipboard
+//! - **macOS**: in-process `NSPasteboard.changeCount` probe (zero subprocesses
+//!   while idle); `pbpaste` / `pbcopy` and `osascript` only on actual changes
 //! - **Linux (Wayland)**: `wl-paste --no-newline` / `wl-copy` (from `wl-clipboard`)
 //! - **Linux (X11)**: `xclip -o -selection clipboard` / `xclip -i -selection clipboard`
 //! - **Windows**: the `arboard` crate (Win32 clipboard API under the hood)
@@ -72,9 +73,9 @@ impl ClipboardMonitor {
     /// the same peer-presence signal the encoder pool's presence policy
     /// keys on. Tests inject an arbitrary closure.
     ///
-    /// Known follow-up (out of scope here): replace 500ms subprocess
-    /// polling on macOS with an `NSPasteboard.changeCount` probe so even
-    /// the with-viewers steady state stops shelling out twice a second.
+    /// On macOS, each active tick first probes `NSPasteboard.changeCount`
+    /// in-process and skips `osascript`/`pbpaste` unless the count actually
+    /// advanced, reducing idle steady-state polling to zero subprocesses.
     pub fn start_watching(
         &self,
         peers_connected: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -89,6 +90,8 @@ impl ClipboardMonitor {
             // Set while paused; the first active tick after a pause
             // re-baselines silently instead of emitting.
             let mut rebaseline = false;
+            #[cfg(target_os = "macos")]
+            let mut last_change_count: Option<isize> = None;
             loop {
                 interval.tick().await;
                 if shutdown.load(Ordering::Relaxed) {
@@ -100,6 +103,23 @@ impl ClipboardMonitor {
                     rebaseline = true;
                     continue;
                 }
+
+                // On macOS, probe `NSPasteboard.generalPasteboard.changeCount`
+                // in-process before spawning `osascript`/`pbpaste`. Sampled
+                // *before* reading so a concurrent copy during the read
+                // advances the count and is picked up on the next tick.
+                #[cfg(target_os = "macos")]
+                let current_change_count = macos_pasteboard_change_count();
+                #[cfg(target_os = "macos")]
+                if current_change_count.is_some() && current_change_count == last_change_count {
+                    rebaseline = false;
+                    continue;
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    last_change_count = current_change_count;
+                }
+
                 if rebaseline {
                     rebaseline = false;
                     // Absorb whatever changed while paused (mirror the
@@ -227,6 +247,69 @@ fn simple_hash(data: &[u8]) -> u64 {
 // ---------------------------------------------------------------------------
 // Platform: macOS
 // ---------------------------------------------------------------------------
+
+/// Read `NSPasteboard.generalPasteboard.changeCount` in-process via the
+/// Objective-C runtime without spawning any subprocesses.
+///
+/// Returns `None` only if `NSPasteboard` or `generalPasteboard` cannot be
+/// resolved, allowing callers to fail open to regular polling.
+#[cfg(target_os = "macos")]
+fn macos_pasteboard_change_count() -> Option<isize> {
+    use std::ffi::{c_char, c_void};
+
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {
+        // Referencing an AppKit symbol guarantees the linker retains
+        // `-framework AppKit` even in standalone binaries/tests, ensuring
+        // `NSPasteboard` is registered in the ObjC runtime.
+        #[link_name = "OBJC_CLASS_$_NSPasteboard"]
+        static OBJC_CLASS_NSPASTEBOARD: c_void;
+    }
+
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+    }
+
+    // SAFETY: `objc_msgSend` is cast to exact non-variadic function pointer
+    // signatures (`(id, SEL) -> id` and `(id, SEL) -> NSInteger/isize`), as
+    // required by the macOS arm64 and x86_64 Objective-C ABI. The autorelease
+    // pool bounds any temporary objects allocated on background threads.
+    unsafe {
+        std::hint::black_box(std::ptr::addr_of!(OBJC_CLASS_NSPASTEBOARD));
+
+        let pool = objc_autoreleasePoolPush();
+        let cls = objc_getClass(c"NSPasteboard".as_ptr());
+        if cls.is_null() {
+            objc_autoreleasePoolPop(pool);
+            return None;
+        }
+
+        let sel_general = sel_registerName(c"generalPasteboard".as_ptr());
+        let msg_send_id = std::mem::transmute::<
+            *const (),
+            unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void,
+        >(objc_msgSend as *const ());
+        let pb = msg_send_id(cls, sel_general);
+        if pb.is_null() {
+            objc_autoreleasePoolPop(pool);
+            return None;
+        }
+
+        let sel_count = sel_registerName(c"changeCount".as_ptr());
+        let msg_send_isize = std::mem::transmute::<
+            *const (),
+            unsafe extern "C" fn(*mut c_void, *mut c_void) -> isize,
+        >(objc_msgSend as *const ());
+        let count = msg_send_isize(pb, sel_count);
+        objc_autoreleasePoolPop(pool);
+        Some(count)
+    }
+}
 
 #[cfg(target_os = "macos")]
 async fn read_clipboard_text() -> Option<String> {
@@ -623,4 +706,17 @@ fn png_to_rgba_image(png: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
         .to_rgba8();
     let (width, height) = (img.width() as usize, img.height() as usize);
     Ok((width, height, img.into_raw()))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_pasteboard_change_count_reads_valid_counter() {
+        let first = macos_pasteboard_change_count().expect("NSPasteboard must resolve");
+        let second = macos_pasteboard_change_count().expect("NSPasteboard must resolve");
+        assert!(first >= 0);
+        assert!(second >= first);
+    }
 }

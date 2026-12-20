@@ -4,6 +4,12 @@
 
 use super::*;
 
+/// Idle-tab authority recheck cadence for the persistent control-channel
+/// driver: coarsened from `LIVE_AUTHORITY_RECHECK_INTERVAL` (250 ms) to cut
+/// idle `stat(iam.json)` load 8x per open tab while still noticing revocations
+/// within 2 s (active frames still recheck synchronously).
+const CONTROL_IDLE_AUTHORITY_RECHECK_INTERVAL: Duration = Duration::from_secs(2);
+
 #[allow(clippy::too_many_arguments)] // established internal signature: the params are distinct dependencies, not a bundle
 pub(crate) async fn control_driver<I: rtc::interceptor::Interceptor + Send + Sync + 'static>(
     mut rtc: RTCPeerConnection<I>,
@@ -90,7 +96,7 @@ pub(crate) async fn control_driver<I: rtc::interceptor::Interceptor + Send + Syn
         .as_ref()
         .map(DashboardDisplayAuthorityBridge::subscribe);
     let mut drop_stats = TransmitDropStats::default();
-    let mut authority_tick = tokio::time::interval(LIVE_AUTHORITY_RECHECK_INTERVAL);
+    let mut authority_tick = tokio::time::interval(CONTROL_IDLE_AUTHORITY_RECHECK_INTERVAL);
     authority_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {

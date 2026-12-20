@@ -13,8 +13,20 @@ const RUN_TIMEOUT: Duration = Duration::from_secs(180);
 const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(180);
 
 fn intendant_bin() -> &'static str {
-    let _runtime = env!("CARGO_BIN_EXE_intendant-runtime");
-    env!("CARGO_BIN_EXE_intendant")
+    static RUNTIME_READY: std::sync::Once = std::sync::Once::new();
+    let bin = env!("CARGO_BIN_EXE_intendant");
+    RUNTIME_READY.call_once(|| {
+        let sibling = Path::new(bin)
+            .with_file_name(format!("intendant-runtime{}", std::env::consts::EXE_SUFFIX));
+        if !sibling.exists() {
+            let status = std::process::Command::new(env!("CARGO"))
+                .args(["build", "-p", "intendant-runtime"])
+                .status()
+                .expect("build sibling intendant-runtime for e2e tests");
+            assert!(status.success(), "building intendant-runtime failed");
+        }
+    });
+    bin
 }
 
 struct TestRig {

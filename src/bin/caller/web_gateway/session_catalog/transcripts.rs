@@ -42,17 +42,62 @@ pub(crate) fn external_transcript_cache_slot(key: &ExternalTranscriptCacheKey) -
     format!("{}\0{}\0{}", key.source, key.session_id, key.path)
 }
 
+fn next_external_transcript_cache_seq() -> u64 {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    SEQ.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// Approximate resident heap size of a `serde_json::Value` tree (iterative so
+/// deeply nested values cannot overflow the stack).
+fn estimate_json_value_bytes(root: &serde_json::Value) -> usize {
+    let mut total = 0usize;
+    let mut stack = vec![root];
+    while let Some(val) = stack.pop() {
+        total = total.saturating_add(std::mem::size_of::<serde_json::Value>());
+        match val {
+            serde_json::Value::String(s) => {
+                total = total.saturating_add(s.capacity());
+            }
+            serde_json::Value::Array(arr) => {
+                total = total.saturating_add(
+                    arr.capacity()
+                        .saturating_sub(arr.len())
+                        .saturating_mul(std::mem::size_of::<serde_json::Value>()),
+                );
+                stack.extend(arr.iter());
+            }
+            serde_json::Value::Object(map) => {
+                for (k, v) in map {
+                    total = total
+                        .saturating_add(std::mem::size_of::<String>())
+                        .saturating_add(k.capacity())
+                        .saturating_add(32);
+                    stack.push(v);
+                }
+            }
+            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            }
+        }
+    }
+    total
+}
+
+fn estimate_external_transcript_bytes(entries: &[serde_json::Value]) -> usize {
+    entries.iter().fold(0usize, |acc, value| {
+        acc.saturating_add(estimate_json_value_bytes(value))
+    })
+}
+
 pub(crate) fn cached_external_transcript_entries(
     key: &ExternalTranscriptCacheKey,
 ) -> Option<std::sync::Arc<Vec<serde_json::Value>>> {
     let slot = external_transcript_cache_slot(key);
-    let cache = external_transcript_cache()
+    let mut cache = external_transcript_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    cache
-        .get(&slot)
-        .filter(|entry| &entry.key == key)
-        .map(|entry| std::sync::Arc::clone(&entry.entries))
+    let entry = cache.get_mut(&slot).filter(|entry| &entry.key == key)?;
+    entry.last_used_seq = next_external_transcript_cache_seq();
+    Some(std::sync::Arc::clone(&entry.entries))
 }
 
 /// Byte-admission gate: parses of sources beyond this size are served but
@@ -66,6 +111,15 @@ pub(crate) fn store_external_transcript_entries(
     entries: &std::sync::Arc<Vec<serde_json::Value>>,
 ) {
     if key.len > EXTERNAL_TRANSCRIPT_CACHE_MAX_SOURCE_BYTES {
+        return;
+    }
+    let estimated_bytes = estimate_external_transcript_bytes(entries).saturating_add(
+        entries
+            .capacity()
+            .saturating_sub(entries.len())
+            .saturating_mul(std::mem::size_of::<serde_json::Value>()),
+    );
+    if estimated_bytes > EXTERNAL_TRANSCRIPT_CACHE_MAX_TOTAL_BYTES {
         return;
     }
     // Admission re-check AFTER the parse: the key was stat'd before it,
@@ -85,14 +139,30 @@ pub(crate) fn store_external_transcript_entries(
     let mut cache = external_transcript_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= EXTERNAL_TRANSCRIPT_CACHE_LIMIT && !cache.contains_key(&slot) {
-        cache.clear();
+    cache.remove(&slot);
+    let mut total_bytes: usize = cache.values().map(|entry| entry.estimated_bytes).sum();
+    while (cache.len() >= EXTERNAL_TRANSCRIPT_CACHE_LIMIT
+        || total_bytes.saturating_add(estimated_bytes) > EXTERNAL_TRANSCRIPT_CACHE_MAX_TOTAL_BYTES)
+        && !cache.is_empty()
+    {
+        let Some(victim_key) = cache
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used_seq)
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        if let Some(removed) = cache.remove(&victim_key) {
+            total_bytes = total_bytes.saturating_sub(removed.estimated_bytes);
+        }
     }
     cache.insert(
         slot,
         ExternalTranscriptCacheEntry {
             key,
             entries: std::sync::Arc::clone(entries),
+            estimated_bytes,
+            last_used_seq: next_external_transcript_cache_seq(),
         },
     );
 }
@@ -421,12 +491,43 @@ pub(crate) fn push_codex_transcript_message(
     }
 }
 
+/// Full-file replay parse ceiling (64 MiB). Larger rollouts/transcripts
+/// read a bounded tail preview instead of scanning multi-GB files on a
+/// dashboard request.
+pub(crate) const EXTERNAL_TRANSCRIPT_FULL_PARSE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// Bounded tail window parsed when an external transcript exceeds
+/// [`EXTERNAL_TRANSCRIPT_FULL_PARSE_MAX_BYTES`].
+const EXTERNAL_TRANSCRIPT_OVERSIZED_TAIL_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Open a transcript file for streaming line reads bounded to
+/// [`EXTERNAL_TRANSCRIPT_FULL_PARSE_MAX_BYTES`]. Files larger than the ceiling
+/// seek to the last [`EXTERNAL_TRANSCRIPT_OVERSIZED_TAIL_BYTES`] and discard
+/// the torn first line so callers get a bounded recent tail preview instead of
+/// scanning multi-GB rollouts. Returns `(reader, truncated_to_tail)`.
+fn open_bounded_transcript_reader(
+    path: &Path,
+) -> Option<(std::io::BufReader<std::io::Take<std::fs::File>>, bool)> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len <= EXTERNAL_TRANSCRIPT_FULL_PARSE_MAX_BYTES {
+        let reader = std::io::BufReader::new(file.take(EXTERNAL_TRANSCRIPT_FULL_PARSE_MAX_BYTES));
+        return Some((reader, false));
+    }
+    let tail_start = len.saturating_sub(EXTERNAL_TRANSCRIPT_OVERSIZED_TAIL_BYTES);
+    file.seek(SeekFrom::Start(tail_start)).ok()?;
+    let mut reader = std::io::BufReader::new(file.take(EXTERNAL_TRANSCRIPT_OVERSIZED_TAIL_BYTES));
+    if tail_start > 0 {
+        let mut discard = Vec::new();
+        let _ = reader.read_until(b'\n', &mut discard);
+    }
+    Some((reader, true))
+}
+
 pub(crate) fn parse_codex_session_entries(
     path: &Path,
     steers: &ExternalSteerLedger,
 ) -> Option<Vec<serde_json::Value>> {
-    let file = std::fs::File::open(path).ok()?;
-    let reader = std::io::BufReader::new(file);
+    let (mut reader, _truncated_to_tail) = open_bounded_transcript_reader(path)?;
     let mut entries: Vec<serde_json::Value> = Vec::new();
     let mut user_turn_revisions = ReplayUserTurnRevisionState::default();
     let mut steer_cursor = steers.cursor();
@@ -454,11 +555,15 @@ pub(crate) fn parse_codex_session_entries(
     // so an item-anchor rewind can supersede exactly the entries after the anchor.
     let mut item_entry_boundaries: std::collections::HashMap<String, (usize, usize)> =
         std::collections::HashMap::new();
+    let mut raw = Vec::new();
 
-    for line in reader.lines() {
-        let Ok(line) = line else {
-            continue;
-        };
+    loop {
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&raw);
         let trimmed = line.trim();
         if trimmed.is_empty() || !codex_line_may_affect_replay(trimmed) {
             continue;
@@ -863,16 +968,19 @@ fn codex_subagent_terminal_entry(ts: &str, message: Option<&str>) -> serde_json:
 /// passes each read the rollout to EOF whenever their answer was "no" —
 /// and it stops as soon as both lanes are proven.
 pub(crate) fn codex_session_canonical_lanes(path: &Path) -> (bool, bool) {
-    let Ok(file) = std::fs::File::open(path) else {
+    let Some((mut reader, _)) = open_bounded_transcript_reader(path) else {
         return (false, false);
     };
-    let reader = std::io::BufReader::new(file);
     let mut has_user_message_events = false;
     let mut has_assistant_response_items = false;
-    for line in reader.lines() {
-        let Ok(line) = line else {
-            continue;
-        };
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&raw);
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -950,8 +1058,7 @@ pub(crate) fn parse_claude_session_entries(
     path: &Path,
     steers: &ExternalSteerLedger,
 ) -> Option<Vec<serde_json::Value>> {
-    let file = std::fs::File::open(path).ok()?;
-    let reader = std::io::BufReader::new(file);
+    let (mut reader, truncated_to_tail) = open_bounded_transcript_reader(path)?;
     let mut entries = Vec::new();
     // The live rows' source label (AgentBackend::Display) — dedupe
     // signatures include the source, so this must match byte-for-byte.
@@ -962,11 +1069,15 @@ pub(crate) fn parse_claude_session_entries(
     // `UserMessageLog` row carries.
     let mut user_turn_revisions = ReplayUserTurnRevisionState::default();
     let mut steer_cursor = steers.cursor();
+    let mut raw = Vec::new();
 
-    for line in reader.lines() {
-        let Ok(line) = line else {
-            continue;
-        };
+    loop {
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&raw);
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -1169,7 +1280,9 @@ pub(crate) fn parse_claude_session_entries(
         }
     }
 
-    annotate_claude_entries_off_active_chain(path, &mut entries);
+    if !truncated_to_tail {
+        annotate_claude_entries_off_active_chain(path, &mut entries);
+    }
     Some(entries)
 }
 
@@ -1205,7 +1318,14 @@ pub(crate) fn parse_gemini_session_entries(
     path: &Path,
     session_id: &str,
 ) -> Option<Vec<serde_json::Value>> {
-    let contents = std::fs::read_to_string(path).ok()?;
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > EXTERNAL_TRANSCRIPT_FULL_PARSE_MAX_BYTES {
+        return None;
+    }
+    let mut contents = String::new();
+    file.take(EXTERNAL_TRANSCRIPT_FULL_PARSE_MAX_BYTES)
+        .read_to_string(&mut contents)
+        .ok()?;
     let obj = serde_json::from_str::<serde_json::Value>(&contents).ok()?;
     if value_str(&obj, "sessionId").as_deref() != Some(session_id) {
         return None;

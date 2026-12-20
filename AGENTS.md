@@ -11,15 +11,15 @@
 
 ## What Intendant Is
 
-Intendant is an autonomous AI agent operating environment written in Rust. It gives an AI agent a full desktop — shell, file editing, a graphical display it can see and control, voice, and phone calls — under layered human oversight. A daemon-wide Agenda preserves parked intent, reminders, durable questions, and digest-approved scheduled sessions; the Memory plane preserves explicitly retrieved, provenance-labeled claims over a vendored owner-plane writer/reducer kernel. Beyond running its own agent loop, Intendant **supervises external coding agents** (Codex, Claude Code, Kimi Code, Pi, Antigravity CLI) as managed backends and **federates with peer machines**. It is provider-agnostic (OpenAI, Anthropic, Gemini) and cross-platform (macOS, Linux, Windows — all first-class). Its shipped trust anchors are local presence and an independently reached direct-mTLS dashboard; CLI and MCP provide automation, and the dashboard provides visual, voice, and phone control. The packaged macOS app contains a local mTLS bridge, but no Developer ID-signed/notarized release has been published for this alpha. An `-unsigned-dev` app artifact is not a distribution trust anchor; what is one is the publisher-PGP + transparency-log release lane — the compiled qualifying set's first entry, `macos-pgp-logged-v1`, evidence-verified per instance at enrollment — though nothing published yet can complete its verified install ceremony, so the signed-app lanes stay dormant behind honest refusals.
+Intendant is an autonomous AI agent operating environment written in Rust. It gives an AI agent a full desktop — shell, file editing, a graphical display it can see and control, voice, and phone calls — under layered human oversight. A daemon-wide Agenda preserves parked intent, reminders, durable questions, and digest-approved scheduled sessions; the Memory service preserves explicitly retrieved, provenance-labeled claims in a local append-only JSONL store. Beyond running its own agent loop, Intendant **supervises external coding agents** (Codex, Claude Code, Kimi Code, Pi, Antigravity CLI) as managed backends and **federates with peer machines**. It is provider-agnostic (OpenAI, Anthropic, Gemini) and cross-platform (macOS, Linux, Windows — all first-class). Its shipped trust anchors are local presence and an independently reached direct-mTLS dashboard; CLI and MCP provide automation, and the dashboard provides visual, voice, and phone control. The packaged macOS app contains a local mTLS bridge, but no Developer ID-signed/notarized release has been published for this alpha. An `-unsigned-dev` app artifact is not a distribution trust anchor; what is one is the publisher-PGP + transparency-log release lane — the compiled qualifying set's first entry, `macos-pgp-logged-v1`, evidence-verified per instance at enrollment — though nothing published yet can complete its verified install ceremony, so the signed-app lanes stay dormant behind honest refusals.
 
 Past the single box, daemons federate into a **network of agentic networks** — fleets owned by people and organizations, where owners grant other people and other daemons scoped access to their machines, infrastructure, and resources. Three pillars carry it: the **trust architecture** (authority is minted only by the local authority of the governed resource — plane-root capabilities govern plane data, daemon-local IAM governs daemon effects, and Connect mints neither; a hosted claim is discovery/route metadata and creates no principal or grant; the default binary fixes hosted provenance at the zero-permission `role:none` and treats rendezvous-controlled fleet WebPKI names as discovery-only, so daemon control requires a trusted local surface, an independently reached daemon-served direct/mTLS surface, or — only where the owner has enabled the per-daemon hosted-control opt-in — an owner-approved hosted lease inside its compiled projection; org root keys sign grant documents and revocation lists), **credential custody** (sealed vault stores, time-boxed leases, and client egress exist, but the default build has no bridge from a Connect-origin account vault to a trusted daemon session; `.env` remains supported, and active full-credential OAuth leases temporarily materialize private auth files), and the **zero-install discovery client** (a browser tab can link a daemon with a single-use twelve-word claim code and find the fleet, but cannot control it). The trust stance is two layers — never compress them into one: the `role:none` hosted floor is the immutable all-off default, and the hosted convenience lane — daemon-minted, trusted-surface-approved expiring leases under a compiled floor and action wall (`docs/src/hosted-control.md`) — is **shipped** as the per-daemon `[connect] hosted_control_enabled` opt-in (restart-only, no fleet-wide switch; ratified 2026-07-16 as the default remote-control product). The wall keeps trust-critical verbs — approvals above all — off hosted surfaces at every preset. Connect remains self-hostable and is not an authority mint, but it is trusted for availability, account/route metadata, and the browser code it serves; the install scripts ship as release-pinned, transparency-logged GitHub release assets that Connect at most redirects to. The name is the thesis: agents perform, orchestrators conduct, the Intendant runs the house — and answers to the owner.
 
 ## The Three Binaries (security boundary)
 
-- **intendant-runtime** (`src/main.rs`, `src/agent.rs`) — command executor. Reads one JSON `AgentInput` from stdin, runs commands sequentially, writes JSONL results. Its write sandbox uses Landlock on Linux, Seatbelt on macOS, and restricted-token re-exec on Windows (`src/win_sandbox.rs`); it defaults on for macOS/Linux and is opt-in on Windows. **Never holds API keys.**
+- **intendant-runtime** (`crates/intendant-runtime/src/main.rs`, `agent.rs`) — standalone command executor package (~85 deps, zero display/Connect stack). Reads one JSON `AgentInput` from stdin, runs commands sequentially, writes JSONL results. Its write sandbox uses Landlock on Linux, Seatbelt on macOS, and restricted-token re-exec on Windows (`crates/intendant-runtime/src/win_sandbox.rs`); it defaults on for macOS/Linux and is opt-in on Windows. **Never holds API keys.**
 - **intendant** (`src/bin/caller/main.rs`) — controller. Drives the LLM loop, calls model APIs, dispatches tool calls to the runtime subprocess, supervises external agents, and runs every frontend.
-- **intendant-connect** (`src/bin/connect/main.rs`) — hosted rendezvous + account/metadata service (deployed to intendant.dev; self-hostable, see `docs/src/self-hosted-rendezvous.md`). Stores what daemons and browsers publish. Fleet records are self-signed: the current browser detects same-key alteration, but there is not yet an owner/device trust set, so a malicious store can substitute a newly self-signed record on another device. That metadata never grants daemon authority. Connect also serves browser code, so malicious served code can alter or exfiltrate what the Connect page sees; the install scripts are release-pinned GitHub release assets — hash-committed to the transparency log, self-verifying against their release's commit — that Connect at most redirects to (`intendant hosted-verify` pins the redirect target). It holds no daemon API keys, cannot mint daemon-local IAM, and the default daemon refuses hosted-provenance control at immutable `role:none`.
+- **intendant-connect** (`crates/intendant-connect/src/main.rs`) — standalone hosted rendezvous + account/metadata service package (deployed to intendant.dev; self-hostable, see `docs/src/self-hosted-rendezvous.md`). Stores what daemons and browsers publish. Fleet records are self-signed: the current browser detects same-key alteration, but there is not yet an owner/device trust set, so a malicious store can substitute a newly self-signed record on another device. That metadata never grants daemon authority. Connect also serves browser code, so malicious served code can alter or exfiltrate what the Connect page sees; the install scripts are release-pinned GitHub release assets — hash-committed to the transparency log, self-verifying against their release's commit — that Connect at most redirects to (`intendant hosted-verify` pins the redirect target). It holds no daemon API keys, cannot mint daemon-local IAM, and the default daemon refuses hosted-provenance control at immutable `role:none`.
 
 The runtime/controller split is the load-bearing security decision: a compromised model conversation can't reach API keys; the runtime can't exfiltrate through model APIs. Preserve it.
 
@@ -63,11 +63,11 @@ Read the relevant chapter before changing a subsystem:
 cargo build --release     # → target/release/{intendant-runtime, intendant, intendant-connect}
 cargo build               # debug
 cargo check               # type-check only
-cargo test -p intendant --bins
-cargo test -p intendant-core -p intendant-custody -p intendant-display -p intendant-platform -p owner-plane-core -p owner-plane-reducer
+cargo test -p intendant-runtime -p intendant-connect -p intendant --bins
+cargo test -p intendant-core -p intendant-custody -p intendant-display -p intendant-platform
 cargo nextest run -p intendant --bins  # faster bin tests; needs cargo-nextest
                                       # (config in .config/nextest.toml)
-cargo test -p intendant --test e2e
+cargo build -p intendant-runtime && cargo test -p intendant --test e2e
 cargo clippy --workspace -- -D warnings
 ```
 
@@ -118,49 +118,49 @@ displays, screenshots, computer use, federated peers — use `intendant ctl`
 (self-describing: `ctl --help`; agent guide in `skills/intendant-cli/SKILL.md`).
 Read the source to change Intendant, not to operate it.
 
-**Tests:** unit tests are inline `#[cfg(test)]` modules. The binary tests do not cover library-only workspace members, so run both invocations above; `owner-plane-core` / `owner-plane-reducer` carry the stamped D0-A conformance gate. `tests/e2e/` is the headless end-to-end suite (in CI on all three platforms): it spawns the real binaries against the scripted mock provider (`PROVIDER=mock` + `INTENDANT_MOCK_SCRIPT`, `src/bin/caller/provider_mock.rs`) — keyless, no network, no display; run it with `cargo test -p intendant --test e2e`. "No display" is enforced by `INTENDANT_MOCK_DISPLAY=synthetic` (honored only alongside `PROVIDER=mock`; fail-closed otherwise), which serves display enumeration/capture from a deterministic 1280×720 synthetic backend (`crates/intendant-display/src/synthetic.rs`) so no native capture API (SCK, GDI/DXGI, X11, Wayland) is ever touched. Real-LLM scenarios live as SKILL.md files under `tests/skills/` and are **not** in CI (real API calls / need a display). `scripts/validate-dashboard.cjs` is the dashboard/Station QA harness (drives a real browser over CDP; also not in CI). Run the keyless battery above before committing.
+**Tests:** unit tests are inline `#[cfg(test)]` modules. The binary tests do not cover library-only workspace members, so run both invocations above. `tests/e2e/` is the headless end-to-end suite (in CI on all three platforms): it spawns the real binaries against the scripted mock provider (`PROVIDER=mock` + `INTENDANT_MOCK_SCRIPT`, `src/bin/caller/provider_mock.rs`) — keyless, no network, no display; run it with `cargo test -p intendant --test e2e`. "No display" is enforced by `INTENDANT_MOCK_DISPLAY=synthetic` (honored only alongside `PROVIDER=mock`; fail-closed otherwise), which serves display enumeration/capture from a deterministic 1280×720 synthetic backend (`crates/intendant-display/src/synthetic.rs`) so no native capture API (SCK, GDI/DXGI, X11, Wayland) is ever touched. Real-LLM scenarios live as SKILL.md files under `tests/skills/` and are **not** in CI (real API calls / need a display). `scripts/validate-dashboard.cjs` is the dashboard/Station QA harness (drives a real browser over CDP; also not in CI). Run the keyless battery above before committing.
 
 ## Repository Layout
 
 ```
 src/
-├── main.rs, agent.rs           # intendant-runtime (write-sandboxed by platform policy)
-├── models.rs, error.rs, utils.rs, win_sandbox.rs
-├── bin/caller/                 # the intendant controller:
-│   ├── main.rs                 # entry: CLI flags/help, panic hook, startup prologue + mode dispatch
-│   ├── agent_loop.rs, run_modes.rs, external_mode.rs, external_supervision.rs, display_glue.rs   # carved from main.rs: the native loop + orchestration handlers; native/external mode runners; external supervision helpers; frame/CU/user-display glue
-│   ├── startup/                # web bind/TLS + peer boot; the three mode branches (daemon, mcp_mode, headless)
-│   ├── control_plane.rs, event.rs, frontend.rs   # single-writer state; EventBus + ControlMsg; state snapshots
-│   ├── session_supervisor/, task_dispatch.rs, file_watcher.rs   # daemon: sessions (dispatch/launch/sub_agents/routing/agent_config/registry slices), dispatch, rewind snapshots
-│   ├── agenda/, memory/       # durable parked intent/reminders/schedules; D0-A-format claim plane
-│   ├── provider/, tools.rs, prompts.rs, approval.rs   # provider/: ChatProvider + selection (mod.rs), per-provider openai/anthropic/gemini
-│   ├── sub_agent.rs, worktree.rs, worktree_inventory.rs, agent_runner.rs   # native multi-agent
-│   ├── managed_context_ops/, context_rewind.rs, fission_ledger.rs, fission_lifecycle.rs, lineage_ledger.rs   # managed context: pressure/rewinds/fission/lineage
-│   ├── session_fork/, message_search/   # backend-aware fork surgery; cross-backend transcript index
-│   ├── external_agent/         # supervise Codex / Claude Code / Kimi Code / Pi / Antigravity CLI (+ external_wrapper_index.rs)
-│   ├── pi_history.rs           # bounded Pi v3 catalog/replay/search source of truth
-│   ├── access/                 # trust architecture: client keys, IAM, org roots/issuers/ORL, enrollment, peer identity policy + cert pinning, platform keystores
-│   ├── credential_leases.rs, credential_egress.rs, daemon_identity.rs, connect_rendezvous.rs   # credential custody; Connect client
-│   ├── peer/, web_tls.rs       # peer federation (transport, pairing; identity policy lives in access/); native HTTPS/WSS
-│   ├── display_glue.rs, display_requests.rs, shared_view_lifecycle.rs   # controller ↔ intendant-display glue and grants
-│   ├── computer_use.rs, ax.rs, recording.rs
-│   ├── presence.rs, live_audio.rs, audio_routing.rs, transcription.rs, quarantine.rs, schema_validator.rs
-│   ├── web_gateway/                # HTTP/WS gateway: listener (accept/TLS), ws_session (WS tasks), http_dispatch (route dispatch), http, routes_{sessions,files,peers,access}, session_catalog/, settings, access_gates, input_authority, dashboard_presence, connect_bootstrap, peer_requests, agent_card, mcp_gate, static_assets
-│   ├── dashboard_control/, terminal.rs, browser_workspace.rs   # dashboard tunnel (method table + wire/dispatch/api slices); PTY registry; agent browser
-│   ├── mcp/, mcp_client.rs, control.rs
-│   ├── transfer_store.rs, upload_store.rs, peer_file_transfer.rs   # transfer jobs; upload/attachment stores
-│   ├── session_log/, session_names.rs, session_vitals.rs, background_tasks.rs, project.rs, app_state_pricing.rs
-│   ├── auth_ceremony.rs, {codex,claude,kimi}_auth_ceremony.rs, global_store.rs
-│   ├── sandbox.rs, daemon_log_tee.rs, diagnostics.rs, …
-└── bin/connect/                # intendant-connect: hosted rendezvous (accounts, daemon claims, fleet sync, vault blobs, push, transparency log)
-crates/{presence-core, presence-web, station-web}   # WASM: shared presence types/tools/dispatch, browser presence client, Station renderer
+└── bin/caller/                 # the intendant controller:
+    ├── main.rs                 # entry: CLI flags/help, panic hook, startup prologue + mode dispatch
+    ├── agent_loop.rs, run_modes.rs, external_mode.rs, external_supervision.rs, display_glue.rs   # carved from main.rs: the native loop + orchestration handlers; native/external mode runners; external supervision helpers; frame/CU/user-display glue
+    ├── startup/                # web bind/TLS + peer boot; the three mode branches (daemon, mcp_mode, headless)
+    ├── control_plane.rs, event.rs, frontend.rs   # single-writer state; EventBus + ControlMsg; state snapshots
+    ├── session_supervisor/, task_dispatch.rs, file_watcher.rs   # daemon: sessions (dispatch/launch/sub_agents/routing/agent_config/registry slices), dispatch, rewind snapshots
+    ├── agenda/, memory/       # durable parked intent/reminders/schedules; local append-only JSONL memory store
+    ├── provider/, tools.rs, prompts.rs, approval.rs   # provider/: ChatProvider + selection (mod.rs), per-provider openai/anthropic/gemini
+    ├── sub_agent.rs, worktree.rs, worktree_inventory.rs, agent_runner.rs   # native multi-agent
+    ├── managed_context_ops/, context_rewind.rs, fission_ledger.rs, fission_lifecycle.rs, lineage_ledger.rs   # managed context: pressure/rewinds/fission/lineage
+    ├── session_fork/, message_search/   # backend-aware fork surgery; cross-backend transcript index
+    ├── external_agent/         # supervise Codex / Claude Code / Kimi Code / Pi / Antigravity CLI (+ external_wrapper_index.rs)
+    ├── pi_history.rs           # bounded Pi v3 catalog/replay/search source of truth
+    ├── access/                 # trust architecture: client keys, IAM, org roots/issuers/ORL, enrollment, peer identity policy + cert pinning, platform keystores
+    ├── credential_leases.rs, credential_egress.rs, daemon_identity.rs, connect_rendezvous.rs   # credential custody; Connect client
+    ├── peer/, web_tls.rs       # peer federation (transport, pairing; identity policy lives in access/); native HTTPS/WSS
+    ├── display_glue.rs, display_requests.rs, shared_view_lifecycle.rs   # controller ↔ intendant-display glue and grants
+    ├── computer_use.rs, ax.rs, recording.rs
+    ├── presence.rs, live_audio.rs, audio_routing.rs, transcription.rs, quarantine.rs, schema_validator.rs
+    ├── web_gateway/                # HTTP/WS gateway: listener (accept/TLS), ws_session (WS tasks), http_dispatch (route dispatch), http, routes_{sessions,files,peers,access}, session_catalog/, settings, access_gates, input_authority, dashboard_presence, connect_bootstrap, peer_requests, agent_card, mcp_gate, static_assets
+    ├── dashboard_control/, terminal.rs, browser_workspace.rs   # dashboard tunnel (method table + wire/dispatch/api slices); PTY registry; agent browser
+    ├── mcp/, mcp_client.rs, control.rs
+    ├── transfer_store.rs, upload_store.rs, peer_file_transfer.rs   # transfer jobs; upload/attachment stores
+    ├── session_log/, session_names.rs, session_vitals.rs, background_tasks.rs, project.rs, app_state_pricing.rs
+    ├── auth_ceremony.rs, {codex,claude,kimi}_auth_ceremony.rs, global_store.rs
+    ├── sandbox.rs, daemon_log_tee.rs, diagnostics.rs, …
+crates/intendant-runtime    # intendant-runtime binary (write-sandboxed command executor; zero display/Connect deps)
+crates/intendant-connect    # intendant-connect binary (hosted rendezvous, DNS, fleet sync, push, transparency log)
+crates/intendant-build-info # isolated git SHA / build-timestamp leaf crate (commits never invalidate the monolith)
+crates/intendant-assets     # isolated static asset embedder (app.html assembly, WASM freshness, build-time pre-gzip)
+crates/{presence-core, presence-web, station-web, xr-web}   # WASM: shared presence types/tools/dispatch, browser presence, Station, XR
 crates/intendant-platform   # OS integration leaf: platform probes/spawn (platform.rs), DisplayTarget, virtual-display mgmt (vision.rs)
 crates/intendant-core       # shared-vocabulary leaf: error, autonomy, env scrubbing, frames, net, peer_id, usage, vitals, conversation, state paths, skills
 crates/intendant-display    # the WebRTC display pipeline (encoder pool, tiles, capture backends, per-OS input)
-crates/{owner-plane-core, owner-plane-reducer}   # Gate-A-stamped D0-A writer + independent reader/corpus
 crates/intendant-custody     # custody backends: fail-closed trait, sealed blobs, keychain wrapping key (Track K)
 crates/rustc-governor       # machine-wide rustc/link concurrency governor used by dev and CI wrappers
-crates/app-html-assembler   # assembles static/app.html from static/app/ (build.rs + the CI regen gate)
+crates/app-html-assembler   # assembles static/app.html from static/app/ (crates/intendant-assets/build.rs + CI regen gate)
 static/         # dashboard SPA: app/ fragments (source) → generated app.html; compiled wasm-web/ + wasm-station/
 macos-app/      # native macOS WKWebView wrapper (built by scripts/bundle-macos.sh)
 vendor/         # vortex-guest-tools (macOS Vortex Audio HAL plugin)

@@ -49,6 +49,14 @@ use crate::session_vitals::{
 /// reuses (`session_vitals::PROBE_INTERVAL`) — a local ref read per
 /// distinct checkout plus two bounded directory scans per space.
 pub(crate) const RADAR_TICK: std::time::Duration = std::time::Duration::from_secs(5);
+/// Backed-off fallback tick when no live supervised sessions are active:
+/// disk spaces and messages still refresh periodically, while any new
+/// session wakes the radar immediately via `status_feed.changed()`.
+pub(crate) const RADAR_IDLE_TICK: std::time::Duration = std::time::Duration::from_secs(30);
+/// Minimum age before a directory/file mtime is treated as settled for
+/// cache hits (protects coarse 1-second timestamp filesystems against
+/// same-tick writes).
+const DIR_STAMP_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 /// §1.6: whole-space read budget per radar pass — 512 files / 8 MiB,
 /// shared across both liveness kinds of one space.
 pub(crate) const RADAR_PASS_FILE_BUDGET: usize = 512;
@@ -116,6 +124,19 @@ pub(crate) struct SpaceRadarSnapshot {
     /// rule-5 counts, read-budget drops) plus every token that failed
     /// its §2.3 grammar during computation.
     pub invalid: u64,
+}
+
+impl SpaceRadarSnapshot {
+    /// Content equality ignoring `computed_ms`, so quiet ticks don't
+    /// replace unchanged snapshots under the state write lock.
+    fn state_eq(&self, other: &Self) -> bool {
+        self.space_key == other.space_key
+            && self.sessions == other.sessions
+            && self.pair_overlaps == other.pair_overlaps
+            && self.pr_overlaps == other.pr_overlaps
+            && self.messages == other.messages
+            && self.invalid == other.invalid
+    }
 }
 
 /// One supervised session's observed git-dirty set (toplevel-relative
@@ -304,6 +325,7 @@ pub(crate) fn compute_space_snapshot(
 /// one §1.6 whole-space budget, rejections counted (rule 5). Missing
 /// kind directories are an empty space, never an error; scan-bound
 /// overflow and real I/O trouble stay errors the caller surfaces.
+#[derive(Clone)]
 pub(crate) struct SpaceBusRead {
     pub declarations: Vec<SessionDeclaration>,
     pub messages: Vec<MessageMeta>,
@@ -413,7 +435,18 @@ pub(crate) struct RadarState {
 }
 
 impl RadarState {
+    /// Publish `snapshot` when the space is new or its radar state
+    /// actually changed (ignoring `computed_ms`), avoiding pointless
+    /// write-lock churn and `Arc` allocations on quiet ticks.
     pub(crate) fn publish_space(&self, snapshot: SpaceRadarSnapshot) {
+        {
+            let spaces = self.spaces.read().expect("radar state lock");
+            if let Some(existing) = spaces.get(&snapshot.space_key) {
+                if existing.state_eq(&snapshot) {
+                    return;
+                }
+            }
+        }
         self.spaces
             .write()
             .expect("radar state lock")
@@ -423,10 +456,16 @@ impl RadarState {
     /// Drop spaces that stopped existing (dir GC'd, no supervised
     /// members left) so stale overlap state cannot outlive its space.
     pub(crate) fn retain_spaces(&self, live: &HashSet<String>) {
-        self.spaces
-            .write()
-            .expect("radar state lock")
-            .retain(|key, _| live.contains(key));
+        let needs_prune = {
+            let spaces = self.spaces.read().expect("radar state lock");
+            spaces.keys().any(|key| !live.contains(key))
+        };
+        if needs_prune {
+            self.spaces
+                .write()
+                .expect("radar state lock")
+                .retain(|key, _| live.contains(key));
+        }
     }
 
     /// One space's latest snapshot — the injection seam's read
@@ -789,6 +828,343 @@ struct PrCacheEntry {
     sets: Arc<Vec<PrFileSet>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    is_file: bool,
+    mtime: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl FileStamp {
+    fn from_meta(meta: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            Self {
+                len: meta.len(),
+                is_file: meta.is_file(),
+                mtime: meta.modified().ok(),
+                ino: meta.ino(),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            Self {
+                len: meta.len(),
+                is_file: meta.is_file(),
+                mtime: meta.modified().ok(),
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DirStamp {
+    exists: bool,
+    mtime: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl DirStamp {
+    fn from_meta(meta: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            Self {
+                exists: true,
+                mtime: meta.modified().ok(),
+                ino: meta.ino(),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            Self {
+                exists: true,
+                mtime: meta.modified().ok(),
+            }
+        }
+    }
+
+    fn absent() -> Self {
+        Self {
+            exists: false,
+            mtime: None,
+            #[cfg(unix)]
+            ino: 0,
+        }
+    }
+}
+
+fn dir_stamp(path: &Path) -> Option<DirStamp> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => Some(DirStamp::from_meta(&meta)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(DirStamp::absent()),
+        // Non-dir or real I/O trouble: leave uncached so the real scan surfaces it.
+        _ => None,
+    }
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|meta| FileStamp::from_meta(&meta))
+}
+
+fn mtime_is_settled(
+    mtime: Option<std::time::SystemTime>,
+    scanned_at: std::time::SystemTime,
+) -> bool {
+    match mtime {
+        Some(mtime) => scanned_at
+            .duration_since(mtime)
+            .is_ok_and(|age| age >= DIR_STAMP_SETTLE),
+        None => false,
+    }
+}
+
+fn dir_stamp_is_settled(stamp: &DirStamp, scanned_at: std::time::SystemTime) -> bool {
+    !stamp.exists || mtime_is_settled(stamp.mtime, scanned_at)
+}
+
+struct SpaceStamps {
+    sessions_dir: DirStamp,
+    messages_dir: DirStamp,
+    writer_dirs: Vec<(PathBuf, DirStamp)>,
+    file_stamps: Vec<(PathBuf, FileStamp)>,
+}
+
+/// Snapshot directory mtimes + per-file `(path, len, mtime)` metadata for a
+/// space before calling [`read_space_bus`]. Returns `None` on scan overflow,
+/// non-directory kind roots, or transient races so the pass stays uncached and
+/// the real scan remains authoritative.
+fn collect_space_stamps(space_dir: &Path) -> Option<SpaceStamps> {
+    let sessions_dir_path = space_dir.join("sessions");
+    let sessions_dir = dir_stamp(&sessions_dir_path)?;
+    let mut file_stamps = Vec::new();
+    if sessions_dir.exists {
+        let entries = std::fs::read_dir(&sessions_dir_path).ok()?;
+        for (n, entry) in entries.enumerate() {
+            if n >= MAX_SCAN_ENTRIES {
+                return None;
+            }
+            let entry = entry.ok()?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            file_stamps.push((path.clone(), file_stamp(&path)?));
+        }
+    }
+
+    let messages_dir_path = space_dir.join("messages");
+    let messages_dir = dir_stamp(&messages_dir_path)?;
+    let mut writer_dirs = Vec::new();
+    if messages_dir.exists {
+        let entries = std::fs::read_dir(&messages_dir_path).ok()?;
+        for (n, entry) in entries.enumerate() {
+            if n >= messages::MAX_WRITER_DIRS * 2 {
+                return None;
+            }
+            let entry = entry.ok()?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            if meta.is_dir() {
+                writer_dirs.push((path.clone(), DirStamp::from_meta(&meta)));
+                let sub_entries = std::fs::read_dir(&path).ok()?;
+                for (m, sub) in sub_entries.enumerate() {
+                    if m >= MAX_SCAN_ENTRIES {
+                        return None;
+                    }
+                    let sub = sub.ok()?;
+                    if sub.file_name().to_string_lossy().starts_with('.') {
+                        continue;
+                    }
+                    let sub_path = sub.path();
+                    file_stamps.push((sub_path.clone(), file_stamp(&sub_path)?));
+                }
+            } else {
+                file_stamps.push((path, FileStamp::from_meta(&meta)));
+            }
+        }
+    }
+
+    Some(SpaceStamps {
+        sessions_dir,
+        messages_dir,
+        writer_dirs,
+        file_stamps,
+    })
+}
+
+struct CachedSpaceBus {
+    stamps: SpaceStamps,
+    scanned_at: std::time::SystemTime,
+    bus: SpaceBusRead,
+}
+
+fn is_cached_space_fresh(space_dir: &Path, cached: &CachedSpaceBus) -> bool {
+    let Some(sessions_stamp) = dir_stamp(&space_dir.join("sessions")) else {
+        return false;
+    };
+    if sessions_stamp != cached.stamps.sessions_dir
+        || !dir_stamp_is_settled(&sessions_stamp, cached.scanned_at)
+    {
+        return false;
+    }
+    let Some(messages_stamp) = dir_stamp(&space_dir.join("messages")) else {
+        return false;
+    };
+    if messages_stamp != cached.stamps.messages_dir
+        || !dir_stamp_is_settled(&messages_stamp, cached.scanned_at)
+    {
+        return false;
+    }
+    for (writer_path, expected) in &cached.stamps.writer_dirs {
+        let Some(current) = dir_stamp(writer_path) else {
+            return false;
+        };
+        if current != *expected || !dir_stamp_is_settled(&current, cached.scanned_at) {
+            return false;
+        }
+    }
+    for (file_path, expected) in &cached.stamps.file_stamps {
+        let Some(current) = file_stamp(file_path) else {
+            return false;
+        };
+        if current != *expected || !mtime_is_settled(current.mtime, cached.scanned_at) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Blocking-thread cache for radar filesystem scans: space-key resolution,
+/// `coordination_root` enumeration, and per-space parsed bus snapshots keyed
+/// by directory mtimes + file `(path, len, mtime)` metadata.
+#[derive(Default)]
+struct RadarDiskCache {
+    space_key_cache: HashMap<PathBuf, String>,
+    disk_spaces_dir: Option<(DirStamp, std::time::SystemTime)>,
+    disk_spaces: BTreeSet<String>,
+    space_bus: HashMap<String, CachedSpaceBus>,
+}
+
+impl RadarDiskCache {
+    fn space_key_for(&mut self, root: &Path) -> String {
+        if let Some(cached) = self.space_key_cache.get(root) {
+            return cached.clone();
+        }
+        let key = super::space_key(root);
+        if self.space_key_cache.len() > 256 {
+            self.space_key_cache.clear();
+        }
+        self.space_key_cache.insert(root.to_path_buf(), key.clone());
+        key
+    }
+
+    /// Space dirs present on disk (the GC walk's shape: bounded, dirs
+    /// only, dot entries skipped; names outside the space-key grammar
+    /// are foreign and inert). Reuses the cached set when
+    /// `coordination_root`'s directory stamp is unchanged and settled.
+    fn disk_spaces(&mut self, coordination_root: &Path) -> BTreeSet<String> {
+        let cur_stamp = dir_stamp(coordination_root);
+        if let (Some(stamp), Some((prev_stamp, scanned_at))) = (cur_stamp, self.disk_spaces_dir) {
+            if stamp == prev_stamp && dir_stamp_is_settled(&prev_stamp, scanned_at) {
+                return self.disk_spaces.clone();
+            }
+        }
+        let scanned_at = std::time::SystemTime::now();
+        let mut keys = BTreeSet::new();
+        if let Ok(entries) = std::fs::read_dir(coordination_root) {
+            for entry in entries.take(MAX_SCAN_ENTRIES).flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.')
+                    || name.is_empty()
+                    || name.len() > 96
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                {
+                    continue;
+                }
+                let is_dir = std::fs::symlink_metadata(entry.path())
+                    .map(|m| m.is_dir())
+                    .unwrap_or(false);
+                if is_dir {
+                    keys.insert(name);
+                }
+            }
+        }
+        self.disk_spaces_dir = cur_stamp.map(|stamp| (stamp, scanned_at));
+        self.disk_spaces = keys.clone();
+        keys
+    }
+
+    fn retain_spaces(&mut self, live: &BTreeSet<String>) {
+        self.space_bus.retain(|key, _| live.contains(key));
+    }
+
+    fn read_space_bus_cached(
+        &mut self,
+        space_dir: &Path,
+        space_key: &str,
+        now_ms: u64,
+    ) -> Result<SpaceBusRead, CoordinationError> {
+        if let Some(cached) = self.space_bus.get(space_key) {
+            if is_cached_space_fresh(space_dir, cached) {
+                let mut bus = cached.bus.clone();
+                // Time-dependent flags can advance even while files on disk
+                // are untouched — refresh them in-memory in O(entries).
+                for decl in &mut bus.declarations {
+                    decl.stale = now_ms.saturating_sub(decl.effective_mtime_ms)
+                        > declarations::DECLARATION_STALE_MS;
+                }
+                for msg in &mut bus.messages {
+                    msg.expired =
+                        now_ms.saturating_sub(msg.created_ms) > u64::from(msg.ttl_s) * 1000;
+                }
+                return Ok(bus);
+            }
+        }
+
+        // Snapshot metadata BEFORE parsing so any concurrent write during the
+        // scan invalidates the cache on the next tick instead of sticking stale.
+        let stamps = collect_space_stamps(space_dir);
+        let scanned_at = std::time::SystemTime::now();
+        let bus = read_space_bus(space_dir, now_ms)?;
+        match stamps {
+            Some(stamps) => {
+                self.space_bus.insert(
+                    space_key.to_string(),
+                    CachedSpaceBus {
+                        stamps,
+                        scanned_at,
+                        bus: bus.clone(),
+                    },
+                );
+            }
+            None => {
+                self.space_bus.remove(space_key);
+            }
+        }
+        Ok(bus)
+    }
+}
+
+type MembersBySpace = BTreeMap<String, Vec<(String, String, PathBuf)>>;
+
+struct RadarDiskScanResult {
+    members_by_space: MembersBySpace,
+    keys: BTreeSet<String>,
+    bus_by_space: BTreeMap<String, Result<SpaceBusRead, CoordinationError>>,
+}
+
 /// The periodic detection task's state. Constructed once at spawn with
 /// real paths; every tick reads the bus + registry and publishes.
 struct RadarTask {
@@ -811,7 +1187,9 @@ struct RadarTask {
     /// our previous look (fallback-timer wake, producer stalled) reads
     /// as absent rather than as fresh truth.
     last_ledger_seq: u64,
-    space_key_cache: HashMap<PathBuf, String>,
+    /// Blocking-thread disk scan cache (space keys, disk space dirs, and
+    /// per-space mtime-keyed bus reads), owned exclusively by this task.
+    disk_cache: Arc<std::sync::Mutex<RadarDiskCache>>,
     toplevel_cache: HashMap<PathBuf, PathBuf>,
     pr_cache: HashMap<String, PrCacheEntry>,
     /// Last logged trouble per space — the tick logs on CHANGE, never
@@ -820,18 +1198,6 @@ struct RadarTask {
 }
 
 impl RadarTask {
-    fn space_key_for(&mut self, root: &Path) -> String {
-        if let Some(cached) = self.space_key_cache.get(root) {
-            return cached.clone();
-        }
-        let key = super::space_key(root);
-        if self.space_key_cache.len() > 256 {
-            self.space_key_cache.clear();
-        }
-        self.space_key_cache.insert(root.to_path_buf(), key.clone());
-        key
-    }
-
     async fn pr_sets(
         &mut self,
         space_key: &str,
@@ -882,35 +1248,6 @@ impl RadarTask {
         }
     }
 
-    /// Space dirs present on disk (the GC walk's shape: bounded, dirs
-    /// only, dot entries skipped; names outside the space-key grammar
-    /// are foreign and inert).
-    fn disk_spaces(&self) -> BTreeSet<String> {
-        let mut keys = BTreeSet::new();
-        let Ok(entries) = std::fs::read_dir(&self.coordination_root) else {
-            return keys;
-        };
-        for entry in entries.take(MAX_SCAN_ENTRIES).flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.')
-                || name.is_empty()
-                || name.len() > 96
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            {
-                continue;
-            }
-            let is_dir = std::fs::symlink_metadata(entry.path())
-                .map(|m| m.is_dir())
-                .unwrap_or(false);
-            if is_dir {
-                keys.insert(name);
-            }
-        }
-        keys
-    }
-
     /// The freshest producer ledger, when it carries a NEW tick since
     /// our last look. A ledger that hasn't advanced (we woke on the
     /// fallback timer while the producer stalled) reads as an empty
@@ -927,7 +1264,9 @@ impl RadarTask {
         }
     }
 
-    async fn tick(&mut self) {
+    /// Run one radar detection pass. Returns `true` when at least one live
+    /// supervised session is tracked (used to pace the idle fallback tick).
+    async fn tick(&mut self) -> bool {
         let now_ms = super::now_ms();
         let ledger = self.consume_ledger();
         // Registry members grouped by space: every supervised session
@@ -937,22 +1276,52 @@ impl RadarTask {
         // targets only: boot-restored ghosts are not being worked, so
         // they contribute no observed working set (and no git spawns)
         // until live evidence upgrades them.
-        let mut members_by_space: BTreeMap<String, Vec<(String, String, PathBuf)>> =
-            BTreeMap::new();
-        for (session_id, root) in self.targets.snapshot_live() {
-            let key = self.space_key_for(&root);
-            let writer_id = writer_id_for_session(&session_id);
-            members_by_space
-                .entry(key)
-                .or_default()
-                .push((session_id, writer_id, root));
-        }
-        for members in members_by_space.values_mut() {
-            members.sort();
-            members.dedup();
-        }
-        let mut keys: BTreeSet<String> = members_by_space.keys().cloned().collect();
-        keys.extend(self.disk_spaces());
+        //
+        // Offload all synchronous `std::fs` work (`space_key`, `disk_spaces`,
+        // mtime-cached `read_space_bus`) onto the blocking pool so Tokio
+        // worker threads never stall on filesystem I/O.
+        let live_targets = self.targets.snapshot_live();
+        let coordination_root = self.coordination_root.clone();
+        let disk_cache = Arc::clone(&self.disk_cache);
+        let Ok(RadarDiskScanResult {
+            mut members_by_space,
+            keys,
+            mut bus_by_space,
+        }) = tokio::task::spawn_blocking(move || {
+            let mut cache = disk_cache.lock().expect("radar disk cache lock");
+            let mut members_by_space: MembersBySpace = BTreeMap::new();
+            for (session_id, root) in live_targets {
+                let key = cache.space_key_for(&root);
+                let writer_id = writer_id_for_session(&session_id);
+                members_by_space
+                    .entry(key)
+                    .or_default()
+                    .push((session_id, writer_id, root));
+            }
+            for members in members_by_space.values_mut() {
+                members.sort();
+                members.dedup();
+            }
+            let mut keys: BTreeSet<String> = members_by_space.keys().cloned().collect();
+            keys.extend(cache.disk_spaces(&coordination_root));
+            cache.retain_spaces(&keys);
+            let mut bus_by_space = BTreeMap::new();
+            for key in &keys {
+                let space_dir = coordination_root.join(key);
+                let bus = cache.read_space_bus_cached(&space_dir, key, now_ms);
+                bus_by_space.insert(key.clone(), bus);
+            }
+            RadarDiskScanResult {
+                members_by_space,
+                keys,
+                bus_by_space,
+            }
+        })
+        .await
+        else {
+            return false;
+        };
+        let has_live_members = !members_by_space.is_empty();
 
         let mut live: HashSet<String> = HashSet::new();
         // (session id, space key, alerted) per supervised session — the
@@ -961,9 +1330,9 @@ impl RadarTask {
         for key in keys {
             let space_dir = self.coordination_root.join(&key);
             let members = members_by_space.remove(&key).unwrap_or_default();
-            let bus = match read_space_bus(&space_dir, now_ms) {
-                Ok(bus) => bus,
-                Err(e) => {
+            let bus = match bus_by_space.remove(&key) {
+                Some(Ok(bus)) => bus,
+                Some(Err(e)) => {
                     // Corruption-grade trouble: keep the last snapshot
                     // (don't blind consumers on a transient) and log on
                     // change. Flags follow the retained view for the
@@ -979,6 +1348,7 @@ impl RadarTask {
                     live.insert(key);
                     continue;
                 }
+                None => continue,
             };
             self.note_trouble(format!("{key}/bus"), None);
             let roots: Vec<PathBuf> = members.iter().map(|(_, _, root)| root.clone()).collect();
@@ -1005,7 +1375,19 @@ impl RadarTask {
                 },
                 now_ms,
             );
-            let note_errors = write_space_radar_notes(&space_dir, &key, &snapshot);
+            let note_errors =
+                if snapshot.pair_overlaps.is_empty() && snapshot.pr_overlaps.is_empty() {
+                    Vec::new()
+                } else {
+                    let space_dir = space_dir.clone();
+                    let key_for_notes = key.clone();
+                    let snapshot_for_notes = snapshot.clone();
+                    tokio::task::spawn_blocking(move || {
+                        write_space_radar_notes(&space_dir, &key_for_notes, &snapshot_for_notes)
+                    })
+                    .await
+                    .unwrap_or_default()
+                };
             self.note_trouble(
                 format!("{key}/notes"),
                 (!note_errors.is_empty()).then(|| note_errors.join("; ")),
@@ -1030,6 +1412,7 @@ impl RadarTask {
                 state: transition.state,
             });
         }
+        has_live_members
     }
 }
 
@@ -1040,8 +1423,9 @@ impl RadarTask {
 /// (same rhythm as [`RADAR_TICK`], plus the producer's VCS-notice
 /// wakes), so detection consumes the tick's status runs instead of
 /// spawning its own. A quiet or dead producer degrades to the old
-/// self-paced timer — with the ledger seq-guard steering the tick back
-/// to its own subprocesses. `bus` carries the §2.8 rail-badge
+/// self-paced timer — backed off to [`RADAR_IDLE_TICK`] when zero live
+/// supervised sessions exist — with the ledger seq-guard steering the
+/// tick back to its own subprocesses. `bus` carries the §2.8 rail-badge
 /// transitions to the normal outbound broadcaster path.
 pub(crate) fn spawn_radar_task(
     targets: GitVitalsTargets,
@@ -1060,21 +1444,26 @@ pub(crate) fn spawn_radar_task(
         gh_enabled: true,
         status_feed,
         last_ledger_seq: 0,
-        space_key_cache: HashMap::new(),
+        disk_cache: Arc::new(std::sync::Mutex::new(RadarDiskCache::default())),
         toplevel_cache: HashMap::new(),
         pr_cache: HashMap::new(),
         last_trouble: HashMap::new(),
     };
     tokio::spawn(async move {
         loop {
-            task.tick().await;
-            match tokio::time::timeout(RADAR_TICK, task.status_feed.changed()).await {
+            let has_live_members = task.tick().await;
+            let wait_dur = if has_live_members {
+                RADAR_TICK
+            } else {
+                RADAR_IDLE_TICK
+            };
+            match tokio::time::timeout(wait_dur, task.status_feed.changed()).await {
                 // A new ledger landed: tick with it.
                 Ok(Ok(())) => {}
                 // Producer gone (no daemon runs without one today, but
                 // fail safe): pure timer cadence.
-                Ok(Err(_)) => tokio::time::sleep(RADAR_TICK).await,
-                // Producer quiet past a full cadence (wedged git, empty
+                Ok(Err(_)) => tokio::time::sleep(wait_dur).await,
+                // Producer quiet past the cadence (wedged git, empty
                 // registry): tick anyway — disk spaces and messages
                 // still need scanning.
                 Err(_elapsed) => {}

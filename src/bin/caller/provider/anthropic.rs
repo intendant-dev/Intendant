@@ -138,7 +138,6 @@ impl AnthropicProvider {
         context_window: u64,
         max_output_tokens: u64,
     ) -> Self {
-        let use_tools = resolve_use_tools();
         Self {
             client: api_client(),
             auth: api_key.into(),
@@ -146,7 +145,7 @@ impl AnthropicProvider {
             model,
             context_window,
             max_output_tokens,
-            use_tools,
+            use_tools: true,
             custom_tools: None,
             cu_enabled: false,
             cu_display: None,
@@ -441,10 +440,6 @@ impl ChatProvider for AnthropicProvider {
 
     fn max_output_tokens(&self) -> u64 {
         self.max_output_tokens
-    }
-
-    fn use_tools(&self) -> bool {
-        self.use_tools
     }
 
     fn cu_enabled(&self) -> bool {

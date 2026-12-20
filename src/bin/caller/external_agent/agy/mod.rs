@@ -181,7 +181,7 @@ impl ExternalAgent for AgyAgent {
             register_child_process(pid);
         }
         self.child = Some(child);
-        let mut connection = Connection::new(input, output, tx, config.protocol_watch);
+        let mut connection = Connection::new(input, output, tx);
         let started = timeout(
             Duration::from_secs(60),
             connection.open(

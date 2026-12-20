@@ -1253,7 +1253,7 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
         });
     }
 
-    let app_html = Arc::new(rewrite_app_html_asset_urls(APP_HTML.to_string(), &v));
+    let app_html = Arc::new(rewrite_app_html_asset_urls(app_html().to_string(), &v));
     // INTENDANT_APP_HTML_PATH (dev override): read once at spawn; when
     // set, every dashboard request re-reads that path instead of serving
     // the embedded `app_html` above.

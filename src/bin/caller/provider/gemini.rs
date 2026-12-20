@@ -27,7 +27,6 @@ impl GeminiProvider {
         context_window: u64,
         max_output_tokens: u64,
     ) -> Self {
-        let use_tools = resolve_use_tools();
         let endpoint = env::var("GEMINI_ENDPOINT")
             .unwrap_or_else(|_| "https://generativelanguage.googleapis.com".to_string());
         Self {
@@ -36,7 +35,7 @@ impl GeminiProvider {
             model,
             context_window,
             max_output_tokens,
-            use_tools,
+            use_tools: true,
             custom_tools: None,
             endpoint,
             cu_enabled: false,
@@ -312,10 +311,6 @@ impl ChatProvider for GeminiProvider {
 
     fn max_output_tokens(&self) -> u64 {
         self.max_output_tokens
-    }
-
-    fn use_tools(&self) -> bool {
-        self.use_tools
     }
 
     fn cu_enabled(&self) -> bool {

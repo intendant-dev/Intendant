@@ -7,6 +7,59 @@
 // is the deferred cosmetic pass (see the god-file split design).
 use crate::*;
 
+pub(crate) const SAFEGUARDS_UNDELIVERED_DETAIL: &str =
+    "undelivered — provider safeguards flagged the session and it ended; recast the task in \
+     a fresh session";
+
+pub(crate) fn safeguards_reason_preview(reason: &str) -> String {
+    let first_line = reason.lines().next().unwrap_or("").trim();
+    crate::managed_context_ops::truncate_string_copy(first_line, 160)
+}
+
+pub(crate) fn notify_safeguards_flag(
+    bus: &EventBus,
+    session_id: &str,
+    source: &str,
+    reason: &str,
+    conversation_closed: bool,
+) -> String {
+    let preview = safeguards_reason_preview(reason);
+    let (happened, remedy, line) = if conversation_closed {
+        (
+            "closed its flagged conversation",
+            "your next message starts a fresh conversation — recast the task in your own words",
+            format!(
+                "Provider safeguards flagged this conversation — the flagged conversation is \
+                 closed ({preview}). Start a fresh message to recast the task in your own words."
+            ),
+        )
+    } else {
+        (
+            "ended",
+            "start a fresh session and recast the task in your own words",
+            format!(
+                "Provider safeguards flagged this conversation — session ended ({preview}). \
+                 Start a fresh session and recast the task in your own words."
+            ),
+        )
+    };
+    let short_id = session_id.get(..8).unwrap_or(session_id);
+    eprintln!("[safeguards] session {short_id} ({source}) {happened} — {preview}");
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0);
+    bus.send(AppEvent::UserNotification {
+        session_id: Some(session_id.to_string()),
+        id: format!("safeguards-flag-{session_id}"),
+        title: Some("Session flagged by provider safeguards".to_string()),
+        text: format!("Session {short_id} ({source}) {happened} — {preview}. Remedy: {remedy}."),
+        urgency: crate::types::NotificationUrgency::Attention,
+        ts,
+    });
+    line
+}
+
 /// Surface a visible notice when an outbound message carries image
 /// attachments the backend cannot deliver natively (the
 /// `send_message_with_images` default forwards text only). The stored-path
@@ -2194,25 +2247,23 @@ pub(crate) async fn run_external_agent_mode(
                                                 // loop; the deferral dies
                                                 // with the loop.
                                                 stats.rounds = round;
-                                                let entry =
-                                                    crate::safeguards_recast::RecastRef {
-                                                        session_id: live_session_id
-                                                            .clone()
-                                                            .unwrap_or_default(),
-                                                        source: agent.name().to_string(),
-                                                        reason: reason.clone(),
-                                                        disposition:
-                                                            crate::safeguards_recast::RecastDisposition::SessionEnded,
-                                                    };
-                                                let line =
-                                                    crate::safeguards_recast::safeguards_flag_line(
-                                                        &reason,
-                                                    );
+                                                let sid =
+                                                    live_session_id.clone().unwrap_or_default();
+                                                let preview = safeguards_reason_preview(&reason);
+                                                let line = format!(
+                                                    "Provider safeguards flagged this conversation — \
+                                                     session ended ({preview}). Start a fresh session \
+                                                     and recast the task in your own words."
+                                                );
                                                 slog(&session_log, |l| l.error(&line));
                                                 slog(&session_log, |l| {
-                                                    l.set_safeguards_flag(entry.meta(
-                                                        crate::session_activity::epoch_seconds(),
-                                                    ))
+                                                    l.set_safeguards_flag(
+                                                        crate::session_log::SessionSafeguardsFlagMeta {
+                                                            flagged_at_epoch:
+                                                                crate::session_activity::epoch_seconds(),
+                                                            reason_preview: preview,
+                                                        },
+                                                    )
                                                 });
                                                 let (retired_steers, failed_follow_ups) =
                                                     surface_undelivered_input_at_terminal(
@@ -2220,7 +2271,7 @@ pub(crate) async fn run_external_agent_mode(
                                                         &live_session_id,
                                                         &mut pending_runtime_steers,
                                                         &mut parked_follow_ups,
-                                                        crate::safeguards_recast::SAFEGUARDS_UNDELIVERED_DETAIL,
+                                                        SAFEGUARDS_UNDELIVERED_DETAIL,
                                                     );
                                                 if retired_steers + failed_follow_ups > 0 {
                                                     slog(&session_log, |l| {
@@ -2249,11 +2300,12 @@ pub(crate) async fn run_external_agent_mode(
                                                     summary: None,
                                                     outcome: crate::event::TaskOutcome::Failed,
                                                 });
-                                                crate::safeguards_recast::report_safeguards_flag(
+                                                let _ = notify_safeguards_flag(
                                                     &bus,
-                                                    crate::agenda::published_agenda_handle()
-                                                        .as_deref(),
-                                                    &entry,
+                                                    &sid,
+                                                    agent.name(),
+                                                    &reason,
+                                                    false,
                                                 );
                                                 stats.terminal_outcome = Some(reason);
                                                 break 'outer;
@@ -4468,26 +4520,28 @@ pub(crate) async fn run_external_agent_mode(
                 // into flagged bytes is the re-flag loop; the deferral
                 // dies with the loop.
                 stats.rounds = round;
-                let entry = crate::safeguards_recast::RecastRef {
-                    session_id: live_session_id.clone().unwrap_or_default(),
-                    source: agent.name().to_string(),
-                    reason: reason.clone(),
-                    disposition: crate::safeguards_recast::RecastDisposition::SessionEnded,
-                };
-                let line = crate::safeguards_recast::safeguards_flag_line(&reason);
+                let sid = live_session_id.clone().unwrap_or_default();
+                let preview = safeguards_reason_preview(&reason);
+                let line = format!(
+                    "Provider safeguards flagged this conversation — session ended ({preview}). \
+                     Start a fresh session and recast the task in your own words."
+                );
                 slog(&session_log, |l| l.error(&line));
                 // Durable first: the boot pass and the session catalog
                 // key on the meta marker, so it must survive whatever
                 // happens after this point.
                 slog(&session_log, |l| {
-                    l.set_safeguards_flag(entry.meta(crate::session_activity::epoch_seconds()))
+                    l.set_safeguards_flag(crate::session_log::SessionSafeguardsFlagMeta {
+                        flagged_at_epoch: crate::session_activity::epoch_seconds(),
+                        reason_preview: preview,
+                    })
                 });
                 let (retired_steers, failed_follow_ups) = surface_undelivered_input_at_terminal(
                     &bus,
                     &live_session_id,
                     &mut pending_runtime_steers,
                     &mut parked_follow_ups,
-                    crate::safeguards_recast::SAFEGUARDS_UNDELIVERED_DETAIL,
+                    SAFEGUARDS_UNDELIVERED_DETAIL,
                 );
                 if retired_steers + failed_follow_ups > 0 {
                     slog(&session_log, |l| {
@@ -4519,11 +4573,7 @@ pub(crate) async fn run_external_agent_mode(
                     summary: None,
                     outcome: crate::event::TaskOutcome::Failed,
                 });
-                crate::safeguards_recast::report_safeguards_flag(
-                    &bus,
-                    crate::agenda::published_agenda_handle().as_deref(),
-                    &entry,
-                );
+                let _ = notify_safeguards_flag(&bus, &sid, agent.name(), &reason, false);
                 stats.terminal_outcome = Some(reason);
                 break;
             }

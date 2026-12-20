@@ -3,6 +3,7 @@
 //! state from recorded events.
 
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 // Consolidated (message-search F3 phase 2): the rollout-file shapes this
@@ -205,6 +206,11 @@ pub(crate) fn codex_user_turn_state_from_history(
     codex_user_turn_state_from_history_file(&path, &steers)
 }
 
+/// Full-file scan ceiling for reconstructing Codex user-turn revision state
+/// on resume (64 MiB). Rollouts larger than this return an empty/default state
+/// instead of reading gigabytes into memory.
+const CODEX_USER_TURN_STATE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Reconstruct per-turn revision state from one rollout file, mirroring
 /// the replay lane's admission rule row for row (the parity oracle test
 /// below pins the composition):
@@ -226,15 +232,37 @@ pub(crate) fn codex_user_turn_state_from_history_file(
     path: &Path,
     steers: &crate::web_gateway::ExternalSteerLedger,
 ) -> Option<UserTurnRevisionState> {
-    let contents = std::fs::read_to_string(path).ok()?;
+    let file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len > CODEX_USER_TURN_STATE_MAX_BYTES {
+        return Some(UserTurnRevisionState::default());
+    }
+    let mut reader = BufReader::new(file.take(CODEX_USER_TURN_STATE_MAX_BYTES));
+    let mut line = String::new();
     let mut saw_user_message_event = false;
     let mut event_state = UserTurnRevisionState::default();
     let mut fallback_state = UserTurnRevisionState::default();
     let mut event_steers = steers.cursor();
     let mut fallback_steers = steers.cursor();
 
-    for line in contents.lines() {
-        let Ok(obj) = serde_json::from_str::<serde_json::Value>(line) else {
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).ok()? == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let may_match = trimmed.contains("user_message")
+            || trimmed.contains("thread_rolled_back")
+            || (!saw_user_message_event
+                && trimmed.contains("response_item")
+                && trimmed.contains("\"user\""));
+        if !may_match {
+            continue;
+        }
+        let Ok(obj) = serde_json::from_str::<serde_json::Value>(trimmed) else {
             continue;
         };
         let row_ts_ms = obj

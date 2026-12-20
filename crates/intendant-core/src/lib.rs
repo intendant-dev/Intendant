@@ -16,3 +16,5 @@ pub mod skills;
 pub mod state_paths;
 pub mod usage;
 pub mod vitals;
+
+pub use frames::{runtime_marker_armed, RUNTIME_MARKER_ENV, RUNTIME_MARKER_VALUE};

@@ -33,6 +33,14 @@ pub(crate) struct AgendaServingRead {
     pub(crate) seq: u64,
 }
 
+struct DecoratedRead {
+    all: Vec<AgendaItem>,
+    counts: AgendaCounts,
+    skipped_lines: u64,
+    seq: u64,
+    seq_by_id: std::collections::HashMap<String, u64>,
+}
+
 /// Resolution of a user-supplied item id or unique prefix (Track AS S4,
 /// ruling Q5): an EXACT id match always wins; otherwise a unique prefix
 /// resolves; an ambiguous prefix refuses by name with a bounded
@@ -988,13 +996,55 @@ impl AgendaHandle {
         Ok(item)
     }
 
+    /// Lightweight full fold snapshot for in-process planners (scheduler) that
+    /// only inspect raw item/effect state: refreshes from disk if stale and
+    /// clones the items once, skipping client-facing decoration (`decorate_items`,
+    /// disk fireability validation, `blocked_on`) and the `served` double-clone.
+    /// If a stale refresh absorbed foreign daemon appends, decorates and
+    /// broadcasts only those changed items so connected frontends still converge.
+    pub(crate) fn raw_snapshot(&self) -> Vec<AgendaItem> {
+        let (items, counts, seq, foreign) = {
+            let mut store = self.lock();
+            if let Err(err) = store.refresh_if_stale() {
+                eprintln!("[agenda] refresh before read failed: {err}");
+            }
+            let items = store.snapshot();
+            let foreign = store.drain_foreign_changes();
+            let counts = if foreign.is_empty() {
+                AgendaCounts::default()
+            } else {
+                store.counts()
+            };
+            (items, counts, store.seq(), foreign)
+        };
+        if !foreign.is_empty() {
+            let batch_seq = seq.saturating_sub(1);
+            let mut changed: Vec<AgendaItem> = foreign
+                .into_iter()
+                .filter_map(|id| items.iter().find(|item| item.id == id).cloned())
+                .collect();
+            if !changed.is_empty() {
+                self.decorate_in_context(Some(&items), &mut changed);
+                for item in changed {
+                    self.bus.send(AppEvent::AgendaChanged {
+                        item,
+                        counts,
+                        seq: batch_seq,
+                    });
+                }
+            }
+        }
+        items
+    }
+
     /// Fresh full snapshot: every item oldest-first, decorated with this
-    /// read's clock — the in-process consumers' view (scheduler,
-    /// triggers, PR scanner, boot re-announce; ruling R-AS5: no serving
-    /// window ever filters what they see). Serving lanes that also need
-    /// counts/seq/delta grain use [`Self::serving_read`].
+    /// read's clock — the in-process consumers' view (triggers, PR scanner,
+    /// boot re-announce; ruling R-AS5: no serving window ever filters what
+    /// they see). Serving lanes that also need counts/seq/delta grain use
+    /// [`Self::serving_read`]; planners that only need raw fold fields use
+    /// [`Self::raw_snapshot`].
     pub(crate) fn snapshot(&self) -> Vec<AgendaItem> {
-        self.serving_read(None).all
+        self.read_decorated_all(false).all
     }
 
     /// One serving read carrying BOTH grains (Track AS S4): the full
@@ -1003,16 +1053,50 @@ impl AgendaHandle {
     /// served) and the `served` subset a delta cursor selects (equal to
     /// `all` without a cursor). Decorated once, against the whole fold.
     pub(crate) fn serving_read(&self, since_seq: Option<u64>) -> AgendaServingRead {
+        let DecoratedRead {
+            all,
+            counts,
+            skipped_lines,
+            seq,
+            seq_by_id,
+        } = self.read_decorated_all(since_seq.is_some());
+        let served = match since_seq {
+            // Missing map entries (unreachable by construction — every
+            // folded item got there via an op that recorded its seq)
+            // INCLUDE rather than drop: this is a healing lane, and
+            // over-returning is safe where under-returning loses data.
+            // A future cursor serves the full set — resync as repair.
+            Some(cursor) if cursor <= seq => all
+                .iter()
+                .filter(|item| seq_by_id.get(&item.id).copied().unwrap_or(u64::MAX) >= cursor)
+                .cloned()
+                .collect(),
+            _ => all.clone(),
+        };
+        AgendaServingRead {
+            all,
+            served,
+            counts,
+            skipped_lines,
+            seq,
+        }
+    }
+
+    fn read_decorated_all(&self, need_seq_map: bool) -> DecoratedRead {
         let (mut all, counts, skipped_lines, seq, seq_by_id, foreign) = {
             let mut store = self.lock();
             if let Err(err) = store.refresh_if_stale() {
                 eprintln!("[agenda] refresh before read failed: {err}");
             }
             let items = store.snapshot();
-            let seq_by_id: std::collections::HashMap<String, u64> = items
-                .iter()
-                .filter_map(|item| store.item_seq(&item.id).map(|seq| (item.id.clone(), seq)))
-                .collect();
+            let seq_by_id = if need_seq_map {
+                items
+                    .iter()
+                    .filter_map(|item| store.item_seq(&item.id).map(|seq| (item.id.clone(), seq)))
+                    .collect()
+            } else {
+                std::collections::HashMap::new()
+            };
             (
                 items,
                 store.counts(),
@@ -1042,25 +1126,12 @@ impl AgendaHandle {
                 }
             }
         }
-        let served = match since_seq {
-            // Missing map entries (unreachable by construction — every
-            // folded item got there via an op that recorded its seq)
-            // INCLUDE rather than drop: this is a healing lane, and
-            // over-returning is safe where under-returning loses data.
-            // A future cursor serves the full set — resync as repair.
-            Some(cursor) if cursor <= seq => all
-                .iter()
-                .filter(|item| seq_by_id.get(&item.id).copied().unwrap_or(u64::MAX) >= cursor)
-                .cloned()
-                .collect(),
-            _ => all.clone(),
-        };
-        AgendaServingRead {
+        DecoratedRead {
             all,
-            served,
             counts,
             skipped_lines,
             seq,
+            seq_by_id,
         }
     }
 

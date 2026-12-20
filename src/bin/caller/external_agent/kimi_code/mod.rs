@@ -136,7 +136,6 @@ pub struct KimiCodeAgent {
     stdout_handle: Option<tokio::task::JoinHandle<()>>,
     stderr_handle: Option<tokio::task::JoinHandle<()>>,
     shared: Arc<KimiSharedState>,
-    protocol_watch: Option<super::protocol_watch::ProtocolWatchHandle>,
     resume_session: Option<String>,
     fork_resume: bool,
     /// One-shot anchor-fork staging. Kimi can only fork at the persisted
@@ -185,7 +184,6 @@ impl KimiCodeAgent {
             stdout_handle: None,
             stderr_handle: None,
             shared: Arc::new(KimiSharedState::default()),
-            protocol_watch: None,
             resume_session: None,
             fork_resume: false,
             fork_rollback_turns: None,
@@ -1535,7 +1533,6 @@ impl ExternalAgent for KimiCodeAgent {
         self.web_port = config.web_port.or(self.web_port);
         self.mcp_auth_token = config.mcp_auth_token;
         self.mcp_session_id = config.mcp_session_id;
-        self.protocol_watch = config.protocol_watch;
 
         let primary_home = crate::credential_leases::materialized_kimi_code_home()
             .or_else(|| std::env::var_os("KIMI_CODE_HOME").map(PathBuf::from))
@@ -1725,29 +1722,20 @@ impl ExternalAgent for KimiCodeAgent {
             terminate_spawned_child(child_pid, &mut child, &bridge_home).await;
             return Err(error);
         }
-        if let Some(watch) = self.protocol_watch.as_ref() {
-            watch.mark_observed(Some(meta.clone()));
-        }
 
         let stdout_handle = tokio::spawn(drain_silently(stdout_reader));
         let stderr_handle = tokio::spawn(drain_silently(stderr));
         let (event_tx, event_rx) = mpsc::unbounded_channel();
-        let (ws_tx, ws_handle) = match spawn_driver(
-            api.clone(),
-            Arc::clone(&self.shared),
-            event_tx.clone(),
-            self.protocol_watch.clone(),
-        )
-        .await
-        {
-            Ok(driver) => driver,
-            Err(error) => {
-                stdout_handle.abort();
-                stderr_handle.abort();
-                terminate_spawned_child(child_pid, &mut child, &bridge_home).await;
-                return Err(error);
-            }
-        };
+        let (ws_tx, ws_handle) =
+            match spawn_driver(api.clone(), Arc::clone(&self.shared), event_tx.clone()).await {
+                Ok(driver) => driver,
+                Err(error) => {
+                    stdout_handle.abort();
+                    stderr_handle.abort();
+                    terminate_spawned_child(child_pid, &mut child, &bridge_home).await;
+                    return Err(error);
+                }
+            };
 
         let credential_refresh = credential_refresh
             .map(|mirror| CredentialRefreshMonitor::start(mirror, event_tx.clone()));
@@ -2588,9 +2576,6 @@ impl ExternalAgent for KimiCodeAgent {
         }
         if let Some(handle) = self.ws_handle.take() {
             await_driver_shutdown(handle, Duration::from_secs(3)).await;
-        }
-        if let Some(watch) = self.protocol_watch.take() {
-            watch.flush_async().await;
         }
         if let Some(session_id) = self.shared.session_id() {
             crate::background_tasks::clear_session(&session_id);

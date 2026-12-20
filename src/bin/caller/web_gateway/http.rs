@@ -336,10 +336,6 @@ pub(crate) fn gzip_compress(data: &[u8]) -> Vec<u8> {
     encoder.finish().unwrap_or_default()
 }
 
-/// Below this size gzip isn't worth the header bytes + CPU — the response
-/// fits in a packet or two either way (e.g. audio-processor.js, ~1.4 KB).
-pub(crate) const GZIP_MIN_BYTES: usize = 4096;
-
 /// Split an HTTP request line (`GET /path?query HTTP/1.1`) into
 /// `(method, path, query)`. The query string is returned without the `?`;
 /// missing pieces come back as empty strings.

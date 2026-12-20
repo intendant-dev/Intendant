@@ -3,7 +3,6 @@ use crate::sub_agent::SubAgentRole;
 use std::path::Path;
 
 const DEFAULT_LIVE_AUDIO_PROMPT: &str = include_str!("../../../SysPromptLiveAudio.md");
-const DEFAULT_PROMPT: &str = include_str!("../../../SysPrompt.md");
 const DEFAULT_PROMPT_TOOLS: &str = include_str!("../../../SysPrompt_tools.md");
 const DEFAULT_ORCHESTRATOR_PROMPT: &str = include_str!("../../../SysPrompt_orchestrator.md");
 const DEFAULT_RESEARCH_PROMPT: &str = include_str!("../../../SysPrompt_research.md");
@@ -37,37 +36,14 @@ fn resolve_prompt(filename: &str, default: &str, project_root: Option<&Path>) ->
 
 /// Resolve the full system prompt for a given role.
 ///
-/// When `use_tools` is true, resolves the tools-mode prompt (`SysPrompt_tools.md`)
-/// which omits JSON schema and per-function docs (those live in native tool definitions).
-///
-/// Always loads the base prompt, then appends a role-specific prompt for
-/// Orchestrator, Research, and Implementation roles.
+/// Always loads the native-tools base prompt (`SysPrompt_tools.md`), then
+/// appends a role-specific prompt for Orchestrator, Research, and
+/// Implementation roles.
 pub fn resolve_system_prompt(
     role: &SubAgentRole,
     project_root: Option<&Path>,
 ) -> Result<String, CallerError> {
-    resolve_system_prompt_inner(role, project_root, false)
-}
-
-/// Like `resolve_system_prompt` but uses the condensed tools-mode base prompt.
-pub fn resolve_system_prompt_for_tools(
-    role: &SubAgentRole,
-    project_root: Option<&Path>,
-) -> Result<String, CallerError> {
-    resolve_system_prompt_inner(role, project_root, true)
-}
-
-fn resolve_system_prompt_inner(
-    role: &SubAgentRole,
-    project_root: Option<&Path>,
-    use_tools: bool,
-) -> Result<String, CallerError> {
-    let (filename, default) = if use_tools {
-        ("SysPrompt_tools.md", DEFAULT_PROMPT_TOOLS)
-    } else {
-        ("SysPrompt.md", DEFAULT_PROMPT)
-    };
-    let base_prompt = resolve_prompt(filename, default, project_root);
+    let base_prompt = resolve_prompt("SysPrompt_tools.md", DEFAULT_PROMPT_TOOLS, project_root);
 
     let role_addition: Option<(&str, &str)> = match role {
         SubAgentRole::Orchestrator => {
@@ -216,7 +192,6 @@ mod tests {
 
     #[test]
     fn compiled_defaults_are_non_empty() {
-        assert!(!DEFAULT_PROMPT.is_empty());
         assert!(!DEFAULT_PROMPT_TOOLS.is_empty());
         assert!(!DEFAULT_ORCHESTRATOR_PROMPT.is_empty());
         assert!(!DEFAULT_RESEARCH_PROMPT.is_empty());
@@ -226,69 +201,66 @@ mod tests {
     }
 
     #[test]
-    fn tools_prompt_is_shorter_than_default() {
-        assert!(DEFAULT_PROMPT_TOOLS.len() < DEFAULT_PROMPT.len());
-    }
-
-    #[test]
     fn resolve_prompt_uses_compiled_default() {
         // With no project root and no ~/.config, returns the compiled default
-        let result = resolve_prompt("SysPrompt.md", DEFAULT_PROMPT, None);
-        assert_eq!(result, DEFAULT_PROMPT);
+        let result = resolve_prompt("SysPrompt_tools.md", DEFAULT_PROMPT_TOOLS, None);
+        assert_eq!(result, DEFAULT_PROMPT_TOOLS);
     }
 
     #[test]
     fn resolve_prompt_project_root_override() {
         let dir = tempfile::tempdir().unwrap();
         let custom = "Custom project prompt";
-        std::fs::write(dir.path().join("SysPrompt.md"), custom).unwrap();
+        std::fs::write(dir.path().join("SysPrompt_tools.md"), custom).unwrap();
 
-        let result = resolve_prompt("SysPrompt.md", DEFAULT_PROMPT, Some(dir.path()));
+        let result = resolve_prompt("SysPrompt_tools.md", DEFAULT_PROMPT_TOOLS, Some(dir.path()));
         assert_eq!(result, custom);
     }
 
     #[test]
     fn resolve_prompt_project_root_missing_falls_through() {
         let dir = tempfile::tempdir().unwrap();
-        // No SysPrompt.md in the dir — should fall through to default
-        let result = resolve_prompt("SysPrompt.md", DEFAULT_PROMPT, Some(dir.path()));
-        assert_eq!(result, DEFAULT_PROMPT);
+        // No SysPrompt_tools.md in the dir — should fall through to default
+        let result = resolve_prompt("SysPrompt_tools.md", DEFAULT_PROMPT_TOOLS, Some(dir.path()));
+        assert_eq!(result, DEFAULT_PROMPT_TOOLS);
     }
 
     #[test]
     fn resolve_system_prompt_direct_role() {
         let result = resolve_system_prompt(&SubAgentRole::Custom("direct".into()), None).unwrap();
         // Direct role should return just the base prompt with platform substituted
-        assert_eq!(result, substitute_platform(DEFAULT_PROMPT));
+        assert_eq!(result, substitute_platform(DEFAULT_PROMPT_TOOLS));
+        assert!(result.contains("Tool Calling Protocol"));
+        assert!(!result.contains("JSON Schema"));
         assert!(!result.contains("{{PLATFORM"));
     }
 
     #[test]
     fn resolve_system_prompt_orchestrator_appends() {
         let result = resolve_system_prompt(&SubAgentRole::Orchestrator, None).unwrap();
-        assert!(result.contains(&substitute_platform(DEFAULT_PROMPT)));
+        assert!(result.contains(&substitute_platform(DEFAULT_PROMPT_TOOLS)));
         assert!(result.contains(&substitute_platform(DEFAULT_ORCHESTRATOR_PROMPT)));
-        assert!(result.len() > DEFAULT_PROMPT.len());
+        assert!(result.len() > DEFAULT_PROMPT_TOOLS.len());
     }
 
     #[test]
     fn resolve_system_prompt_research_appends() {
         let result = resolve_system_prompt(&SubAgentRole::Research, None).unwrap();
-        assert!(result.contains(&substitute_platform(DEFAULT_PROMPT)));
+        assert!(result.contains(&substitute_platform(DEFAULT_PROMPT_TOOLS)));
         assert!(result.contains(DEFAULT_RESEARCH_PROMPT));
     }
 
     #[test]
     fn resolve_system_prompt_implementation_appends() {
         let result = resolve_system_prompt(&SubAgentRole::Implementation, None).unwrap();
-        assert!(result.contains(&substitute_platform(DEFAULT_PROMPT)));
+        assert!(result.contains(&substitute_platform(DEFAULT_PROMPT_TOOLS)));
         assert!(result.contains(DEFAULT_IMPLEMENTATION_PROMPT));
     }
 
     #[test]
     fn resolve_system_prompt_testing_returns_base_only() {
         let result = resolve_system_prompt(&SubAgentRole::Testing, None).unwrap();
-        assert_eq!(result, substitute_platform(DEFAULT_PROMPT));
+        assert_eq!(result, substitute_platform(DEFAULT_PROMPT_TOOLS));
     }
 
     #[test]
@@ -296,14 +268,14 @@ mod tests {
         let result = resolve_presence_prompt(None);
         // Presence uses its own prompt, NOT appended to base
         assert_eq!(result, DEFAULT_PRESENCE_PROMPT);
-        assert!(!result.contains(DEFAULT_PROMPT));
+        assert!(!result.contains(DEFAULT_PROMPT_TOOLS));
     }
 
     #[test]
     fn resolve_system_prompt_project_override_base() {
         let dir = tempfile::tempdir().unwrap();
         let custom_base = "Custom base prompt";
-        std::fs::write(dir.path().join("SysPrompt.md"), custom_base).unwrap();
+        std::fs::write(dir.path().join("SysPrompt_tools.md"), custom_base).unwrap();
 
         let result =
             resolve_system_prompt(&SubAgentRole::Custom("direct".into()), Some(dir.path()))
@@ -319,7 +291,7 @@ mod tests {
         // Base prompt not overridden — should use compiled-in default
 
         let result = resolve_system_prompt(&SubAgentRole::Orchestrator, Some(dir.path())).unwrap();
-        assert!(result.contains(&substitute_platform(DEFAULT_PROMPT)));
+        assert!(result.contains(&substitute_platform(DEFAULT_PROMPT_TOOLS)));
         assert!(result.contains(custom_orch));
         assert!(!result.contains(DEFAULT_ORCHESTRATOR_PROMPT));
     }
@@ -329,42 +301,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let custom_base = "Custom base";
         let custom_research = "Custom research";
-        std::fs::write(dir.path().join("SysPrompt.md"), custom_base).unwrap();
+        std::fs::write(dir.path().join("SysPrompt_tools.md"), custom_base).unwrap();
         std::fs::write(dir.path().join("SysPrompt_research.md"), custom_research).unwrap();
 
         let result = resolve_system_prompt(&SubAgentRole::Research, Some(dir.path())).unwrap();
         assert_eq!(result, format!("{}\n\n{}", custom_base, custom_research));
-    }
-
-    #[test]
-    fn resolve_tools_prompt_direct_role() {
-        let result =
-            resolve_system_prompt_for_tools(&SubAgentRole::Custom("direct".into()), None).unwrap();
-        assert_eq!(result, substitute_platform(DEFAULT_PROMPT_TOOLS));
-        assert!(result.contains("Tool Calling Protocol"));
-        assert!(!result.contains("JSON Schema"));
-        assert!(!result.contains("{{PLATFORM"));
-    }
-
-    #[test]
-    fn resolve_tools_prompt_with_role_appends() {
-        let result = resolve_system_prompt_for_tools(&SubAgentRole::Orchestrator, None).unwrap();
-        assert!(result.contains(&substitute_platform(DEFAULT_PROMPT_TOOLS)));
-        assert!(result.contains(&substitute_platform(DEFAULT_ORCHESTRATOR_PROMPT)));
-    }
-
-    #[test]
-    fn resolve_tools_prompt_project_override() {
-        let dir = tempfile::tempdir().unwrap();
-        let custom_tools = "Custom tools prompt";
-        std::fs::write(dir.path().join("SysPrompt_tools.md"), custom_tools).unwrap();
-
-        let result = resolve_system_prompt_for_tools(
-            &SubAgentRole::Custom("direct".into()),
-            Some(dir.path()),
-        )
-        .unwrap();
-        assert_eq!(result, custom_tools);
     }
 
     #[test]

@@ -13,7 +13,6 @@ pub mod claude_code;
 pub mod codex;
 pub mod kimi_code;
 pub mod pi;
-pub(crate) mod protocol_watch;
 pub(crate) mod transcript_text;
 
 /// Backend-neutral side-conversation contract: what a `/side`/`/btw` child
@@ -1235,9 +1234,6 @@ pub struct BackendAvailability {
     /// setup is finished. `Some(false)` = signed in and onboarded; `None` =
     /// signed out, probe unknown, or a backend without the concept.
     pub login_incomplete: Option<bool>,
-    /// Passive, zero-additional-quota compatibility evidence for the exact
-    /// configured executable artifact and current adapter contract.
-    pub compatibility: protocol_watch::PassiveCompatibilityStatus,
     /// The honest explanation for a bare-name command that is genuinely
     /// not found: not on the daemon's PATH, not at the backend's declared
     /// installer destination (the install matrix), and not in any
@@ -1427,7 +1423,6 @@ pub fn backend_availability(
     agent_config: &crate::project::ExternalAgentConfig,
     home: &Path,
 ) -> Vec<BackendAvailability> {
-    let state_root = crate::platform::intendant_home_in(home);
     AgentBackend::ALL
         .into_iter()
         .map(|backend| {
@@ -1472,27 +1467,6 @@ pub fn backend_availability(
                 AgentBackend::Kimi => kimi_login_incomplete(home),
                 _ => None,
             };
-            let (compatibility_command, compatibility_profile) = match backend {
-                AgentBackend::Codex => {
-                    let managed = crate::project::codex_managed_context_enabled(
-                        &agent_config.codex.managed_context,
-                    );
-                    (
-                        agent_config.codex.effective_command(managed),
-                        if managed { "managed" } else { "vanilla" },
-                    )
-                }
-                AgentBackend::ClaudeCode => (command.clone(), "default"),
-                AgentBackend::Kimi => (command.clone(), "server-v1"),
-                AgentBackend::Pi => (command.clone(), "rpc"),
-                AgentBackend::Agy => (command.clone(), "acp"),
-            };
-            let compatibility = protocol_watch::passive_status_in(
-                &state_root,
-                &backend,
-                compatibility_profile,
-                &compatibility_command,
-            );
             let path_hint = if installed {
                 None
             } else {
@@ -1506,7 +1480,6 @@ pub fn backend_availability(
                 leased,
                 local_login,
                 login_incomplete,
-                compatibility,
                 path_hint,
             }
         })
@@ -1576,7 +1549,6 @@ pub fn backend_availability_json(
                     "leased": info.leased,
                     "local_login": info.local_login,
                     "login_incomplete": info.login_incomplete,
-                    "compatibility": info.compatibility,
                     "path_hint": info.path_hint,
                 })
             })
@@ -2006,10 +1978,6 @@ pub struct AgentConfig {
     /// Codex state directory to use for this session's app-server process.
     /// Codex-only; other backends ignore.
     pub codex_home: Option<PathBuf>,
-    /// Passive protocol compatibility watch. It records only redacted wire
-    /// discriminants observed inside this user-started session and never
-    /// launches a probe or contacts a provider.
-    pub protocol_watch: Option<protocol_watch::ProtocolWatchHandle>,
 }
 
 /// Handle to a conversation thread within an external agent.

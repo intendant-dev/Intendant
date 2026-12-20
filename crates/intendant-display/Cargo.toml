@@ -10,6 +10,12 @@ publish = false
 # crates' test suites.
 test-util = []
 
+[build-dependencies]
+# Compiles the small ABI-safe libvpx VP8 shim (`src/encode/vp8_shim.c`)
+# directly against the host's installed `<vpx/*.h>` headers on non-Windows.
+cc = "1"
+pkg-config = "0.3"
+
 [dependencies]
 intendant-core = { path = "../intendant-core" }
 presence-core = { path = "../presence-core" }
@@ -41,11 +47,6 @@ core-graphics = { version = "0.25", features = ["highsierra"] }
 # CFDictionary plumbing for window metadata needs core-foundation directly.
 core-foundation = "0.10"
 shiguredo_video_toolbox = "2026.1"
-
-# The VP8/libvpx encoder has no Windows backend (Tier-0 Windows port
-# defers it); gated off MSVC so the FFI crate never builds there.
-[target.'cfg(not(target_os = "windows"))'.dependencies]
-env-libvpx-sys = { version = "5.1", features = ["generate"] }
 
 [target.'cfg(windows)'.dependencies]
 # Windows clipboard backend (clipboard.rs) — Win32 clipboard via arboard.
@@ -81,5 +82,3 @@ windows = { version = "0.59", features = [
 [dev-dependencies]
 # Paused-time tests (#[tokio::test(start_paused = true)] + time::advance).
 tokio = { version = "1.0", features = ["test-util"] }
-# One webrtc test installs the process-default ring crypto provider.
-rustls = { version = "0.23", default-features = false, features = ["ring", "tls12", "logging"] }

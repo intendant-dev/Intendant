@@ -563,11 +563,6 @@ pub trait ChatProvider: Send + Sync {
         None
     }
 
-    /// Whether this provider instance has native tool calling enabled.
-    fn use_tools(&self) -> bool {
-        false
-    }
-
     /// Whether this provider instance has native computer-use enabled.
     fn cu_enabled(&self) -> bool {
         false
@@ -719,17 +714,6 @@ fn resolve_max_output_tokens(model: &str) -> u64 {
         .unwrap_or_else(|| default_max_output_tokens(model))
 }
 
-fn supports_structured_output(model: &str) -> bool {
-    model.starts_with("gpt-5") || model.starts_with("o3") || model.starts_with("o4")
-}
-
-fn resolve_structured_output(model: &str) -> bool {
-    env::var("STRUCTURED_OUTPUT")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or_else(|| supports_structured_output(model))
-}
-
 fn supports_reasoning(model: &str) -> bool {
     model.starts_with("gpt-5") || model.starts_with("o3") || model.starts_with("o4")
 }
@@ -761,15 +745,6 @@ fn resolve_reasoning(model: &str) -> Option<ReasoningConfig> {
         })
         .or_else(|| Some("auto".to_string()));
     Some(ReasoningConfig { effort, summary })
-}
-
-/// Resolve whether native tool calling should be enabled.
-/// Checks `USE_NATIVE_TOOLS` env var, defaults to `true`.
-pub fn resolve_use_tools() -> bool {
-    env::var("USE_NATIVE_TOOLS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(true)
 }
 
 /// Mask API keys in error messages to prevent accidental leakage.

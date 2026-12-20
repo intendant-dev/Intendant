@@ -2015,7 +2015,7 @@ mod tests {
     /// picker fails the suite instead of shipping drift.
     #[test]
     fn dashboard_profile_picker_mirrors_the_canonical_vocabulary() {
-        let app = include_str!("../../../../static/app.html");
+        let app = crate::web_gateway::static_assets::app_html();
         let slice = |start: &str, end: &str| {
             let from = app
                 .find(start)
@@ -2312,7 +2312,7 @@ mod tests {
         // The dashboard's agent picker mirrors AGENT_PROFILES the way
         // the peer picker mirrors PROFILES — same drift protection,
         // same mechanism.
-        let app = include_str!("../../../../static/app.html");
+        let app = crate::web_gateway::static_assets::app_html();
         let from = app
             .find("const AGENT_PROFILE_OPTIONS = [")
             .expect("AGENT_PROFILE_OPTIONS missing from app.html");

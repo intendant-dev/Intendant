@@ -178,7 +178,6 @@ pub struct PiAgent {
     fork_resume: bool,
     mcp_auth_token: Option<String>,
     mcp_session_id: Option<String>,
-    protocol_watch: Option<super::protocol_watch::ProtocolWatchHandle>,
 }
 
 impl PiAgent {
@@ -201,7 +200,6 @@ impl PiAgent {
             fork_resume: false,
             mcp_auth_token: None,
             mcp_session_id: None,
-            protocol_watch: None,
         }
     }
 
@@ -496,7 +494,6 @@ impl ExternalAgent for PiAgent {
         self.fork_resume = config.fork_resume;
         self.mcp_auth_token = config.mcp_auth_token.clone();
         self.mcp_session_id = config.mcp_session_id.clone();
-        self.protocol_watch = config.protocol_watch.clone();
         let session_id = pi_session_id(config.mcp_session_id.as_deref());
 
         let args = build_pi_args(
@@ -586,7 +583,6 @@ impl ExternalAgent for PiAgent {
                 let value: Value = serde_json::from_str(&line).map_err(|error| {
                     Self::external(format!("invalid JSON during Pi handshake: {error}"))
                 })?;
-                record_protocol_findings(self.protocol_watch.as_ref(), &value, &event_tx);
                 if value.get("id").and_then(Value::as_str) == Some(init_id.as_str()) {
                     if value.get("success").and_then(Value::as_bool) != Some(true) {
                         return Err(Self::external(
@@ -620,9 +616,6 @@ impl ExternalAgent for PiAgent {
                 return Err(error);
             }
         };
-        if let Some(watch) = self.protocol_watch.as_ref() {
-            watch.mark_observed(None);
-        }
 
         self.child = Some(child);
         self.child_pid = child_pid;
@@ -638,7 +631,6 @@ impl ExternalAgent for PiAgent {
         let activity = Arc::clone(&self.activity);
         let pending_approvals = Arc::clone(&self.pending_approvals);
         let pending_rpc = Arc::clone(&self.pending_rpc);
-        let watch = self.protocol_watch.clone();
         self.reader_handle = Some(tokio::spawn(async move {
             let mut reader = PiReader::new(state, Arc::clone(&activity));
             for value in prelude {
@@ -656,7 +648,6 @@ impl ExternalAgent for PiAgent {
                 match lines.next_line().await {
                     Ok(Some(line)) => match serde_json::from_str::<Value>(&line) {
                         Ok(value) => {
-                            record_protocol_findings(watch.as_ref(), &value, &event_tx);
                             process_reader_value(
                                 &mut reader,
                                 value,
@@ -668,16 +659,6 @@ impl ExternalAgent for PiAgent {
                             .await;
                         }
                         Err(error) => {
-                            if let Some(watch) = watch.as_ref() {
-                                for message in watch.observe_all([
-                                    super::protocol_watch::ProtocolFinding::malformed(),
-                                ]) {
-                                    let _ = event_tx.send(AgentEvent::Log {
-                                        level: "error".to_string(),
-                                        message,
-                                    });
-                                }
-                            }
                             let _ = event_tx.send(AgentEvent::BackendError {
                                 message: format!("Pi emitted invalid RPC JSON: {error}"),
                                 code: Some("pi_protocol_error".to_string()),
@@ -685,8 +666,7 @@ impl ExternalAgent for PiAgent {
                                 will_retry: false,
                                 likely_generation_starvation: false,
                                 recovery_hint: Some(
-                                    "Check the passive Pi compatibility report before retrying"
-                                        .to_string(),
+                                    "Check the Pi CLI version and logs before retrying".to_string(),
                                 ),
                             });
                             break;
@@ -1455,22 +1435,6 @@ fn update_model_state_locked(state: &mut PiSessionState, model: &Value) {
     }
     if let Some(window) = model.get("contextWindow").and_then(Value::as_u64) {
         state.context_window = window;
-    }
-}
-
-fn record_protocol_findings(
-    watch: Option<&super::protocol_watch::ProtocolWatchHandle>,
-    value: &Value,
-    tx: &mpsc::UnboundedSender<AgentEvent>,
-) {
-    let Some(watch) = watch else {
-        return;
-    };
-    for message in watch.observe_all(super::protocol_watch::pi_findings(value)) {
-        let _ = tx.send(AgentEvent::Log {
-            level: "warn".to_string(),
-            message,
-        });
     }
 }
 

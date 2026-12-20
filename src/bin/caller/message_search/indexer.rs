@@ -1169,6 +1169,124 @@ pub(crate) fn assemble_sweep_roots(
     roots
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SessionLogsDirKey {
+    mtime_nanos: u128,
+    dev: u64,
+    ino: u64,
+}
+
+#[derive(Clone, Debug)]
+struct CachedSessionBackendHomes {
+    dir_key: SessionLogsDirKey,
+    codex_homes: Vec<PathBuf>,
+    kimi_homes: Vec<PathBuf>,
+}
+
+const SESSION_BACKEND_HOMES_CACHE_MAX_ROOTS: usize = 16;
+
+/// Discover per-session `codex_home` and `kimi_home` overrides under
+/// `logs_root` in a SINGLE directory walk, reading each session's
+/// `session_agent_config.json` at most once and caching the result by
+/// `logs_root`'s `(mtime, dev, ino)` so 30s sweeps don't re-walk `~/.intendant/logs/`
+/// twice when no session directories changed.
+fn discovered_session_backend_homes(logs_root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedSessionBackendHomes>>> = OnceLock::new();
+
+    let Ok(meta) = std::fs::metadata(logs_root) else {
+        return (Vec::new(), Vec::new());
+    };
+    if !meta.is_dir() {
+        return (Vec::new(), Vec::new());
+    }
+    let mtime_nanos = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let (dev, ino) = crate::platform::metadata_dev_ino(&meta);
+    let can_cache = mtime_nanos != 0;
+    let dir_key = SessionLogsDirKey {
+        mtime_nanos,
+        dev,
+        ino,
+    };
+    let cache_key = logs_root.to_path_buf();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if can_cache {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard
+            .get(&cache_key)
+            .filter(|entry| entry.dir_key == dir_key)
+        {
+            return (entry.codex_homes.clone(), entry.kimi_homes.clone());
+        }
+    }
+
+    let mut codex_homes: Vec<PathBuf> = Vec::new();
+    let mut kimi_homes: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(logs_root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_dir = match entry.file_type() {
+                Ok(file_type) if file_type.is_symlink() => path.is_dir(),
+                Ok(file_type) => file_type.is_dir(),
+                Err(_) => path.is_dir(),
+            };
+            if !is_dir {
+                continue;
+            }
+            let config_path = path.join("session_agent_config.json");
+            let Ok(raw) = std::fs::read_to_string(&config_path) else {
+                continue;
+            };
+            if !raw.contains("codex_home") && !raw.contains("kimi_home") {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            if let Some(home) = value
+                .get("codex_home")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                let home = PathBuf::from(home);
+                if !codex_homes.contains(&home) {
+                    codex_homes.push(home);
+                }
+            }
+            if let Some(home) = crate::session_config::normalize_kimi_home(
+                value.get("kimi_home").and_then(|v| v.as_str()),
+            ) {
+                let home = PathBuf::from(home);
+                if !kimi_homes.contains(&home) {
+                    kimi_homes.push(home);
+                }
+            }
+        }
+    }
+
+    if can_cache {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= SESSION_BACKEND_HOMES_CACHE_MAX_ROOTS && !guard.contains_key(&cache_key) {
+            guard.clear();
+        }
+        guard.insert(
+            cache_key,
+            CachedSessionBackendHomes {
+                dir_key,
+                codex_homes: codex_homes.clone(),
+                kimi_homes: kimi_homes.clone(),
+            },
+        );
+    }
+
+    (codex_homes, kimi_homes)
+}
+
 /// Per-session Kimi home overrides mirror the Codex override lane. The
 /// launch/config writer owns the field; this read-only sweep merely makes
 /// those persisted sessions searchable.
@@ -1184,11 +1302,12 @@ pub(crate) fn add_session_kimi_home_roots(
     excluded_stores: &[PathBuf],
     roots: &mut SweepRoots,
 ) {
-    for home in crate::session_config::persisted_kimi_homes_in_logs(logs_root) {
+    let (_, kimi_homes) = discovered_session_backend_homes(logs_root);
+    for home in kimi_homes {
         if excluded_stores.iter().any(|store| home.starts_with(store)) {
             continue;
         }
-        if !roots.kimi_roots.contains(&home) {
+        if home.is_dir() && !roots.kimi_roots.contains(&home) {
             roots.kimi_roots.push(home);
         }
     }
@@ -1196,9 +1315,8 @@ pub(crate) fn add_session_kimi_home_roots(
 
 /// Per-session `codex_home` overrides (docs-audit finding 2026-07-12): a
 /// session configured with a custom Codex home writes its rollouts
-/// there, invisible to the default/leased/staged roots. Each session
-/// dir's `session_agent_config.json` is tiny; reading the field per
-/// sweep costs less than one shard parse.
+/// there, invisible to the default/leased/staged roots. Discovered in the
+/// same single-pass cached walk as Kimi overrides.
 ///
 /// `excluded_stores` (daemon-home-only mode) drops persisted homes at or
 /// inside a machine-global store: `external_mode` persists
@@ -1211,21 +1329,8 @@ pub(crate) fn add_session_codex_home_roots(
     excluded_stores: &[PathBuf],
     roots: &mut SweepRoots,
 ) {
-    let Ok(entries) = std::fs::read_dir(logs_root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let config_path = entry.path().join("session_agent_config.json");
-        let Ok(raw) = std::fs::read_to_string(&config_path) else {
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
-            continue;
-        };
-        let Some(home) = value.get("codex_home").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        let home = PathBuf::from(home);
+    let (codex_homes, _) = discovered_session_backend_homes(logs_root);
+    for home in codex_homes {
         if excluded_stores.iter().any(|store| home.starts_with(store)) {
             continue;
         }

@@ -28,7 +28,6 @@ use crate::external_agent::codex::{
     decode_jsonrpc_message, write_codex_line, JsonRpcErrorResponse, JsonRpcNotification,
     JsonRpcRequest, JsonRpcResponse, JsonRpcResponseError,
 };
-use crate::external_agent::protocol_watch::{codex_findings, ProtocolFinding, ProtocolWatchHandle};
 
 /// Feature the broker requires from the App Server.
 pub(crate) const REALTIME_FEATURE: &str = "realtime_conversation";
@@ -208,13 +207,9 @@ impl<W: AsyncWrite + Unpin + Send + 'static> AppServerClient<W> {
 /// Wire a client + reader over arbitrary streams. The reader routes
 /// responses to pending requests, fails closed on non-allow-listed
 /// server requests (answering `-32601` itself so the model is never
-/// left hanging), forwards the dynamic tool-call lane and all
-/// notifications, and records drift findings for everything unexpected.
-pub(crate) fn start_client<R, W>(
-    reader: R,
-    writer: W,
-    watch: Option<ProtocolWatchHandle>,
-) -> (AppServerClient<W>, AppServerEvents)
+/// left hanging), and forwards the dynamic tool-call lane and all
+/// notifications.
+pub(crate) fn start_client<R, W>(reader: R, writer: W) -> (AppServerClient<W>, AppServerEvents)
 where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
@@ -240,26 +235,11 @@ where
             }
             let raw: serde_json::Value = match serde_json::from_str(trimmed) {
                 Ok(v) => v,
-                Err(_) => {
-                    if let Some(w) = watch.as_ref() {
-                        w.observe(ProtocolFinding::malformed());
-                    }
+                Err(e) => {
+                    eprintln!("[voice] Warning: ignoring malformed JSON from app-server: {e}");
                     continue;
                 }
             };
-            if let Some(w) = watch.as_ref() {
-                // The shared vocabulary marks `item/tool/call` as
-                // known-but-unsupported (true for the managed driver);
-                // on the voice lane it IS the supported tool lane, so
-                // that one finding is not drift here.
-                w.observe_all(codex_findings(&raw).into_iter().filter(|f| {
-                    !(matches!(
-                        f.surface,
-                        crate::external_agent::protocol_watch::ProtocolSurface::CodexUnsupportedServerRequest
-                    ) && VOICE_SUPPORTED_SERVER_REQUEST_METHODS
-                        .contains(&f.identifier.as_str()))
-                }));
-            }
             let Some(msg) = decode_jsonrpc_message(raw) else {
                 continue;
             };
@@ -349,7 +329,6 @@ impl VoiceAppServer {
         command: &str,
         codex_home: Option<&Path>,
         neutral_cwd: &Path,
-        watch: Option<ProtocolWatchHandle>,
     ) -> Result<Self, String> {
         std::fs::create_dir_all(neutral_cwd)
             .map_err(|e| format!("create neutral cwd {}: {e}", neutral_cwd.display()))?;
@@ -407,7 +386,7 @@ impl VoiceAppServer {
                 }
             });
         }
-        let (client, events) = start_client(stdout, stdin, watch);
+        let (client, events) = start_client(stdout, stdin);
         Ok(Self {
             client,
             events: Some(events),
@@ -422,9 +401,9 @@ impl VoiceAppServer {
     }
 
     /// Initialize + capability gate: `experimentalApi` on, then require
-    /// `realtime_conversation` enabled. Returns the reported version.
-    pub(crate) async fn initialize_and_gate(&self) -> Result<Option<String>, String> {
-        let init = self
+    /// `realtime_conversation` enabled.
+    pub(crate) async fn initialize_and_gate(&self) -> Result<(), String> {
+        let _init = self
             .client
             .request(
                 "initialize",
@@ -465,7 +444,7 @@ impl VoiceAppServer {
                 "app-server does not enable {REALTIME_FEATURE}; voice is unavailable on this binary"
             ));
         }
-        Ok(crate::external_agent::protocol_watch::codex_reported_version(&init))
+        Ok(())
     }
 
     /// Best-effort teardown: close stdin (clean exit path), then kill

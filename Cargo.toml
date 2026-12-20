@@ -2,18 +2,21 @@
 members = [
     ".",
     "crates/app-html-assembler",
+    "crates/intendant-assets",
+    "crates/intendant-build-info",
+    "crates/intendant-connect",
     "crates/intendant-core",
     "crates/intendant-custody",
     "crates/intendant-display",
     "crates/intendant-platform",
-    "crates/owner-plane-core",
-    "crates/owner-plane-reducer",
+    "crates/intendant-runtime",
     "crates/presence-core",
     "crates/presence-web",
     "crates/rustc-governor",
     "crates/station-web",
     "crates/xr-web",
 ]
+default-members = [".", "crates/intendant-runtime", "crates/intendant-connect"]
 
 [package]
 name = "intendant"
@@ -22,34 +25,20 @@ edition = "2021"
 license = "MIT"
 
 [[bin]]
-name = "intendant-runtime"
-path = "src/main.rs"
-
-[[bin]]
 name = "intendant"
 path = "src/bin/caller/main.rs"
 
-[[bin]]
-name = "intendant-connect"
-path = "src/bin/connect/main.rs"
-
 [dependencies]
-# The vendored owner-plane D0-A kernel (Gate-A stamp 583f421a): the
-# Memory service mints device-signed ops through core's writer and
-# admits them through the reducer's fold. `default-features = false`
-# keeps the reducer's JSON-Schema harness layers out of the daemon
-# build (they gate the corpus tests, not production folds).
-owner-plane-core = { path = "crates/owner-plane-core" }
-owner-plane-reducer = { path = "crates/owner-plane-reducer", default-features = false }
+intendant-assets = { path = "crates/intendant-assets" }
+intendant-build-info = { path = "crates/intendant-build-info" }
 tokio = { version = "1.0", features = ["full"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
-thiserror = "1.0"
+thiserror = "2"
 chrono = "0.4"
-env_logger = "0.11"
+env_logger = { version = "0.11", default-features = false }
 regex = "1.5"
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream", "multipart"], default-features = false }
-html2text = "0.17"
 portable-pty = "0.9"
 dotenvy = "0.15"
 toml = "0.8"
@@ -63,11 +52,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 ulid = "1"
 url = "2"
 axum = "0.8"
-# Embedded authoritative DNS for the delegated fleet subzone
-# (bin/connect dns.rs): plain UDP/TCP serving only — no dnssec/tls
-# features, and nothing here may re-enable rustls/aws_lc_rs (the
-# workspace is pinned to the ring provider).
-hickory-server = { version = "0.26", default-features = false }
 # RFC2136 DNS-01 updates for the opt-in custom-domain lane. TSIG uses
 # the same ring provider as the rest of the TLS/certificate stack.
 hickory-proto = { version = "0.26", default-features = false, features = ["std", "dnssec-ring"] }
@@ -114,9 +98,6 @@ tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
 # feature set the default would have given us.
 # Security floor: RUSTSEC-2026-0285 is fixed in 0.23.45.
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "tls12", "logging"] }
-# Public trust roots for exact-name relay ownership proofs. The relay verifies
-# the daemon-held custom-domain certificate before accepting an SNI claim.
-webpki-roots = "1"
 # Direct because daemon-to-daemon peer WebSocket clients build a custom rustls
 # ClientConfig when presenting the installed access client certificate; the
 # default tokio-tungstenite connector otherwise hides native-root loading.
@@ -142,7 +123,7 @@ libc = "0.2"
 socket2 = "0.6"
 rtc = { version = "=0.20.3" }
 bytes = "1"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
 # Gzip for the web gateway's embedded static assets (app.html, WASM, JS).
 # Default features = the pure-Rust miniz_oxide backend — no C, consistent
 # with the repo's pure-Rust crypto/compression policy, and already in the
@@ -197,46 +178,14 @@ core-foundation = "0.10"
 accessibility-sys = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-# (windows-sys moved to crates/intendant-platform with platform.rs, its only
-# user in this package.)
-# The richer `windows` crate (COM wrappers, RAII interface handles) powers the
-# Tier-1 display backend (`crates/intendant-display/src/windows.rs`): DXGI
-# Desktop Duplication for capture, Direct3D 11 for the staging-texture copy,
-# GDI/WindowsAndMessaging for virtual-screen metrics, and SendInput for
-# keyboard/mouse injection.
+# UIA accessibility tree (`windows_uia.rs`) + Windows filesystem sandbox
+# (`crates/intendant-runtime/src/win_sandbox.rs`). Display/DXGI/MF features
+# live in `crates/intendant-display/Cargo.toml`.
 windows = { version = "0.59", features = [
     "Win32_Foundation",
-    "Win32_Graphics_Dxgi",
-    "Win32_Graphics_Dxgi_Common",
-    "Win32_Graphics_Direct3D",
-    "Win32_Graphics_Direct3D11",
-    "Win32_Graphics_Gdi",
     "Win32_System_Com",
     "Win32_UI_Accessibility",
-    # OpenInputDesktop / OpenDesktopW / SetThreadDesktop: the capture thread must
-    # bind to the *interactive* desktop (Winsta0\Default) before any GDI DC work,
-    # otherwise GetDC(None)+BitBlt reads the worker thread's default (blank/black)
-    # desktop even though a real desktop is being displayed. See
-    # `bind_thread_to_input_desktop` in
-    # crates/intendant-display/src/windows.rs.
-    "Win32_System_StationsAndDesktops",
-    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
-    # Media Foundation H.264 encoder
-    # (crates/intendant-display/src/encode/h264_windows.rs): the H.264 Encoder
-    # MFT (IMFTransform / MFTEnumEx), media types, samples,
-    # ICodecAPI for force-keyframe, and all the MF_MT_* / MFVideoFormat_* /
-    # eAVEncH264VProfile_* GUIDs. `ICodecAPI::SetValue` takes a `VARIANT`
-    # (Win32_System_Variant, itself gated on Com + Ole), so those come too.
-    "Win32_Media_MediaFoundation",
-    "Win32_System_Variant",
-    "Win32_System_Ole",
-    # Windows filesystem sandbox (win_sandbox.rs): restricted tokens
-    # (Win32_Security), DACL editing (Security_Authorization +
-    # Storage_FileSystem access masks), CreateProcessAsUserW + std-handle
-    # plumbing (System_Threading + System_Console), kill-on-close job
-    # objects (System_JobObjects), and GetCommandLineW for the runtime
-    # re-exec (System_Environment).
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
@@ -245,12 +194,6 @@ windows = { version = "0.59", features = [
     "Win32_System_JobObjects",
     "Win32_System_Environment",
 ] }
-[build-dependencies]
-# build.rs assembles static/app.html from the static/app/ fragments before
-# every compile, so `include_str!` embeds an artifact that matches the
-# fragment sources. Same crate backs the CI regen gate
-# (`cargo run -p app-html-assembler`); std-only, compiles in seconds.
-app-html-assembler = { path = "crates/app-html-assembler" }
 
 [profile.dev]
 split-debuginfo = "unpacked"
@@ -261,21 +204,17 @@ split-debuginfo = "unpacked"
 debug = "line-tables-only"
 
 # The edit→rebuild loop ships from target/release (the multi-agent
-# convention), and the caller is one huge compilation unit — without
-# incremental every touched line recompiles all of it (~1m); with it,
-# steady-state rebuilds are far cheaper. Runtime cost is negligible for
-# a dev binary; CI release builds are cold either way.
+# convention). Disabling ThinLocal LTO (`lto = "off"`) keeps incremental
+# release rebuilds to seconds instead of invalidating all 256 CGUs, and
+# `strip = "symbols"` drops ~13 MB of dead symbol tables from the release binary.
 [profile.release]
 incremental = true
+lto = "off"
+strip = "symbols"
 
 [dev-dependencies]
 # The gateway's dashboard-control tests drive WebRtcPeer::new_for_test.
 intendant-display = { path = "crates/intendant-display", features = ["test-util"] }
-# Pins the dashboard WASM reducer's swallowed-event list (JS_HANDLED_EVENTS)
-# to the daemon's OutboundEvent vocabulary — see the parity test in
-# src/bin/caller/types.rs. Only the target-agnostic app_state module is used;
-# the wasm-only modules stay cfg'd out on native.
-presence-web = { path = "crates/presence-web" }
 # Enable tokio's `test-util` feature in test builds so `#[tokio::test(start_paused = true)]`
 # and `tokio::time::advance` are available. Cargo merges features additively between
 # [dependencies] and [dev-dependencies] for test/example builds — release builds still

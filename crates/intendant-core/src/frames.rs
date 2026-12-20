@@ -1,8 +1,32 @@
 use presence_core::FrameMeta;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+/// Controller-minted marker passed only to an `intendant-runtime` child when
+/// the fail-closed synthetic display rig is armed. The runtime is a separate
+/// process, so the controller's process-local synthetic-armed bit cannot cross
+/// that boundary.
+///
+/// This is deliberately distinct from the user-facing
+/// `INTENDANT_MOCK_DISPLAY` request. The caller validates that request against
+/// the mock provider before minting this marker; the runtime treats its
+/// presence only as a restriction (never as authority to access anything).
+pub const RUNTIME_MARKER_ENV: &str = "INTENDANT_SYNTHETIC_DISPLAY_RUNTIME";
+pub const RUNTIME_MARKER_VALUE: &str = "1";
+
+/// Whether this runtime child was constrained to the OS-free synthetic rig.
+pub fn runtime_marker_armed() -> bool {
+    std::env::var_os(RUNTIME_MARKER_ENV).as_deref()
+        == Some(std::ffi::OsStr::new(RUNTIME_MARKER_VALUE))
+}
+
+/// Maximum number of frame metadata entries retained in memory by
+/// [`FrameRegistry`]. Older entries are evicted from the in-memory index when
+/// exceeded so long-running daemons do not accumulate unbounded RAM; on-disk
+/// JPEG files and `frames.jsonl` remain untouched.
+pub const MAX_IN_MEMORY_FRAMES: usize = 512;
 
 /// Maximum accepted length for browser/client-provided media identifiers.
 pub const MEDIA_ID_MAX_LEN: usize = 64;
@@ -57,8 +81,9 @@ pub fn validate_media_id(id: &str) -> Result<(), MediaIdError> {
 pub struct FrameRegistry {
     /// Frame metadata indexed by frame_id.
     frames: HashMap<String, FrameMeta>,
-    /// Ordered list of frame IDs for temporal queries.
-    frame_order: Vec<String>,
+    /// Ordered list of frame IDs for temporal queries (capped at
+    /// [`MAX_IN_MEMORY_FRAMES`]).
+    frame_order: VecDeque<String>,
     /// Per-stream counters tracking the latest frame.
     stream_heads: HashMap<String, String>,
     /// Directory for HQ frame storage.
@@ -73,7 +98,7 @@ impl FrameRegistry {
         let _ = fs::create_dir_all(&frames_dir);
         Self {
             frames: HashMap::new(),
-            frame_order: Vec::new(),
+            frame_order: VecDeque::new(),
             stream_heads: HashMap::new(),
             frames_dir,
         }
@@ -101,8 +126,17 @@ impl FrameRegistry {
         let stream = meta.stream.clone();
 
         self.stream_heads.insert(stream, frame_id.clone());
+        if self.frames.contains_key(&frame_id) {
+            self.frame_order.retain(|id| id != &frame_id);
+        }
         self.frames.insert(frame_id.clone(), meta);
-        self.frame_order.push(frame_id);
+        self.frame_order.push_back(frame_id);
+
+        while self.frame_order.len() > MAX_IN_MEMORY_FRAMES {
+            if let Some(evicted) = self.frame_order.pop_front() {
+                self.frames.remove(&evicted);
+            }
+        }
 
         Ok(hq_path)
     }
@@ -116,7 +150,7 @@ impl FrameRegistry {
     pub fn latest(&self, stream: Option<&str>) -> Option<&str> {
         match stream {
             Some(s) => self.stream_heads.get(s).map(|s| s.as_str()),
-            None => self.frame_order.last().map(|s| s.as_str()),
+            None => self.frame_order.back().map(|s| s.as_str()),
         }
     }
 
@@ -168,7 +202,7 @@ impl FrameRegistry {
     pub fn video_state(&self) -> presence_core::VideoState {
         presence_core::VideoState {
             active_streams: self.active_streams(),
-            current_frame_id: self.frame_order.last().cloned(),
+            current_frame_id: self.frame_order.back().cloned(),
             total_frames: self.total_frames(),
         }
     }
@@ -359,5 +393,58 @@ mod tests {
     fn format_frame_list_empty() {
         let text = FrameRegistry::format_frame_list(&[]);
         assert_eq!(text, "No frames found.");
+    }
+
+    #[test]
+    fn evicts_oldest_entries_beyond_in_memory_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut reg = FrameRegistry::new(tmp.path());
+
+        let total = MAX_IN_MEMORY_FRAMES + 5;
+        for i in 0..total {
+            let fid = format!("display_0-f{i}");
+            reg.register(test_meta(&fid, "display_0"), b"x").unwrap();
+        }
+
+        assert_eq!(reg.total_frames(), MAX_IN_MEMORY_FRAMES as u64);
+        assert_eq!(reg.frame_order.len(), MAX_IN_MEMORY_FRAMES);
+        assert_eq!(reg.frames.len(), MAX_IN_MEMORY_FRAMES);
+
+        // Oldest 5 entries evicted from in-memory metadata index.
+        for i in 0..5 {
+            assert!(reg.get(&format!("display_0-f{i}")).is_none());
+        }
+        // Newest MAX_IN_MEMORY_FRAMES entries retained in chronological order.
+        let retained = reg.query(None, MAX_IN_MEMORY_FRAMES + 10);
+        assert_eq!(retained.len(), MAX_IN_MEMORY_FRAMES);
+        assert_eq!(retained.first().unwrap().frame_id, "display_0-f5");
+        assert_eq!(
+            retained.last().unwrap().frame_id,
+            format!("display_0-f{}", total - 1)
+        );
+        assert_eq!(
+            reg.latest(None),
+            Some(format!("display_0-f{}", total - 1).as_str())
+        );
+        // Evicted frame's on-disk JPEG remains intact.
+        assert_eq!(reg.read_hq("display_0-f0").unwrap(), b"x");
+    }
+
+    #[test]
+    fn reregistering_existing_frame_id_does_not_duplicate_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut reg = FrameRegistry::new(tmp.path());
+
+        reg.register(test_meta("cam0-f1", "cam0"), b"a").unwrap();
+        reg.register(test_meta("cam0-f2", "cam0"), b"b").unwrap();
+        reg.register(test_meta("cam0-f1", "cam0"), b"c").unwrap();
+
+        assert_eq!(reg.total_frames(), 2);
+        assert_eq!(reg.frame_order.len(), 2);
+        assert_eq!(reg.latest(None), Some("cam0-f1"));
+        let frames = reg.query(None, 10);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].frame_id, "cam0-f2");
+        assert_eq!(frames[1].frame_id, "cam0-f1");
     }
 }

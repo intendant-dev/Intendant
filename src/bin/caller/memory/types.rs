@@ -203,36 +203,18 @@ pub struct ClaimView {
     pub judgments: Vec<JudgmentView>,
 }
 
-/// Service errors. Kernel verdicts surface their named
-/// outcome/disposition pair verbatim (D-203 §C.2).
+/// Service errors.
 #[derive(Debug, Clone, thiserror::Error)]
 pub(crate) enum MemoryError {
-    #[error("rejected: {outcome} ({disposition})")]
-    Rejected {
-        outcome: &'static str,
-        disposition: &'static str,
-    },
-    #[error("pending: {outcome} ({disposition})")]
-    Pending {
-        outcome: &'static str,
-        disposition: &'static str,
-    },
-    /// The vendored engine met something outside its implemented
-    /// registry — surfaced, never papered over. Unreachable for the
-    /// shapes this service mints; reaching it is a bug report.
-    #[error("kernel boundary: {0}")]
-    Unimplemented(String),
     #[error("unknown {what}: {got:?} (expected one of {allowed})")]
     Vocabulary {
         what: &'static str,
         got: String,
         allowed: String,
     },
-    /// The tenant-edge authorization outcome (named, fail-closed —
-    /// §C.2 discipline applies to service-side denials too): the
-    /// resolved actor class may not perform this write verb. Ring-2
-    /// writers (supervised agent sessions, peers, unattributed
-    /// callers) are propose-only; every other write verb needs an
+    /// The resolved actor class may not perform this write verb. Ring-2
+    /// writers (supervised agent sessions, peers, daemon tasks, and
+    /// unattributed callers) are propose-only; judgment verbs need an
     /// owner surface.
     #[error("rejected: actor-not-permitted ({actor} may not {verb}; owner surface required)")]
     NotPermitted {
@@ -245,14 +227,10 @@ pub(crate) enum MemoryError {
     Ambiguous(String, usize),
     #[error("{0}")]
     InvalidArg(String),
-    /// Track HS4: the durable plane is not open on THIS daemon right now
+    /// The durable memory store is not open on THIS daemon right now
     /// — being acquired (`plane-pending`), owned by the lease holder
     /// (`plane-follows-holder`), or handed to a successor
-    /// (`plane-handed-over`). Named and fail-closed: reads AND writes
-    /// refuse (serving reads from a closed store would be dishonest
-    /// staleness — intake Q5(b)); the message carries the successor
-    /// pointer when the sidecar names one. Never the silent lifetime
-    /// ephemeral fallback this replaces.
+    /// (`plane-handed-over`).
     #[error("unavailable: {outcome} — {detail}")]
     PlaneUnavailable {
         outcome: &'static str,

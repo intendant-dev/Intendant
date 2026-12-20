@@ -1,35 +1,38 @@
-//! The Memory service: propose / search / read over a local plane,
-//! with reducer-derived status and effective durability on every
-//! view.
+//! The Memory service: propose / judge / search / read over a local
+//! append-only claim log with derived status and effective durability
+//! on every view.
 
 use std::collections::BTreeMap;
 
-#[cfg(test)]
-use owner_plane_core::cbor;
-use owner_plane_core::shapes::envelope::ActorKind;
-use owner_plane_core::shapes::memory::{BasicVerdict, Mclaim, Mjudge};
-use owner_plane_core::shapes::{Class, Kind, ToValue, Verb};
+use sha2::{Digest, Sha256};
 
 use crate::access::actor::{ActorBinding, ActorKind as GateActorKind};
 
-use super::plane::EphemeralPlane;
+use super::store::{rand32, unhex32, DurableStore, JournalEntry, StoreError};
 use super::types::{
     hex32, ClaimProvenance, ClaimView, JudgeArgs, JudgmentView, MemoryError, ProposeArgs,
     SearchArgs, MAX_REASON_CHARS, MINTED_VERDICTS,
 };
 
-/// Search results are hard-capped regardless of the caller's ask
-/// (§6.5: bounded retrieval — no whole-store reads through this API).
+/// Search results are hard-capped regardless of the caller's ask.
 const SEARCH_LIMIT_CEILING: usize = 50;
 
-/// What the service records about a claim it minted: the plaintext it
-/// authored (the mint side holds the plaintext; ops carry it in the
-/// signed body) keyed by the accepted op hash. Status is NEVER stored
-/// here — it is derived from the fold at read time.
+const KINDS: &[&str] = &[
+    "observation",
+    "decision",
+    "episode",
+    "procedure",
+    "preference",
+];
+
+const SENSITIVITIES: &[&str] = &["public", "internal", "private", "sensitive"];
+
+const DEFAULT_POLICY: &str = "workflow-v1";
+
 struct ClaimRecord {
-    kind: Kind,
+    kind: String,
     statement: String,
-    sensitivity: Class,
+    sensitivity: String,
     session: Option<String>,
     project: Option<String>,
     model: Option<String>,
@@ -38,29 +41,34 @@ struct ClaimRecord {
     proposed_by: ClaimProvenance,
 }
 
-fn parse_vocab<T: Copy>(
+struct JudgmentRecord {
+    id: [u8; 32],
+    verdict: String,
+    target: [u8; 32],
+    replacement: Option<[u8; 32]>,
+    reason: Option<String>,
+    at_ms: u64,
+    judged_by: ClaimProvenance,
+    policy: String,
+}
+
+fn validate_vocab(
     what: &'static str,
     got: &str,
-    all: &'static [T],
-    as_str: fn(T) -> &'static str,
-) -> Result<T, MemoryError> {
-    all.iter()
+    allowed: &'static [&'static str],
+) -> Result<&'static str, MemoryError> {
+    allowed
+        .iter()
         .copied()
-        .find(|v| as_str(*v) == got)
+        .find(|&v| v == got)
         .ok_or_else(|| MemoryError::Vocabulary {
             what,
             got: got.to_string(),
-            allowed: all
-                .iter()
-                .map(|v| as_str(*v))
-                .collect::<Vec<_>>()
-                .join(", "),
+            allowed: allowed.join(", "),
         })
 }
 
-/// Does `p` — validated lowercase hex — prefix-match `key`'s 64-char
-/// lowercase hex form? Compared nibble-wise, so the hex string is
-/// never materialized per candidate.
+/// Prefix-match lowercase hex `p` against a 32-byte key without allocating.
 fn hex_prefix_matches(key: &[u8; 32], p: &str) -> bool {
     if p.len() > 64 {
         return false;
@@ -75,81 +83,129 @@ fn hex_prefix_matches(key: &[u8; 32], p: &str) -> bool {
     })
 }
 
-/// What the service records about a judgment it minted or recovered,
-/// keyed alongside claims by the accepted op hash. Whether a judgment
-/// COUNTS is never stored — the claim's derived status is the fold's
-/// answer; the record exists so history renders every §11.2-recorded
-/// judgment ("recorded and surfaced", counting or not).
-struct JudgmentRecord {
-    id: [u8; 32],
-    verdict: String,
-    target: [u8; 32],
-    replacement: Option<[u8; 32]>,
-    reason: Option<String>,
-    at_ms: u64,
-    judged_by: ClaimProvenance,
-    policy: String,
+fn mint_id(domain: &[u8], plane_id: &[u8; 32], ts_ms: u64, payload: &[u8]) -> [u8; 32] {
+    let mut nonce = [0u8; 16];
+    {
+        use rand::RngCore;
+        rand::rngs::OsRng.fill_bytes(&mut nonce);
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(domain);
+    hasher.update(plane_id);
+    hasher.update(ts_ms.to_be_bytes());
+    hasher.update(nonce);
+    hasher.update(payload);
+    hasher.finalize().into()
 }
 
 pub(crate) struct MemoryService {
-    plane: EphemeralPlane,
+    plane_id: [u8; 32],
     claims: BTreeMap<[u8; 32], ClaimRecord>,
-    /// Judgment history in append order (the plane's item order —
-    /// rebuilt in the same order on reopen, so live and recovered
-    /// views agree; ruling R2).
     judgments: Vec<JudgmentRecord>,
-    /// P1.8: the durable custody store, when this daemon runs the
-    /// durable plane (macOS — multi-platform custody stays full Gate
-    /// B, so other OSes run ephemeral and say so). `None` = ephemeral.
-    store: Option<super::store::DurableStore>,
+    store: Option<DurableStore>,
 }
 
 impl MemoryService {
-    /// Bootstrap an in-memory plane and an empty claim registry.
+    /// Bootstrap an in-memory store with a fresh random plane id.
     pub(crate) fn new() -> Result<MemoryService, MemoryError> {
         Ok(MemoryService {
-            plane: EphemeralPlane::bootstrap()?,
+            plane_id: rand32(),
             claims: BTreeMap::new(),
             judgments: Vec::new(),
             store: None,
         })
     }
 
-    /// P1.8: open (or create) the DURABLE plane at `dir`. Reopen
-    /// recovers the op set through the stamped walker + fold and
-    /// rebuilds the claim registry from the recovered op bodies.
-    pub(crate) fn new_durable(
-        dir: &std::path::Path,
-    ) -> Result<MemoryService, super::store::StoreError> {
-        use super::store::{DurableStore, RecoveredStore};
-        if dir.join("custody.v1.json").exists() {
-            let RecoveredStore {
-                store,
-                resume,
-                items,
-            } = DurableStore::open(dir)?;
-            let plane = EphemeralPlane::resume(&resume, items)?;
-            let claims = Self::rebuild_claims(&plane)?;
-            let judgments = Self::rebuild_judgments(&plane);
-            Ok(MemoryService {
-                plane,
-                claims,
-                judgments,
-                store: Some(store),
-            })
-        } else {
-            let (plane, custody) = EphemeralPlane::bootstrap_with_custody()?;
-            let store = DurableStore::create_from_ceremony(dir, &plane, custody)?;
-            Ok(MemoryService {
-                plane,
-                claims: BTreeMap::new(),
-                judgments: Vec::new(),
-                store: Some(store),
-            })
+    /// Open (or create) the durable JSONL store at `dir` and replay its entries.
+    pub(crate) fn new_durable(dir: &std::path::Path) -> Result<MemoryService, StoreError> {
+        let (store, plane_id, entries) = DurableStore::open_or_create(dir)?;
+        let mut claims = BTreeMap::new();
+        let mut judgments = Vec::new();
+        for entry in entries {
+            match entry {
+                JournalEntry::Claim {
+                    id,
+                    kind,
+                    statement,
+                    sensitivity,
+                    session,
+                    project,
+                    model,
+                    labels,
+                    created_ms,
+                    proposed_by,
+                } => {
+                    let Some(id_bytes) = unhex32(&id) else {
+                        return Err(StoreError::LogCorrupt {
+                            file: "claims.jsonl",
+                            why: format!("invalid claim id {id:?}"),
+                        });
+                    };
+                    claims.insert(
+                        id_bytes,
+                        ClaimRecord {
+                            kind,
+                            statement,
+                            sensitivity,
+                            session,
+                            project,
+                            model,
+                            labels,
+                            created_ms,
+                            proposed_by,
+                        },
+                    );
+                }
+                JournalEntry::Judgment {
+                    id,
+                    verdict,
+                    target,
+                    replacement,
+                    reason,
+                    at_ms,
+                    judged_by,
+                    policy,
+                } => {
+                    let Some(id_bytes) = unhex32(&id) else {
+                        return Err(StoreError::LogCorrupt {
+                            file: "claims.jsonl",
+                            why: format!("invalid judgment id {id:?}"),
+                        });
+                    };
+                    let Some(target_bytes) = unhex32(&target) else {
+                        return Err(StoreError::LogCorrupt {
+                            file: "claims.jsonl",
+                            why: format!("invalid judgment target {target:?}"),
+                        });
+                    };
+                    let replacement_bytes = match replacement {
+                        Some(ref r) => Some(unhex32(r).ok_or_else(|| StoreError::LogCorrupt {
+                            file: "claims.jsonl",
+                            why: format!("invalid judgment replacement {r:?}"),
+                        })?),
+                        None => None,
+                    };
+                    judgments.push(JudgmentRecord {
+                        id: id_bytes,
+                        verdict,
+                        target: target_bytes,
+                        replacement: replacement_bytes,
+                        reason,
+                        at_ms,
+                        judged_by,
+                        policy,
+                    });
+                }
+            }
         }
+        Ok(MemoryService {
+            plane_id,
+            claims,
+            judgments,
+            store: Some(store),
+        })
     }
 
-    /// The honest per-mode durability label every view carries.
     pub(crate) fn durability_label(&self) -> &'static str {
         if self.store.is_some() {
             "durable"
@@ -158,321 +214,35 @@ impl MemoryService {
         }
     }
 
-    /// Rebuild the claim registry from recovered ops: decode each held
-    /// `m.claim` body (reducer-side Node walk — write-with-core /
-    /// read-with-reducer, the differential spirit) and re-derive
-    /// provenance from the op envelope. Envelope truth is what
-    /// survives a restart: agent-session/peer actors keep their
-    /// gate-named principals verbatim; `human`/`daemon` actors carry
-    /// the O8 device identity, so they surface as `dashboard` /
-    /// `unattributed` WITHOUT a principal (documented collapse — the
-    /// live-path exit criterion is unaffected).
-    fn rebuild_claims(
-        plane: &EphemeralPlane,
-    ) -> Result<BTreeMap<[u8; 32], ClaimRecord>, MemoryError> {
-        use owner_plane_reducer::envelope::parse_op;
-        let mut claims = BTreeMap::new();
-        for raw in plane.held_items().values() {
-            let Ok(op) = parse_op(raw) else { continue };
-            if op.header.operation_type != Mclaim::OP_TYPE {
-                continue;
-            }
-            let body = op.body.clone();
-            let text = |k: &str| body.get(k).and_then(|v| v.as_text().map(|t| t.to_string()));
-            let prov_node = body.get("provenance");
-            let prov_text = |k: &str| {
-                prov_node
-                    .as_ref()
-                    .and_then(|p| p.get(k))
-                    .and_then(|v| v.as_text().map(|t| t.to_string()))
-            };
-            let kind_str = text("kind").unwrap_or_default();
-            let sens_str = text("sensitivity").unwrap_or_default();
-            let kind = parse_vocab("kind", &kind_str, Kind::ALL, Kind::as_str)?;
-            let sensitivity = parse_vocab("sensitivity", &sens_str, Class::ALL, Class::as_str)?;
-            let labels = body
-                .get("labels")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|n| n.as_text().map(|t| t.to_string()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let proposed_by = match op.header.actor_kind {
-                // The envelope carries the PRINCIPAL verbatim; the
-                // gate-bound session is not re-attestable across a
-                // restart (the body's `session` is the writer's context
-                // claim, not attribution), so recovered provenance
-                // collapses `session` to None — documented, and the
-                // live-path exit criterion is unaffected.
-                "agent-session" => ClaimProvenance {
-                    v: 1,
-                    actor: "agent_session".into(),
-                    principal: Some(op.header.actor_id.to_string()),
-                    session: None,
-                },
-                "peer" => ClaimProvenance {
-                    v: 1,
-                    actor: "peer".into(),
-                    principal: Some(op.header.actor_id.to_string()),
-                    session: None,
-                },
-                "human" => ClaimProvenance {
-                    v: 1,
-                    actor: "dashboard".into(),
-                    principal: None,
-                    session: None,
-                },
-                _ => ClaimProvenance {
-                    v: 1,
-                    actor: "unattributed".into(),
-                    principal: None,
-                    session: None,
-                },
-            };
-            claims.insert(
-                op.op_hash(),
-                ClaimRecord {
-                    kind,
-                    statement: text("statement").unwrap_or_default(),
-                    sensitivity,
-                    session: prov_text("session"),
-                    project: prov_text("project"),
-                    model: prov_text("model"),
-                    labels,
-                    created_ms: op.header.created_ms,
-                    proposed_by,
-                },
-            );
-        }
-        Ok(claims)
-    }
-
-    /// Rebuild the judgment history from recovered ops, in the log's
-    /// append order. Provenance is envelope truth in the DURABLE
-    /// identity vocabulary (ruling R2): `human` → `owner` (the O4
-    /// shape the judgment seal mints — a dashboard-vs-ctl surface
-    /// distinction cannot survive restart, so the live path records
-    /// the same collapse), attested/`agent-session` → `session`,
-    /// `peer` → `peer`, anything else (a bare non-human writer, whose
-    /// judgments are D-201-inert but §11.2 "recorded and surfaced")
-    /// → `unattributed`.
-    fn rebuild_judgments(plane: &EphemeralPlane) -> Vec<JudgmentRecord> {
-        use owner_plane_reducer::envelope::parse_op;
-        let mut judgments = Vec::new();
-        for raw in plane.held_items().values() {
-            let Ok(op) = parse_op(raw) else { continue };
-            if op.header.operation_type != Mjudge::OP_TYPE {
-                continue;
-            }
-            let body = op.body.clone();
-            let text = |k: &str| body.get(k).and_then(|v| v.as_text().map(|t| t.to_string()));
-            let bytes32 = |k: &str| body.get(k).and_then(|v| v.bytes_n::<32>());
-            let Some(target) = bytes32("target") else {
-                continue;
-            };
-            let judged_by = match op.header.actor_kind {
-                "human" => ClaimProvenance {
-                    v: 1,
-                    actor: "owner".into(),
-                    principal: None,
-                    session: None,
-                },
-                "agent-session" => ClaimProvenance {
-                    v: 1,
-                    actor: "session".into(),
-                    principal: Some(op.header.actor_id.to_string()),
-                    session: None,
-                },
-                "peer" => ClaimProvenance {
-                    v: 1,
-                    actor: "peer".into(),
-                    principal: Some(op.header.actor_id.to_string()),
-                    session: None,
-                },
-                _ => ClaimProvenance {
-                    v: 1,
-                    actor: "unattributed".into(),
-                    principal: None,
-                    session: None,
-                },
-            };
-            judgments.push(JudgmentRecord {
-                id: op.op_hash(),
-                verdict: text("verdict").unwrap_or_default(),
-                target,
-                replacement: bytes32("replacement"),
-                reason: text("reason"),
-                at_ms: op.header.created_ms,
-                judged_by,
-                policy: body
-                    .get("policy")
-                    .and_then(|p| p.get("id"))
-                    .and_then(|v| v.as_text().map(|t| t.to_string()))
-                    .unwrap_or_default(),
-            });
-        }
-        judgments
-    }
-
-    /// The plane id (hex) — logged at wiring so an operator can tell
-    /// one plane incarnation from the next (especially in ephemeral
-    /// mode, where a restart mints a new plane).
     pub(crate) fn plane_id_hex(&self) -> String {
-        hex32(&self.plane.plane_id)
+        hex32(&self.plane_id)
     }
 
-    /// The tenant-edge write authorization (seam ruling Q4: rings are
-    /// an authorization decision made HERE, from the gate-resolved
-    /// actor kind on top of the pre-dispatch IAM gate — never a field
-    /// of the seam type). Owner surfaces — the dashboard and the
-    /// owner's own local processes — may reach every write verb the
-    /// service exposes; supervised agent sessions, federated peers,
-    /// daemon-internal tasks (`ActorKind::Daemon`, Track PR ruling:
-    /// never owner-surface at any tenant edge), and unattributed
-    /// callers are ring-2 writers: they AUTHOR candidates (`propose`)
-    /// and nothing else. Judgment, pin, and curation verbs stay
-    /// owner-side, and the denial is a named outcome (§C.2
-    /// discipline), never a silent downgrade.
-    fn authorize_write(actor: &ActorBinding, verb: Verb) -> Result<(), MemoryError> {
+    /// Owner surfaces (dashboard + owner's local processes) may propose
+    /// and judge. Supervised agent sessions, peers, daemon tasks, and
+    /// unattributed callers may propose candidates only. Enrolled R1
+    /// foreign agent clients are refused by name.
+    fn authorize_write(actor: &ActorBinding, verb: &'static str) -> Result<(), MemoryError> {
         let owner_surface = matches!(
             actor.kind,
             GateActorKind::Dashboard | GateActorKind::LocalProcess
         );
-        // The agent lane (enrolled R1 agent clients) is deliberately
-        // not admitted at the memory edge in its first cut — not even
-        // propose. Which memory verbs a foreign agent principal may
-        // exercise is an owner ruling that has not been made; the peer
-        // propose admission was its own ruling and the classes are
-        // distinct by construction. Refused by name so the choice is
-        // visible, not a fall-through.
         if matches!(actor.kind, GateActorKind::Agent) {
             return Err(MemoryError::NotPermitted {
-                verb: verb.as_str(),
+                verb,
                 actor: actor.kind.as_str(),
             });
         }
-        if owner_surface || verb == Verb::Propose {
+        if owner_surface || verb == "propose" {
             return Ok(());
         }
         Err(MemoryError::NotPermitted {
-            verb: verb.as_str(),
+            verb,
             actor: actor.kind.as_str(),
         })
     }
 
-    /// Map the gate-resolved actor onto the kernel envelope's closed
-    /// actor vocabulary. O8 constrains `human`/`daemon`/`browser`/
-    /// `service` actor ids to the writer device id (`tenant_op` fills
-    /// it for `None`); `agent-session`/`peer` ids are free-form and
-    /// carry the gate-named IAM principal verbatim. Ops seal
-    /// UNATTESTED in this build: an unattested non-human actor has no
-    /// §11.4 class, so ring-2 judgments would be fold-inert even if
-    /// one got past [`Self::authorize_write`] — attestation (the
-    /// session path to status influence) is a deliberate later
-    /// decision that lands with the judgment surfaces it affects.
-    fn envelope_actor(actor: &ActorBinding) -> (ActorKind, Option<String>) {
-        match actor.kind {
-            // The human at an authenticated dashboard surface.
-            GateActorKind::Dashboard => (ActorKind::Human, None),
-            // The owner's box-local software, internal dispatch that
-            // states no actor, and the daemon's own scheduled tasks:
-            // the daemon device itself. (An unattested daemon actor has
-            // no §11.4 class — D-201 keeps any such judgment fold-inert,
-            // the kernel's own backstop.)
-            GateActorKind::LocalProcess | GateActorKind::Unattributed | GateActorKind::Daemon => {
-                (ActorKind::Daemon, None)
-            }
-            GateActorKind::AgentSession => (
-                ActorKind::AgentSession,
-                actor.principal_id.clone().or_else(|| {
-                    // Principal-less bindings cannot arise from the
-                    // gates (`from_principal` always names one); keep
-                    // the session identity rather than fabricating.
-                    actor.session_id.clone()
-                }),
-            ),
-            GateActorKind::Peer => (ActorKind::Peer, actor.principal_id.clone()),
-            // Unreachable while `authorize_write` refuses the agent
-            // lane by name above. Kept total instead of panicking: the
-            // kernel vocabulary has no agent class yet, so a future
-            // admission ruling maps here deliberately — until then the
-            // free-form id still carries the full agent principal, so
-            // even a bug that reached this arm stays id-honest.
-            GateActorKind::Agent => (ActorKind::Peer, actor.principal_id.clone()),
-        }
-    }
-
-    /// The single choke point every write verb seals through:
-    /// authorize at the tenant edge, map the actor onto the envelope,
-    /// then mint + admit. Future write surfaces (judgments, pins,
-    /// curation) MUST route through here — never `plane.tenant_op`
-    /// directly — so the ring rules cannot be bypassed.
-    fn seal_write(
-        &mut self,
-        actor: &ActorBinding,
-        verb: Verb,
-        op_type: &str,
-        body: owner_plane_core::cbor::Value,
-    ) -> Result<[u8; 32], MemoryError> {
-        Self::authorize_write(actor, verb)?;
-        let (actor_kind, actor_id) = Self::envelope_actor(actor);
-        self.plane.tenant_op(actor_kind, actor_id, op_type, body)
-    }
-
-    /// The judgment-class choke (ruling R1, 2026-07-20) — the ONLY
-    /// path that seals an `m.judge` op, and the ONLY place the HUMAN
-    /// envelope actor is minted. Structure IS the enforcement
-    /// (condition 1): the ring check runs first, so a ring-2 caller
-    /// takes the named `actor-not-permitted` denial and can never
-    /// reach the human seal below (condition 2's test pins it); the
-    /// verb is fixed at `judge.full` here, never caller input. An
-    /// owner-surface invocation — dashboard or the owner's local
-    /// shell — IS the owner-at-the-box posture D-47 names, so the op
-    /// carries O4 human evidence: `kind: "human"`, id = the writer
-    /// device (O8, filled by `tenant_op`), `attested_by` ABSENT.
-    /// Authoring ops keep [`Self::envelope_actor`]'s mapping — the
-    /// narrowness is the point (judgments express authority the edge
-    /// verified; proposals carry diary provenance and need none).
-    /// Even bypassed, the kernel's D-201 keeps a bare-daemon
-    /// judgment fold-inert — belt and suspenders.
-    fn seal_judgment(
-        &mut self,
-        actor: &ActorBinding,
-        body: &Mjudge,
-    ) -> Result<[u8; 32], MemoryError> {
-        Self::authorize_write(actor, Verb::JudgeFull)?;
-        self.plane
-            .tenant_op(ActorKind::Human, None, Mjudge::OP_TYPE, body.to_value())
-    }
-
-    /// P1.8 durability lockstep (§6.2 L1) shared by every sealing
-    /// path: the write ACKs only after its sealed item is flushed; on
-    /// a store failure the in-memory admission is RETRACTED (nothing
-    /// unpersisted is ever exposed) and the named outcome surfaces.
-    fn persist_admitted(&mut self, op_hash: &[u8; 32]) -> Result<(), MemoryError> {
-        if let Some(store) = &mut self.store {
-            let op_bytes = self
-                .plane
-                .held_items()
-                .values()
-                .last()
-                .expect("the op just admitted is held")
-                .clone();
-            if let Err(e) = store.append_sealed_op(&op_bytes) {
-                self.plane.retract_unpersisted(op_hash)?;
-                return Err(MemoryError::InvalidArg(e.to_string()));
-            }
-        }
-        Ok(())
-    }
-
-    /// Author a claim (`propose` — the candidate lane; `assert` is a
-    /// separate verb this build does not expose). The claim enters as
-    /// a `candidate` and only judgments move its derived status.
-    /// `actor` is the gate-resolved binding the dispatch edge carried
-    /// in — attribution never comes from `args`.
+    /// Author a candidate claim. Only judgments move its derived status.
     pub(crate) fn propose(
         &mut self,
         args: ProposeArgs,
@@ -483,41 +253,44 @@ impl MemoryService {
                 "statement must be non-empty".into(),
             ));
         }
-        let kind = parse_vocab("kind", &args.kind, Kind::ALL, Kind::as_str)?;
-        let sensitivity = parse_vocab("sensitivity", &args.sensitivity, Class::ALL, Class::as_str)?;
+        let kind = validate_vocab("kind", &args.kind, KINDS)?;
+        let sensitivity = validate_vocab("sensitivity", &args.sensitivity, SENSITIVITIES)?;
+        Self::authorize_write(actor, "propose")?;
+
         let created_ms = now_ms();
-        // Session CONTEXT is the writer's statement; when unstated it
-        // defaults from the gate-bound session (never from dispatch
-        // parameters or query echoes — those may carry unbound ids).
         let session = args.session.clone().or_else(|| actor.session_id.clone());
         let proposed_by = ClaimProvenance::from_binding(actor);
-        let body = Mclaim {
-            kind,
+        let id = mint_id(
+            b"intendant-memory-claim-v1",
+            &self.plane_id,
+            created_ms,
+            args.statement.as_bytes(),
+        );
+
+        let entry = JournalEntry::Claim {
+            id: hex32(&id),
+            kind: kind.into(),
             statement: args.statement.clone(),
-            sensitivity,
-            observed_at_ms: Some(created_ms),
-            valid_from_ms: None,
-            valid_until_ms: None,
-            expires_at_ms: None,
+            sensitivity: sensitivity.into(),
             session: session.clone(),
             project: args.project.clone(),
             model: args.model.clone(),
-            evidence: vec![],
-            supersedes: None,
-            labels: if args.labels.is_empty() {
-                None
-            } else {
-                Some(args.labels.clone())
-            },
+            labels: args.labels.clone(),
+            created_ms,
+            proposed_by: proposed_by.clone(),
         };
-        let op_hash = self.seal_write(actor, Verb::Propose, Mclaim::OP_TYPE, body.to_value())?;
-        self.persist_admitted(&op_hash)?;
+        if let Some(store) = &mut self.store {
+            store
+                .append(&entry)
+                .map_err(|e| MemoryError::InvalidArg(e.to_string()))?;
+        }
+
         self.claims.insert(
-            op_hash,
+            id,
             ClaimRecord {
-                kind,
+                kind: kind.into(),
                 statement: args.statement,
-                sensitivity,
+                sensitivity: sensitivity.into(),
                 session,
                 project: args.project,
                 model: args.model,
@@ -526,34 +299,31 @@ impl MemoryService {
                 proposed_by,
             },
         );
-        Ok(self.view(&op_hash, &self.claims[&op_hash]))
+        Ok(self.view(&id, &self.claims[&id]))
     }
 
-    /// Bounded lexical search. Candidates are excluded unless opted
-    /// into, and every result carries its derived status (§6.5).
+    /// Bounded lexical search. Candidates are excluded unless opted in.
     pub(crate) fn search(&self, args: &SearchArgs) -> Vec<ClaimView> {
         let limit = args.limit.clamp(1, SEARCH_LIMIT_CEILING);
         let needle = args.query.to_lowercase();
         let mut out = Vec::new();
-        for (op_hash, rec) in &self.claims {
+        for (id, rec) in &self.claims {
             if !needle.is_empty() {
                 let hay = format!(
                     "{} {} {}",
                     rec.statement.to_lowercase(),
                     rec.labels.join(" ").to_lowercase(),
-                    rec.kind.as_str()
+                    rec.kind
                 );
                 if !hay.contains(&needle) {
                     continue;
                 }
             }
-            // Derive the status BEFORE building the view: excluded
-            // candidates never pay for the view's clones.
-            let status = self.claim_status_of(op_hash);
+            let status = self.claim_status_of(id);
             if status == "candidate" && !args.include_candidates {
                 continue;
             }
-            out.push(self.view_with_status(op_hash, rec, status));
+            out.push(self.view_with_status(id, rec, status));
             if out.len() >= limit {
                 break;
             }
@@ -561,14 +331,12 @@ impl MemoryService {
         out
     }
 
-    /// Read one claim by id prefix (≥ 8 hex chars of the op hash).
+    /// Read one claim by id prefix (>= 8 hex chars).
     pub(crate) fn read(&self, id_prefix: &str) -> Result<ClaimView, MemoryError> {
-        let op_hash = self.resolve(id_prefix)?;
-        Ok(self.view(&op_hash, &self.claims[&op_hash]))
+        let id = self.resolve(id_prefix)?;
+        Ok(self.view(&id, &self.claims[&id]))
     }
 
-    /// Resolve a claim id prefix (≥ 8 hex chars) to its op hash —
-    /// shared by read and every judgment target/replacement lookup.
     fn resolve(&self, id_prefix: &str) -> Result<[u8; 32], MemoryError> {
         let p = id_prefix.to_lowercase();
         if p.len() < 8 || !p.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -588,11 +356,7 @@ impl MemoryService {
         }
     }
 
-    /// Judge a claim (owner curation): seal one attributed `m.judge`
-    /// op through the R1 choke and return the target's refreshed view
-    /// — derived status visibly moved iff the fold counted it. The
-    /// polref is stamped from the target space's binding, never
-    /// caller input (§11.3; a mismatch would pend `policy-missing`).
+    /// Judge a claim (owner curation).
     pub(crate) fn judge(
         &mut self,
         args: JudgeArgs,
@@ -608,27 +372,14 @@ impl MemoryService {
             }
         }
         let target = self.resolve(&args.id)?;
-        let policy = self.plane.home_status_policy();
-        let policy_id = policy.id.clone();
-        let body = match args.verdict.as_str() {
+        let replacement = match args.verdict.as_str() {
             v @ ("accept" | "dispute" | "retire") => {
                 if args.replacement.is_some() {
                     return Err(MemoryError::InvalidArg(format!(
                         "replacement only applies to supersede (verdict: {v})"
                     )));
                 }
-                let verdict = match v {
-                    "accept" => BasicVerdict::Accept,
-                    "dispute" => BasicVerdict::Dispute,
-                    _ => BasicVerdict::Retire,
-                };
-                Mjudge::Basic {
-                    verdict,
-                    target,
-                    policy,
-                    reason: args.reason.clone(),
-                    evidence: None,
-                }
+                None
             }
             "supersede" => {
                 let Some(replacement_prefix) = args.replacement.as_deref() else {
@@ -642,55 +393,63 @@ impl MemoryService {
                         "a claim cannot supersede itself".into(),
                     ));
                 }
-                Mjudge::Supersede {
-                    target,
-                    replacement,
-                    policy,
-                    reason: args.reason.clone(),
-                }
+                Some(replacement)
             }
-            // The kernel vocabulary this build deliberately does not
-            // mint: retract (author/agent-lane machinery, surfaced
-            // read-only in v1), raise_class / declassify (fail-closed
-            // classification arms, §C.2). Named rejection, never a
-            // coerced or silently dropped verdict.
             other => {
                 return Err(MemoryError::Vocabulary {
                     what: "verdict",
                     got: other.to_string(),
                     allowed: MINTED_VERDICTS.join(", "),
-                })
+                });
             }
         };
-        let op_hash = self.seal_judgment(actor, &body)?;
-        self.persist_admitted(&op_hash)?;
-        self.judgments.push(JudgmentRecord {
-            id: op_hash,
+
+        Self::authorize_write(actor, "judge.full")?;
+
+        let at_ms = now_ms();
+        let id = mint_id(
+            b"intendant-memory-judge-v1",
+            &self.plane_id,
+            at_ms,
+            args.verdict.as_bytes(),
+        );
+        let judged_by = ClaimProvenance {
+            v: 1,
+            actor: "owner".into(),
+            principal: None,
+            session: None,
+        };
+        let policy = DEFAULT_POLICY.to_string();
+
+        let entry = JournalEntry::Judgment {
+            id: hex32(&id),
             verdict: args.verdict.clone(),
+            target: hex32(&target),
+            replacement: replacement.as_ref().map(hex32),
+            reason: args.reason.clone(),
+            at_ms,
+            judged_by: judged_by.clone(),
+            policy: policy.clone(),
+        };
+        if let Some(store) = &mut self.store {
+            store
+                .append(&entry)
+                .map_err(|e| MemoryError::InvalidArg(e.to_string()))?;
+        }
+
+        self.judgments.push(JudgmentRecord {
+            id,
+            verdict: args.verdict,
             target,
-            replacement: match &body {
-                Mjudge::Supersede { replacement, .. } => Some(*replacement),
-                _ => None,
-            },
+            replacement,
             reason: args.reason,
-            // The sealed op's own HLC millisecond — exactly what a
-            // restart recovers from the header (ruling R2: live and
-            // rebuilt views agree).
-            at_ms: self.plane.last_hlc_ms(),
-            // The durable identity the envelope carries: the owner
-            // (R2 — rebuild maps `human` → `owner` identically).
-            judged_by: ClaimProvenance {
-                v: 1,
-                actor: "owner".into(),
-                principal: None,
-                session: None,
-            },
-            policy: policy_id,
+            at_ms,
+            judged_by,
+            policy,
         });
         Ok(self.view(&target, &self.claims[&target]))
     }
 
-    /// Judgment history for one claim, oldest first (append order).
     fn judgments_for(&self, claim: &[u8; 32]) -> Vec<JudgmentView> {
         self.judgments
             .iter()
@@ -708,29 +467,72 @@ impl MemoryService {
             .collect()
     }
 
-    /// The reducer-derived status a view carries ("pending" until the
-    /// fold speaks) — derived at read time, never stored.
-    fn claim_status_of(&self, op_hash: &[u8; 32]) -> &'static str {
-        self.plane.claim_status(op_hash).unwrap_or("pending")
+    /// Derive claim status from counting (owner) judgments:
+    /// 1. retract / retire -> "retired"
+    /// 2. supersede with accepted replacement -> "superseded" (cycle -> "disputed")
+    /// 3. dispute -> "disputed"
+    /// 4. accept -> "accepted"
+    /// 5. otherwise -> "candidate"
+    fn claim_status_of(&self, target: &[u8; 32]) -> &'static str {
+        self.claim_status_inner(target, &mut Vec::new())
     }
 
-    fn view(&self, op_hash: &[u8; 32], rec: &ClaimRecord) -> ClaimView {
-        let mut view = self.view_with_status(op_hash, rec, self.claim_status_of(op_hash));
-        view.judgments = self.judgments_for(op_hash);
+    fn claim_status_inner(&self, target: &[u8; 32], visiting: &mut Vec<[u8; 32]>) -> &'static str {
+        let counting: Vec<&JudgmentRecord> = self
+            .judgments
+            .iter()
+            .filter(|j| j.target == *target && j.judged_by.actor == "owner")
+            .collect();
+
+        if counting
+            .iter()
+            .any(|j| matches!(j.verdict.as_str(), "retract" | "retire"))
+        {
+            return "retired";
+        }
+        for j in &counting {
+            if j.verdict != "supersede" {
+                continue;
+            }
+            let Some(r) = j.replacement else {
+                continue;
+            };
+            if visiting.contains(&r) || r == *target {
+                return "disputed";
+            }
+            visiting.push(*target);
+            let r_status = self.claim_status_inner(&r, visiting);
+            visiting.pop();
+            if r_status == "accepted" {
+                return "superseded";
+            }
+        }
+        if counting.iter().any(|j| j.verdict == "dispute") {
+            return "disputed";
+        }
+        if counting.iter().any(|j| j.verdict == "accept") {
+            return "accepted";
+        }
+        "candidate"
+    }
+
+    fn view(&self, id: &[u8; 32], rec: &ClaimRecord) -> ClaimView {
+        let mut view = self.view_with_status(id, rec, self.claim_status_of(id));
+        view.judgments = self.judgments_for(id);
         view
     }
 
     fn view_with_status(
         &self,
-        op_hash: &[u8; 32],
+        id: &[u8; 32],
         rec: &ClaimRecord,
         status: &'static str,
     ) -> ClaimView {
         ClaimView {
-            id: hex32(op_hash),
-            kind: rec.kind.as_str().into(),
+            id: hex32(id),
+            kind: rec.kind.clone(),
             statement: rec.statement.clone(),
-            sensitivity: rec.sensitivity.as_str().into(),
+            sensitivity: rec.sensitivity.clone(),
             status: status.into(),
             session: rec.session.clone(),
             project: rec.project.clone(),
@@ -739,49 +541,8 @@ impl MemoryService {
             created_ms: rec.created_ms,
             proposed_by: rec.proposed_by.clone(),
             durability: self.durability_label().into(),
-            // Lean by construction (search results); [`Self::view`]
-            // attaches history for single-claim views.
             judgments: Vec::new(),
         }
-    }
-
-    /// Test seam for the space-denial exit test: a claim aimed at the
-    /// AUDIT space, which the ordinary writer grant does not cover.
-    #[cfg(test)]
-    fn tenant_op_for_test_in_audit_space(&mut self) -> Result<[u8; 32], MemoryError> {
-        let body = Mclaim {
-            kind: Kind::Observation,
-            statement: "wrong space".into(),
-            sensitivity: Class::Private,
-            observed_at_ms: Some(1),
-            valid_from_ms: None,
-            valid_until_ms: None,
-            expires_at_ms: None,
-            session: None,
-            project: None,
-            model: None,
-            evidence: vec![],
-            supersedes: None,
-            labels: None,
-        };
-        self.plane.tenant_op_in_space_for_test(
-            self.plane.audit_space,
-            Mclaim::OP_TYPE,
-            body.to_value(),
-        )
-    }
-
-    /// Test seam: seal an arbitrary Memory-tenant op on the plane as
-    /// the bare daemon actor, BYPASSING the tenant-edge authorization
-    /// (the D-201 inert-judgment and §C.2 named-outcome tests exercise
-    /// kernel semantics directly, without a public verb existing yet).
-    #[cfg(test)]
-    pub(crate) fn tenant_op_for_test(
-        &mut self,
-        op_type: &str,
-        body: cbor::Value,
-    ) -> Result<[u8; 32], MemoryError> {
-        self.plane.tenant_op(ActorKind::Daemon, None, op_type, body)
     }
 }
 
@@ -791,4 +552,207 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owner_actor() -> ActorBinding {
+        ActorBinding {
+            kind: GateActorKind::Dashboard,
+            principal_id: None,
+            session_id: None,
+        }
+    }
+
+    fn session_actor() -> ActorBinding {
+        ActorBinding {
+            kind: GateActorKind::AgentSession,
+            principal_id: Some("session:abc".into()),
+            session_id: Some("abc".into()),
+        }
+    }
+
+    fn agent_actor() -> ActorBinding {
+        ActorBinding {
+            kind: GateActorKind::Agent,
+            principal_id: Some("agent:xyz".into()),
+            session_id: None,
+        }
+    }
+
+    fn propose_args(statement: &str) -> ProposeArgs {
+        ProposeArgs {
+            kind: "observation".into(),
+            statement: statement.into(),
+            sensitivity: "private".into(),
+            session: None,
+            project: Some("proj".into()),
+            model: None,
+            labels: vec!["tag1".into()],
+        }
+    }
+
+    #[test]
+    fn propose_judge_status_and_rings() {
+        let mut svc = MemoryService::new().unwrap();
+        assert_eq!(svc.durability_label(), "ephemeral");
+
+        // Enrolled foreign agent is refused even for propose.
+        assert!(matches!(
+            svc.propose(propose_args("blocked"), &agent_actor()),
+            Err(MemoryError::NotPermitted {
+                verb: "propose",
+                ..
+            })
+        ));
+
+        // Agent session can propose, enters as candidate.
+        let c1 = svc
+            .propose(propose_args("first fact"), &session_actor())
+            .unwrap();
+        assert_eq!(c1.status, "candidate");
+        assert_eq!(c1.proposed_by.actor, "agent_session");
+        assert_eq!(c1.session.as_deref(), Some("abc"));
+
+        // Hidden from default search until accepted or opted in.
+        assert!(svc.search(&SearchArgs::default()).is_empty());
+        assert_eq!(
+            svc.search(&SearchArgs {
+                include_candidates: true,
+                ..Default::default()
+            })
+            .len(),
+            1
+        );
+
+        // Ring-2 cannot judge.
+        assert!(matches!(
+            svc.judge(
+                JudgeArgs {
+                    verdict: "accept".into(),
+                    id: c1.id[..8].into(),
+                    reason: None,
+                    replacement: None,
+                },
+                &session_actor()
+            ),
+            Err(MemoryError::NotPermitted {
+                verb: "judge.full",
+                ..
+            })
+        ));
+
+        // Owner accepts -> visible in default search.
+        let c1_acc = svc
+            .judge(
+                JudgeArgs {
+                    verdict: "accept".into(),
+                    id: c1.id[..8].into(),
+                    reason: Some("verified".into()),
+                    replacement: None,
+                },
+                &owner_actor(),
+            )
+            .unwrap();
+        assert_eq!(c1_acc.status, "accepted");
+        assert_eq!(c1_acc.judgments.len(), 1);
+        assert_eq!(svc.search(&SearchArgs::default()).len(), 1);
+
+        // Supersede only takes effect once replacement is accepted.
+        let c2 = svc
+            .propose(propose_args("newer fact"), &owner_actor())
+            .unwrap();
+        let c1_after = svc
+            .judge(
+                JudgeArgs {
+                    verdict: "supersede".into(),
+                    id: c1.id[..8].into(),
+                    reason: None,
+                    replacement: Some(c2.id[..8].into()),
+                },
+                &owner_actor(),
+            )
+            .unwrap();
+        assert_eq!(c1_after.status, "accepted");
+
+        svc.judge(
+            JudgeArgs {
+                verdict: "accept".into(),
+                id: c2.id[..8].into(),
+                reason: None,
+                replacement: None,
+            },
+            &owner_actor(),
+        )
+        .unwrap();
+        assert_eq!(svc.read(&c1.id[..8]).unwrap().status, "superseded");
+
+        // Retire beats supersede.
+        let c1_ret = svc
+            .judge(
+                JudgeArgs {
+                    verdict: "retire".into(),
+                    id: c1.id[..8].into(),
+                    reason: None,
+                    replacement: None,
+                },
+                &owner_actor(),
+            )
+            .unwrap();
+        assert_eq!(c1_ret.status, "retired");
+    }
+
+    #[test]
+    fn durable_roundtrip_lock_and_torn_tail_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let claim_id;
+        let plane_id;
+        {
+            let mut svc = MemoryService::new_durable(dir.path()).unwrap();
+            assert_eq!(svc.durability_label(), "durable");
+            plane_id = svc.plane_id_hex();
+
+            // Second concurrent opener gets LockDenied.
+            assert!(matches!(
+                MemoryService::new_durable(dir.path()),
+                Err(StoreError::LockDenied)
+            ));
+
+            let c = svc
+                .propose(propose_args("persisted claim"), &owner_actor())
+                .unwrap();
+            claim_id = c.id.clone();
+            svc.judge(
+                JudgeArgs {
+                    verdict: "accept".into(),
+                    id: c.id[..12].into(),
+                    reason: Some("solid".into()),
+                    replacement: None,
+                },
+                &owner_actor(),
+            )
+            .unwrap();
+        }
+
+        // Simulate a torn trailing write (unterminated partial JSON).
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(dir.path().join("claims.jsonl"))
+                .unwrap();
+            f.write_all(b"{\"op\":\"claim\",\"id\":\"partial").unwrap();
+        }
+
+        // Reopen recovers valid entries and truncates the torn tail.
+        let svc = MemoryService::new_durable(dir.path()).unwrap();
+        assert_eq!(svc.plane_id_hex(), plane_id);
+        let view = svc.read(&claim_id[..12]).unwrap();
+        assert_eq!(view.statement, "persisted claim");
+        assert_eq!(view.status, "accepted");
+        assert_eq!(view.judgments.len(), 1);
+        assert_eq!(view.judgments[0].reason.as_deref(), Some("solid"));
+    }
 }

@@ -21,7 +21,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc};
 use tokio_tungstenite::tungstenite::Message;
 
-mod static_assets;
+pub(crate) mod static_assets;
 pub(crate) use static_assets::*;
 
 mod http;

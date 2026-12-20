@@ -1956,56 +1956,6 @@ impl SessionLog {
         });
     }
 
-    /// Log the JSON extracted from a model response.
-    pub fn json_extracted(&mut self, json: &str) {
-        // Parse once; both the function names and the done flag derive
-        // from the same DOM.
-        let parsed = serde_json::from_str::<serde_json::Value>(json).ok();
-        let functions: Vec<String> = parsed
-            .as_ref()
-            .and_then(|v| v.get("commands")?.as_array())
-            .map(|commands| {
-                commands
-                    .iter()
-                    .filter_map(|cmd| {
-                        cmd.get("function")
-                            .and_then(|f| f.as_str())
-                            .map(String::from)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let done = parsed
-            .as_ref()
-            .and_then(|v| v.get("done")?.as_bool())
-            .unwrap_or(false);
-
-        self.emit(LogEvent {
-            ts: Self::ts(),
-            ts_ms: Self::ts_ms(),
-            turn: Some(self.current_turn),
-            event: "json_extracted".to_string(),
-            level: Some("debug".to_string()),
-            message: Some(if functions.is_empty() {
-                if done {
-                    "done signal".to_string()
-                } else {
-                    "no commands".to_string()
-                }
-            } else {
-                functions.join(", ")
-            }),
-            data: Some(serde_json::json!({
-                "functions": functions,
-                "done": done,
-                "json_length": json.len(),
-            })),
-            file: None,
-            file2: None,
-        });
-    }
-
     /// Write the session summary (call at end of session).
     /// Also updates session_meta.json with completion status.
     pub fn write_summary(&mut self, task: &str, outcome: &str, total_turns: usize) {

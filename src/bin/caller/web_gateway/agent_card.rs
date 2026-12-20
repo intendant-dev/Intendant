@@ -223,7 +223,7 @@ pub fn build_local_agent_card(
     crate::peer::AgentCard::local_intendant(
         crate::access::resolve_host_label(),
         env!("CARGO_PKG_VERSION").to_string(),
-        Some(env!("INTENDANT_GIT_SHA").to_string()),
+        Some(intendant_build_info::git_sha().to_string()),
         transports,
         vec![Capability::ComputerUse, Capability::Display],
         auth,

@@ -39,8 +39,6 @@ pub(crate) struct OpenAIResponsesRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning: Option<ReasoningConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    text: Option<TextConfig>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<serde_json::Value>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     stream: bool,
@@ -71,16 +69,6 @@ pub(crate) struct ReasoningConfig {
     pub(crate) effort: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) summary: Option<String>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct TextConfig {
-    format: TextFormat,
-}
-
-#[derive(Serialize)]
-pub(crate) struct TextFormat {
-    r#type: String,
 }
 
 /// Build a Responses API message input item.
@@ -267,7 +255,6 @@ pub struct OpenAIProvider {
     model: String,
     context_window: u64,
     max_output_tokens: u64,
-    structured_output: bool,
     reasoning: Option<ReasoningConfig>,
     use_tools: bool,
     custom_tools: Option<Vec<ToolDefinition>>,
@@ -288,9 +275,7 @@ impl OpenAIProvider {
         context_window: u64,
         max_output_tokens: u64,
     ) -> Self {
-        let structured_output = resolve_structured_output(&model);
         let reasoning = resolve_reasoning(&model);
-        let use_tools = resolve_use_tools();
 
         Self {
             client: api_client(),
@@ -298,9 +283,8 @@ impl OpenAIProvider {
             model,
             context_window,
             max_output_tokens,
-            structured_output,
             reasoning,
-            use_tools,
+            use_tools: true,
             custom_tools: None,
             cu_enabled: false,
             cu_display: None,
@@ -322,7 +306,6 @@ impl OpenAIProvider {
             model,
             context_window,
             max_output_tokens,
-            structured_output: false,
             reasoning: None,
             use_tools: false,
             custom_tools: None,
@@ -346,7 +329,6 @@ impl OpenAIProvider {
             model,
             context_window,
             max_output_tokens,
-            structured_output: false,
             reasoning: None,
             use_tools: true,
             custom_tools: Some(tools),
@@ -466,7 +448,7 @@ impl ChatProvider for OpenAIProvider {
         messages: &[Message],
         stream: bool,
     ) -> Result<PreparedRequest, CallerError> {
-        let (instructions, mut input, text, tools) = build_openai_request_parts(messages, self);
+        let (instructions, mut input, tools) = build_openai_request_parts(messages, self);
         let chatgpt = self.is_chatgpt_transport();
         if chatgpt {
             // ChatGPT requests are explicitly `store:false`; provider-issued
@@ -488,7 +470,6 @@ impl ChatProvider for OpenAIProvider {
             // ceiling; sending the metered API cap changes model behavior.
             max_output_tokens: (!chatgpt).then_some(self.max_output_tokens),
             reasoning: self.reasoning.clone(),
-            text,
             tools,
             // The ChatGPT Codex Responses service is an SSE transport.
             stream: stream || chatgpt,
@@ -696,10 +677,6 @@ impl ChatProvider for OpenAIProvider {
 
     fn reasoning_effort(&self) -> Option<String> {
         self.reasoning.as_ref().map(|r| r.effort.clone())
-    }
-
-    fn use_tools(&self) -> bool {
-        self.use_tools
     }
 
     fn cu_enabled(&self) -> bool {
@@ -1009,7 +986,6 @@ pub(crate) fn build_openai_request_parts(
 ) -> (
     Option<String>,
     Vec<serde_json::Value>,
-    Option<TextConfig>,
     Option<Vec<serde_json::Value>>,
 ) {
     let instructions = messages
@@ -1017,7 +993,7 @@ pub(crate) fn build_openai_request_parts(
         .find(|m| m.role == "system")
         .map(|m| m.content.clone());
 
-    let mut input: Vec<serde_json::Value> = messages
+    let input: Vec<serde_json::Value> = messages
         .iter()
         .filter(|m| m.role != "system")
         .flat_map(|m| {
@@ -1108,27 +1084,6 @@ pub(crate) fn build_openai_request_parts(
         })
         .collect();
 
-    let use_structured = provider.structured_output && !provider.use_tools;
-    if use_structured {
-        input.insert(
-            0,
-            openai_message_item(
-                "developer",
-                "Always respond with valid JSON matching the command schema.",
-            ),
-        );
-    }
-
-    let text = if use_structured {
-        Some(TextConfig {
-            format: TextFormat {
-                r#type: "json_object".to_string(),
-            },
-        })
-    } else {
-        None
-    };
-
     let mut tools_vec: Vec<serde_json::Value> = Vec::new();
     if provider.use_tools {
         let defs = provider.tools();
@@ -1145,5 +1100,5 @@ pub(crate) fn build_openai_request_parts(
         Some(tools_vec)
     };
 
-    (instructions, input, text, tools)
+    (instructions, input, tools)
 }

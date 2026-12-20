@@ -1031,18 +1031,14 @@ pub(crate) async fn run_with_presence(
                                         // "send a message to resume" (that
                                         // invites the re-flag).
                                         cumulative_stats.rounds += 1;
-                                        let entry = crate::safeguards_recast::RecastRef {
-                                            session_id: session_log_id(&session_log)
-                                                .unwrap_or_default(),
-                                            source: agent.name().to_string(),
-                                            reason: reason.clone(),
-                                            disposition:
-                                                crate::safeguards_recast::RecastDisposition::ConversationClosed,
-                                        };
-                                        let line =
-                                            crate::safeguards_recast::safeguards_flag_line_conversation_closed(
-                                                &reason,
-                                            );
+                                        let sid = session_log_id(&session_log).unwrap_or_default();
+                                        let line = notify_safeguards_flag(
+                                            &bus,
+                                            &sid,
+                                            agent.name(),
+                                            &reason,
+                                            true,
+                                        );
                                         slog(&session_log, |l| l.error(&line));
                                         bus.send(AppEvent::RoundComplete {
                                             session_id: session_log_id(&session_log),
@@ -1056,11 +1052,6 @@ pub(crate) async fn run_with_presence(
                                             level: Some(types::LogLevel::Error),
                                             turn: None,
                                         });
-                                        crate::safeguards_recast::report_safeguards_flag(
-                                            &bus,
-                                            crate::agenda::published_agenda_handle().as_deref(),
-                                            &entry,
-                                        );
                                         persistent_agent = None;
                                         persistent_thread = None;
                                         persistent_event_rx = None;
@@ -1182,19 +1173,15 @@ pub(crate) async fn run_with_presence(
                                                 // Never a retry, never a
                                                 // model switch.
                                                 cumulative_stats.rounds += 1;
-                                                let entry =
-                                                    crate::safeguards_recast::RecastRef {
-                                                        session_id: session_log_id(&session_log)
-                                                            .unwrap_or_default(),
-                                                        source: agent.name().to_string(),
-                                                        reason: reason.clone(),
-                                                        disposition:
-                                                            crate::safeguards_recast::RecastDisposition::ConversationClosed,
-                                                    };
-                                                let line =
-                                                    crate::safeguards_recast::safeguards_flag_line_conversation_closed(
-                                                        &reason,
-                                                    );
+                                                let sid = session_log_id(&session_log)
+                                                    .unwrap_or_default();
+                                                let line = notify_safeguards_flag(
+                                                    &bus,
+                                                    &sid,
+                                                    agent.name(),
+                                                    &reason,
+                                                    true,
+                                                );
                                                 slog(&session_log, |l| l.error(&line));
                                                 bus.send(AppEvent::RoundComplete {
                                                     session_id: session_log_id(&session_log),
@@ -1208,12 +1195,6 @@ pub(crate) async fn run_with_presence(
                                                     level: Some(types::LogLevel::Error),
                                                     turn: None,
                                                 });
-                                                crate::safeguards_recast::report_safeguards_flag(
-                                                    &bus,
-                                                    crate::agenda::published_agenda_handle()
-                                                        .as_deref(),
-                                                    &entry,
-                                                );
                                                 persistent_agent = None;
                                                 persistent_thread = None;
                                                 persistent_event_rx = None;
@@ -2452,18 +2433,14 @@ pub(crate) async fn run_with_presence(
                                     // is the recast lane. No model
                                     // fallback, no automatic re-fire.
                                     cumulative_stats.rounds = round;
-                                    let entry = crate::safeguards_recast::RecastRef {
-                                        session_id: session_log_id(&session_log)
-                                            .unwrap_or_default(),
-                                        source: agent.name().to_string(),
-                                        reason: reason.clone(),
-                                        disposition:
-                                            crate::safeguards_recast::RecastDisposition::ConversationClosed,
-                                    };
-                                    let line =
-                                        crate::safeguards_recast::safeguards_flag_line_conversation_closed(
-                                            &reason,
-                                        );
+                                    let sid = session_log_id(&session_log).unwrap_or_default();
+                                    let line = notify_safeguards_flag(
+                                        &bus,
+                                        &sid,
+                                        agent.name(),
+                                        &reason,
+                                        true,
+                                    );
                                     slog(&session_log, |l| l.error(&line));
                                     bus.send(AppEvent::RoundComplete {
                                         session_id: session_log_id(&session_log),
@@ -2477,11 +2454,6 @@ pub(crate) async fn run_with_presence(
                                         level: Some(types::LogLevel::Error),
                                         turn: None,
                                     });
-                                    crate::safeguards_recast::report_safeguards_flag(
-                                        &bus,
-                                        crate::agenda::published_agenda_handle().as_deref(),
-                                        &entry,
-                                    );
                                     persistent_agent = None;
                                     persistent_thread = None;
                                     persistent_event_rx = None;
@@ -3878,17 +3850,9 @@ pub(crate) async fn run_with_presence(
                         // FRESH one — the recast lane. No model
                         // fallback, no automatic re-fire.
                         cumulative_stats.rounds += 1;
-                        let entry = crate::safeguards_recast::RecastRef {
-                            session_id: session_log_id(&session_log).unwrap_or_default(),
-                            source: backend.to_string(),
-                            reason: reason.clone(),
-                            disposition:
-                                crate::safeguards_recast::RecastDisposition::ConversationClosed,
-                        };
-                        let line =
-                            crate::safeguards_recast::safeguards_flag_line_conversation_closed(
-                                &reason,
-                            );
+                        let sid = session_log_id(&session_log).unwrap_or_default();
+                        let source = backend.to_string();
+                        let line = notify_safeguards_flag(&bus, &sid, &source, &reason, true);
                         slog(&session_log, |l| l.error(&line));
                         let follow_up_session = session_log_id(&session_log);
                         emit_follow_up_status(
@@ -3897,7 +3861,7 @@ pub(crate) async fn run_with_presence(
                             &active_followup.follow_up_id,
                             Some(&merged_text),
                             "failed",
-                            Some(crate::safeguards_recast::SAFEGUARDS_UNDELIVERED_DETAIL),
+                            Some(SAFEGUARDS_UNDELIVERED_DETAIL),
                         );
                         cancel_pending_runtime_steers_for_session(
                             &bus,
@@ -3905,7 +3869,7 @@ pub(crate) async fn run_with_presence(
                             None,
                             None,
                             None,
-                            crate::safeguards_recast::SAFEGUARDS_UNDELIVERED_DETAIL,
+                            SAFEGUARDS_UNDELIVERED_DETAIL,
                         );
                         bus.send(AppEvent::RoundComplete {
                             session_id: session_log_id(&session_log),
@@ -3919,11 +3883,6 @@ pub(crate) async fn run_with_presence(
                             level: Some(types::LogLevel::Error),
                             turn: None,
                         });
-                        crate::safeguards_recast::report_safeguards_flag(
-                            &bus,
-                            crate::agenda::published_agenda_handle().as_deref(),
-                            &entry,
-                        );
                         persistent_agent = None;
                         persistent_thread = None;
                         persistent_event_rx = None;
@@ -4232,11 +4191,7 @@ pub(crate) async fn run_with_presence(
                 });
 
                 let role = sub_agent::SubAgentRole::Custom("direct".to_string());
-                let system_prompt = if task_provider.use_tools() {
-                    prompts::resolve_system_prompt_for_tools(&role, Some(&proj.root))?
-                } else {
-                    prompts::resolve_system_prompt(&role, Some(&proj.root))?
-                };
+                let system_prompt = prompts::resolve_system_prompt(&role, Some(&proj.root))?;
 
                 let mut conv = Conversation::new(system_prompt, task_provider.context_window());
                 setup_fresh_conversation_no_task(&mut conv, &proj);
@@ -4479,9 +4434,6 @@ pub(crate) async fn run_direct_mode(
     });
     let system_prompt = match system_prompt_override {
         Some(prompt) => prompt,
-        None if provider.use_tools() => {
-            prompts::resolve_system_prompt_for_tools(&role, Some(&project.root))?
-        }
         None => prompts::resolve_system_prompt(&role, Some(&project.root))?,
     };
     // Sub-agent children get an unconditional identity section. The role

@@ -20,7 +20,6 @@ pub(crate) async fn reader_task(
     latest_token_usage: Arc<Mutex<Option<serde_json::Value>>>,
     context_pressure_floor: Arc<Mutex<Option<CodexContextPressureFloor>>>,
     model: Option<String>,
-    protocol_watch: Option<crate::external_agent::protocol_watch::ProtocolWatchHandle>,
     writer: SharedCodexWriter,
 ) {
     let reader = BufReader::new(stdout);
@@ -37,9 +36,6 @@ pub(crate) async fn reader_task(
             Ok(None) => {
                 // EOF — clear any active turn so a later interrupt_turn
                 // doesn't fire against a dead process.
-                if let Some(watch) = protocol_watch.as_ref() {
-                    watch.flush_async().await;
-                }
                 active_turn_id.lock().await.take();
                 active_turns.lock().await.clear();
                 // A dead process never settles its turn — retire the
@@ -57,9 +53,6 @@ pub(crate) async fn reader_task(
                 return;
             }
             Err(e) => {
-                if let Some(watch) = protocol_watch.as_ref() {
-                    watch.flush_async().await;
-                }
                 active_turn_id.lock().await.take();
                 active_turns.lock().await.clear();
                 if let Some(activity) = notification_state.activity.observe(
@@ -86,33 +79,10 @@ pub(crate) async fn reader_task(
         let raw: serde_json::Value = match serde_json::from_str(line) {
             Ok(value) => value,
             Err(e) => {
-                if let Some(watch) = protocol_watch.as_ref() {
-                    if let Some(message) = watch.observe(
-                        crate::external_agent::protocol_watch::ProtocolFinding::malformed(),
-                    ) {
-                        let _ = event_tx.send(AgentEvent::Log {
-                            level: "warn".to_string(),
-                            message,
-                        });
-                    }
-                }
                 eprintln!("[codex] failed to parse JSON-RPC message: {e}");
                 continue;
             }
         };
-        if let Some(watch) = protocol_watch.as_ref() {
-            for message in
-                watch.observe_all(crate::external_agent::protocol_watch::codex_findings(&raw))
-            {
-                let _ = event_tx.send(AgentEvent::Log {
-                    level: "warn".to_string(),
-                    message,
-                });
-            }
-        }
-        // Second pass of the settled two-pass protocol-watch design: extract
-        // the five envelope fields directly instead of round-tripping the
-        // whole parsed tree through serde again (O(fields), not O(tree)).
         let msg = match decode_jsonrpc_message(raw) {
             Some(message) => message,
             None => {
@@ -439,7 +409,6 @@ pub(crate) async fn reader_task(
             &mut notification_state,
             thread_id.as_deref(),
             turn_id.as_deref(),
-            protocol_watch.as_ref(),
         );
     }
 }
@@ -2463,7 +2432,7 @@ pub(crate) fn translate_notification_with_state(
     event_tx: &mpsc::UnboundedSender<AgentEvent>,
     state: &mut CodexNotificationState,
 ) {
-    translate_notification_with_scope(method, params, event_tx, state, None, None, None);
+    translate_notification_with_scope(method, params, event_tx, state, None, None);
 }
 
 pub(crate) fn codex_item_event_id<'a>(
@@ -2491,7 +2460,6 @@ pub(crate) fn translate_notification_with_scope(
     state: &mut CodexNotificationState,
     thread_id: Option<&str>,
     turn_id: Option<&str>,
-    protocol_watch: Option<&crate::external_agent::protocol_watch::ProtocolWatchHandle>,
 ) {
     match method {
         "error" => {
@@ -2681,25 +2649,7 @@ pub(crate) fn translate_notification_with_scope(
                         send_scoped_agent_event(event_tx, thread_id, turn_id, event);
                     }
                 }
-                other => {
-                    if let Some(watch) = protocol_watch {
-                        if let Some(message) = watch.observe(
-                            crate::external_agent::protocol_watch::codex_unhandled_item_type_finding(
-                                other,
-                            ),
-                        ) {
-                            send_scoped_agent_event(
-                                event_tx,
-                                thread_id,
-                                turn_id,
-                                AgentEvent::Log {
-                                    level: "warn".to_string(),
-                                    message,
-                                },
-                            );
-                        }
-                    }
-                }
+                _ => {}
             }
         }
 
@@ -3261,30 +3211,7 @@ pub(crate) fn translate_notification_with_scope(
         // notification instead of logging it as unknown.
         "skills/changed" => {}
 
-        other => {
-            // Methods that reach here were dropped without a translation.
-            // `codex_findings` only flags tokens missing from the pinned
-            // vocabulary, so a pinned-but-unhandled method (the class the
-            // 0.145 unified-exec begins fell into) needs its own finding to
-            // become visible drift instead of a silent Activity gap.
-            if let Some(watch) = protocol_watch {
-                if let Some(message) = watch.observe(
-                    crate::external_agent::protocol_watch::codex_unhandled_notification_finding(
-                        other,
-                    ),
-                ) {
-                    send_scoped_agent_event(
-                        event_tx,
-                        thread_id,
-                        turn_id,
-                        AgentEvent::Log {
-                            level: "warn".to_string(),
-                            message,
-                        },
-                    );
-                }
-            }
-        }
+        _ => {}
     }
 }
 

@@ -123,19 +123,12 @@ pub(crate) struct VoiceBroker {
     wiring: std::sync::Mutex<Option<Arc<VoiceBrokerWiring>>>,
     active: tokio::sync::Mutex<Option<ActiveCall>>,
     status: std::sync::Mutex<VoiceStatus>,
-    watch: Option<crate::external_agent::protocol_watch::ProtocolWatchHandle>,
     identity_announced: std::sync::atomic::AtomicBool,
     voice_log_seq: AtomicU64,
 }
 
 impl VoiceBroker {
     pub(crate) fn new(settings: VoiceBrokerSettings, bus: EventBus) -> Arc<Self> {
-        let watch = crate::external_agent::protocol_watch::ProtocolWatchHandle::new_in(
-            settings.state_root.clone(),
-            crate::external_agent::AgentBackend::Codex,
-            "voice",
-            &settings.app_server_command,
-        );
         let record = VoiceThreadRecord::load(&settings.state_root);
         let status = VoiceStatus {
             available: settings.provider_selected,
@@ -157,7 +150,6 @@ impl VoiceBroker {
             wiring: std::sync::Mutex::new(None),
             active: tokio::sync::Mutex::new(None),
             status: std::sync::Mutex::new(status),
-            watch,
             identity_announced: std::sync::atomic::AtomicBool::new(false),
             voice_log_seq: AtomicU64::new(1),
         })
@@ -367,7 +359,6 @@ impl VoiceBroker {
                 &self.settings.app_server_command,
                 self.settings.codex_home.as_deref(),
                 &store::neutral_cwd_path(&self.settings.state_root),
-                self.watch.clone(),
             )
             .await
             {
@@ -421,7 +412,6 @@ impl VoiceBroker {
             &self.settings.app_server_command,
             self.settings.codex_home.as_deref(),
             &store::neutral_cwd_path(&self.settings.state_root),
-            self.watch.clone(),
         )
         .await
         {
@@ -434,17 +424,10 @@ impl VoiceBroker {
                 return;
             }
         };
-        match server.initialize_and_gate().await {
-            Ok(version) => {
-                if let Some(watch) = self.watch.as_ref() {
-                    watch.mark_observed(version);
-                }
-            }
-            Err(e) => {
-                send_voice_error(&deps.reply_tx, &e);
-                server.shutdown().await;
-                return;
-            }
+        if let Err(e) = server.initialize_and_gate().await {
+            send_voice_error(&deps.reply_tx, &e);
+            server.shutdown().await;
+            return;
         }
         // Pre-call allowance pull (D3: visible before connect).
         self.pull_and_ingest_rate_limits(&server.client).await;

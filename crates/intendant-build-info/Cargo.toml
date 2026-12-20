@@ -1,0 +1,6 @@
+[package]
+name = "intendant-build-info"
+version = "0.2.0-alpha.7"
+edition = "2021"
+license = "MIT"
+description = "Compile-time git/build provenance isolated from the main crate graph so commits never invalidate downstream compilation units."

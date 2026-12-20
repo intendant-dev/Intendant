@@ -171,31 +171,6 @@ pub struct LiveAudioSession {
 }
 
 impl LiveAudioSession {
-    /// Send raw PCM16 audio to the model.
-    #[allow(dead_code)]
-    pub async fn send_audio(&self, pcm16: &[u8]) -> Result<(), CallerError> {
-        let b64 = BASE64.encode(pcm16);
-        let msg = match self.provider {
-            LiveAudioProvider::Gemini => serde_json::json!({
-                "realtime_input": {
-                    "media_chunks": [{
-                        "mime_type": format!("audio/pcm;rate={}", self.sample_rate),
-                        "data": b64
-                    }]
-                }
-            }),
-            LiveAudioProvider::OpenAI => serde_json::json!({
-                "type": "input_audio_buffer.append",
-                "audio": b64
-            }),
-        };
-        let mut sink = self.ws_write.lock().await;
-        sink.send(WsMessage::Text(msg.to_string().into()))
-            .await
-            .map_err(|e| CallerError::Agent(format!("WebSocket send error: {}", e)))?;
-        Ok(())
-    }
-
     /// Send a text message to the model.
     pub async fn send_text(&self, text: &str) -> Result<(), CallerError> {
         let msg = match self.provider {
@@ -626,70 +601,11 @@ impl AudioStreamBridge {
 // - **Capture**: reads from PulseAudio monitor (app audio) and sends to the live model
 // - **Playback**: receives model audio output and writes to PulseAudio sink (app mic input)
 // ---------------------------------------------------------------------------
-// Vortex wire protocol (must match VortexAudioDaemon)
-// ---------------------------------------------------------------------------
-
-#[allow(dead_code)]
-const VORTEX_MSG_CONFIGURE: u32 = 0x01;
-#[allow(dead_code)]
-const VORTEX_MSG_PCM_OUTPUT: u32 = 0x02;
-#[allow(dead_code)]
-const VORTEX_MSG_PCM_INPUT: u32 = 0x03;
-#[allow(dead_code)]
-const VORTEX_MSG_START: u32 = 0x04;
-#[allow(dead_code)]
-const VORTEX_MSG_STOP: u32 = 0x05;
-
-/// Read one Vortex wire protocol message: [u32 LE type][u32 LE len][payload].
-#[allow(dead_code)]
-async fn vortex_read_msg(
-    reader: &mut (impl AsyncReadExt + Unpin),
-) -> Result<(u32, Vec<u8>), CallerError> {
-    let mut hdr = [0u8; 8];
-    reader
-        .read_exact(&mut hdr)
-        .await
-        .map_err(|e| CallerError::Agent(format!("vortex: read header: {}", e)))?;
-    let msg_type = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
-    let payload_len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
-    let mut payload = vec![0u8; payload_len];
-    if payload_len > 0 {
-        reader
-            .read_exact(&mut payload)
-            .await
-            .map_err(|e| CallerError::Agent(format!("vortex: read payload: {}", e)))?;
-    }
-    Ok((msg_type, payload))
-}
-
-/// Write one Vortex wire protocol message.
-#[allow(dead_code)]
-async fn vortex_write_msg(
-    writer: &mut (impl AsyncWriteExt + Unpin),
-    msg_type: u32,
-    payload: &[u8],
-) -> Result<(), CallerError> {
-    // Write header + payload as a single buffer to avoid partial messages.
-    // The daemon's readExactly busy-waits on EAGAIN, so split writes can
-    // cause it to spin between header and payload arrival.
-    let mut msg = Vec::with_capacity(8 + payload.len());
-    msg.extend_from_slice(&msg_type.to_le_bytes());
-    msg.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    msg.extend_from_slice(payload);
-    writer
-        .write_all(&msg)
-        .await
-        .map_err(|e| CallerError::Agent(format!("vortex: write msg: {}", e)))?;
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
 // Format conversion: Vortex (Float32 stereo 48kHz) ↔ Model (PCM16 mono 24kHz)
 // ---------------------------------------------------------------------------
 
-/// Core of [`vortex_capture_convert`]: downmix + decimate f32 stereo 48kHz
-/// samples directly to PCM16 mono 24kHz bytes, appended to `out`. Operating
-/// on f32 samples (not a little-endian byte image of them) lets the shm
+/// Downmix + decimate Vortex f32 stereo 48kHz samples directly to PCM16 mono
+/// 24kHz bytes, appended to `out`. Operating on f32 samples lets the shm
 /// capture path convert straight from ring reads with no intermediate byte
 /// buffer, into a reusable output buffer.
 fn downmix_decimate_f32_to_pcm16(f32_stereo_48k: &[f32], out: &mut Vec<u8>) {
@@ -708,24 +624,10 @@ fn downmix_decimate_f32_to_pcm16(f32_stereo_48k: &[f32], out: &mut Vec<u8>) {
     }
 }
 
-/// Convert Vortex daemon PCM_OUTPUT (Float32 stereo 48kHz, little-endian
-/// bytes) to model input (PCM16 mono 24kHz). 8:1 size reduction. Byte-image
-/// front-end over [`downmix_decimate_f32_to_pcm16`] for the daemon-socket
-/// path, which receives the ring contents as wire bytes.
-fn vortex_capture_convert(f32_stereo_48k: &[u8]) -> Vec<u8> {
-    let mut floats = Vec::with_capacity(f32_stereo_48k.len() / 4);
-    for chunk in f32_stereo_48k.chunks_exact(4) {
-        floats.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-    }
-    let mut out = Vec::new();
-    downmix_decimate_f32_to_pcm16(&floats, &mut out);
-    out
-}
-
-/// Core of [`vortex_playback_convert`]: expand model output (PCM16 mono
-/// 24kHz) to Vortex f32 stereo 48kHz samples appended to `out` (duplicate
-/// 2:1 upsample, L=R). The shm playback path writes these f32 samples
-/// straight into the input ring without round-tripping a byte image.
+/// Expand model output (PCM16 mono 24kHz) to Vortex f32 stereo 48kHz samples
+/// appended to `out` (duplicate 2:1 upsample, L=R). The shm playback path
+/// writes these f32 samples straight into the input ring without round-tripping
+/// a byte image.
 fn pcm16_to_f32_stereo_upsampled(pcm16_mono_24k: &[u8], out: &mut Vec<f32>) {
     let num_samples = pcm16_mono_24k.len() / 2;
     // Each mono sample → 2 stereo frames (upsample) × 2 channels
@@ -740,20 +642,6 @@ fn pcm16_to_f32_stereo_upsampled(pcm16_mono_24k: &[u8], out: &mut Vec<f32>) {
             out.push(f); // right
         }
     }
-}
-
-/// Convert model output (PCM16 mono 24kHz) to Vortex daemon PCM_INPUT
-/// (Float32 stereo 48kHz, little-endian bytes). 8:1 size expansion.
-/// Byte-image front-end over [`pcm16_to_f32_stereo_upsampled`] for the
-/// daemon-socket wire path.
-fn vortex_playback_convert(pcm16_mono_24k: &[u8]) -> Vec<u8> {
-    let mut samples = Vec::new();
-    pcm16_to_f32_stereo_upsampled(pcm16_mono_24k, &mut samples);
-    let mut out = Vec::with_capacity(samples.len() * 4);
-    for s in samples {
-        out.extend_from_slice(&s.to_le_bytes());
-    }
-    out
 }
 
 // ---------------------------------------------------------------------------
@@ -1151,8 +1039,6 @@ const VORTEX_RING_MASK: u64 = (VORTEX_RING_SAMPLES - 1) as u64;
 
 // Field offsets into VortexSharedAudioState (bytes)
 const OFF_MAGIC: usize = 0;
-#[allow(dead_code)]
-const OFF_IS_ACTIVE: usize = 16;
 const OFF_OUT_WRITE_POS: usize = 24;
 const OFF_OUT_READ_POS: usize = 32;
 const OFF_IN_WRITE_POS: usize = 40;
@@ -1427,157 +1313,6 @@ async fn start_vortex_shm_bridge(
                 }
                 atomic_store_u64(b, OFF_IN_WRITE_POS, w + to_write as u64, Ordering::Release);
                 written += to_write;
-            }
-        }
-    });
-
-    Ok(AudioStreamBridge {
-        capture_handle,
-        playback_handle,
-    })
-}
-
-/// Legacy Vortex daemon-socket bridge. The active dispatcher uses
-/// [`start_vortex_shm_bridge`] instead; this parked path listens on a Unix
-/// socket for the Vortex guest daemon, speaks the Vortex wire protocol, and
-/// converts between Float32 stereo 48kHz (daemon) and PCM16 mono 24kHz (model).
-///
-/// Unix-only: binds a `UnixListener`. Gated off Windows for Tier-0.
-#[cfg(unix)]
-#[allow(dead_code)]
-async fn start_vortex_audio_bridge(
-    session_write: Arc<Mutex<WsSink>>,
-    provider: LiveAudioProvider,
-    sample_rate: u32,
-    socket_path: &str,
-    audio_out_rx: AudioQueueReceiver,
-    capture_tee_tx: Option<AudioQueueSender>,
-) -> Result<AudioStreamBridge, CallerError> {
-    // Clean up stale socket and bind
-    let _ = std::fs::remove_file(socket_path);
-    let listener = tokio::net::UnixListener::bind(socket_path)
-        .map_err(|e| CallerError::Agent(format!("vortex: bind {}: {}", socket_path, e)))?;
-    eprintln!("live_audio: vortex bridge listening on {}", socket_path);
-
-    // Wait for daemon to connect (it retries every 2s)
-    let stream = tokio::time::timeout(Duration::from_secs(30), listener.accept())
-        .await
-        .map_err(|_| CallerError::Agent("vortex: daemon did not connect within 30s".into()))?
-        .map_err(|e| CallerError::Agent(format!("vortex: accept: {}", e)))?
-        .0;
-    eprintln!("live_audio: vortex daemon connected");
-
-    let (mut read_half, write_half) = tokio::io::split(stream);
-
-    // Handshake: read CONFIGURE
-    let (msg_type, payload) = vortex_read_msg(&mut read_half).await?;
-    if msg_type != VORTEX_MSG_CONFIGURE {
-        return Err(CallerError::Agent(format!(
-            "vortex: expected CONFIGURE (0x01), got 0x{:02x}",
-            msg_type
-        )));
-    }
-    if payload.len() >= 8 {
-        let daemon_rate = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
-        let daemon_channels = u32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]);
-        eprintln!(
-            "live_audio: vortex daemon format: {}Hz {}ch float32",
-            daemon_rate, daemon_channels
-        );
-    }
-
-    // Read START
-    let (msg_type, _) = vortex_read_msg(&mut read_half).await?;
-    if msg_type != VORTEX_MSG_START {
-        return Err(CallerError::Agent(format!(
-            "vortex: expected START (0x04), got 0x{:02x}",
-            msg_type
-        )));
-    }
-    eprintln!("live_audio: vortex streaming started");
-
-    // Wrap write_half in Arc<Mutex> for shared access from playback task
-    let write_half = Arc::new(Mutex::new(write_half));
-
-    // Capture: two tasks to decouple socket reads from WebSocket writes.
-    // Task A drains the daemon socket as fast as possible (prevents buffer
-    // backup that deadlocks the daemon's send/recv). Task B forwards the
-    // converted PCM to the model WebSocket at its own pace — a slow WS peer
-    // costs the oldest queued audio, never unbounded memory.
-    let (cap_tx, mut cap_rx) = bounded_audio_queue(
-        "vortex-capture",
-        CAPTURE_QUEUE_SECONDS,
-        sample_rate as usize * 2,
-    );
-
-    // Task A: drain daemon socket → channel
-    let capture_drain = tokio::spawn(async move {
-        let mut reader = read_half;
-        loop {
-            match vortex_read_msg(&mut reader).await {
-                Ok((VORTEX_MSG_PCM_OUTPUT, payload)) => {
-                    let pcm16 = vortex_capture_convert(&payload);
-                    if !pcm16.is_empty() && cap_tx.send(pcm16).is_err() {
-                        break;
-                    }
-                }
-                Ok((VORTEX_MSG_STOP, _)) => break,
-                Ok(_) => {}
-                Err(_) => break,
-            }
-        }
-        eprintln!("live_audio: vortex capture drain ended");
-    });
-
-    // Task B: channel → model WebSocket
-    let capture_write = session_write;
-    let capture_rate = sample_rate;
-    let capture_provider = provider;
-    let capture_handle = tokio::spawn(async move {
-        while let Some(pcm16) = cap_rx.recv().await {
-            let b64 = BASE64.encode(&pcm16);
-            let ws_msg = match capture_provider {
-                LiveAudioProvider::Gemini => serde_json::json!({
-                    "realtime_input": {
-                        "media_chunks": [{
-                            "mime_type": format!("audio/pcm;rate={}", capture_rate),
-                            "data": b64
-                        }]
-                    }
-                }),
-                LiveAudioProvider::OpenAI => serde_json::json!({
-                    "type": "input_audio_buffer.append",
-                    "audio": b64
-                }),
-            };
-            if let Some(ref tee) = capture_tee_tx {
-                let _ = tee.send(pcm16);
-            }
-            let mut sink = capture_write.lock().await;
-            if sink
-                .send(WsMessage::Text(ws_msg.to_string().into()))
-                .await
-                .is_err()
-            {
-                break;
-            }
-        }
-        capture_drain.abort();
-        eprintln!("live_audio: vortex capture ended");
-    });
-
-    // Playback task: model audio → convert → daemon PCM_INPUT
-    let playback_write = write_half;
-    let playback_handle = tokio::spawn(async move {
-        let mut rx = audio_out_rx;
-        while let Some(pcm_data) = rx.recv().await {
-            let f32_stereo = vortex_playback_convert(&pcm_data);
-            let mut writer = playback_write.lock().await;
-            if vortex_write_msg(&mut *writer, VORTEX_MSG_PCM_INPUT, &f32_stereo)
-                .await
-                .is_err()
-            {
-                break;
             }
         }
     });

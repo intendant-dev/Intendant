@@ -363,8 +363,4 @@ impl ChatProvider for MockProvider {
     fn max_output_tokens(&self) -> u64 {
         8_192
     }
-
-    fn use_tools(&self) -> bool {
-        true
-    }
 }

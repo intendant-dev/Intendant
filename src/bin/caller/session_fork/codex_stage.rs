@@ -5,7 +5,7 @@
 
 use super::ForkAnchorSpec;
 use crate::managed_context_ops::{rollout_user_turns, shared_context_rewind_anchor_scan};
-use std::io;
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// How the fresh forked child gets trimmed to the anchor before its first
@@ -26,6 +26,14 @@ pub(crate) enum CodexForkCut {
 /// forks don't accumulate multi-MB copies.
 const STAGING_SWEEP_AFTER_SECS: u64 = 7 * 24 * 60 * 60;
 
+/// Initial tail window inspected when locating the last complete, parseable
+/// JSONL line (covers ordinary rollouts in a single bounded read).
+const STAGE_TAIL_SCAN_INITIAL_BYTES: u64 = 256 * 1024;
+/// Maximum tail window buffered for JSON validation of trailing lines.
+const STAGE_TAIL_SCAN_MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// Streaming copy buffer size (zero full-file RAM allocation).
+const STAGE_COPY_BUF_BYTES: usize = 256 * 1024;
+
 /// Copy `source_rollout` under `staging_root` for a fork seed: byte copy
 /// with a torn tail (a live parent mid-append) trimmed back to the last
 /// complete, parseable line. The parent file is never written.
@@ -36,51 +44,147 @@ pub(crate) fn stage_codex_rollout_copy(
     std::fs::create_dir_all(staging_root)?;
     sweep_stale_stagings(staging_root);
 
-    let bytes = std::fs::read(source_rollout)?;
-    let keep = complete_prefix_len(&bytes);
+    let mut source = std::fs::File::open(source_rollout)?;
+    let file_len = source.metadata()?.len();
+    let keep = complete_prefix_len_from_file(&mut source, file_len)?;
     if keep == 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "rollout has no complete lines to stage",
         ));
     }
+    source.seek(SeekFrom::Start(0))?;
     let staged = staging_root.join(format!("fork-{}.jsonl", uuid::Uuid::new_v4()));
-    std::fs::write(&staged, &bytes[..keep])?;
-    Ok(staged)
+    let mut dest = std::fs::File::create(&staged)?;
+    let mut reader = BufReader::with_capacity(STAGE_COPY_BUF_BYTES, source.take(keep));
+    let copy_res = io::copy(&mut reader, &mut dest);
+    drop(dest);
+    match copy_res {
+        Ok(copied) if copied == keep => Ok(staged),
+        Ok(_) => {
+            let _ = std::fs::remove_file(&staged);
+            Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "source rollout shrank while staging",
+            ))
+        }
+        Err(err) => {
+            let _ = std::fs::remove_file(&staged);
+            Err(err)
+        }
+    }
+}
+
+enum TailScanResult {
+    /// Complete parseable prefix ends at this byte offset within the window.
+    Found(usize),
+    /// Window exhausted before finding a complete line start; `last_newline_end`
+    /// records the furthest byte offset right after a `\n` not proven invalid.
+    NeedMore { last_newline_end: Option<usize> },
+    /// Reached byte 0 of the file with no complete parseable line.
+    NoneFound,
 }
 
 /// Byte length of the prefix ending at the last complete AND parseable
-/// line (trailing partial writes and a torn final line are dropped).
-fn complete_prefix_len(bytes: &[u8]) -> usize {
-    let mut end = bytes.len();
+/// line (trailing partial writes and a torn final line are dropped),
+/// scanning from the end of `file` in bounded chunks.
+fn complete_prefix_len_from_file(file: &mut std::fs::File, file_len: u64) -> io::Result<u64> {
+    if file_len == 0 {
+        return Ok(0);
+    }
+    let max_window = file_len.min(STAGE_TAIL_SCAN_MAX_BYTES);
+    let mut window = file_len.min(STAGE_TAIL_SCAN_INITIAL_BYTES);
+    let mut buf = Vec::new();
     loop {
-        // Trim back to (and including) the last newline within `end`.
-        let line_start = match bytes[..end].iter().rposition(|b| *b == b'\n') {
-            Some(last_newline) => {
-                if last_newline + 1 == end {
-                    // `end` sits just past a newline: the candidate line is
-                    // the one BEFORE it.
-                    match bytes[..last_newline].iter().rposition(|b| *b == b'\n') {
-                        Some(prev) => prev + 1,
-                        None => 0,
-                    }
-                } else {
-                    // Trailing bytes after the last newline are a torn line.
-                    end = last_newline + 1;
+        let seek_back = -(window as i64);
+        let actual_offset = match file.seek(SeekFrom::End(seek_back)) {
+            Ok(pos) => pos,
+            Err(err) if err.kind() == io::ErrorKind::InvalidInput => {
+                file.seek(SeekFrom::Start(0))?
+            }
+            Err(err) => return Err(err),
+        };
+        buf.clear();
+        file.by_ref().take(window).read_to_end(&mut buf)?;
+        let starts_at_origin = actual_offset == 0;
+        match complete_prefix_len_in_window(&buf, starts_at_origin) {
+            TailScanResult::Found(rel_end) => {
+                return Ok(actual_offset.saturating_add(rel_end as u64));
+            }
+            TailScanResult::NoneFound => return Ok(0),
+            TailScanResult::NeedMore { last_newline_end } => {
+                if window < max_window {
+                    window = window.saturating_mul(2).min(max_window);
                     continue;
                 }
+                if let Some(rel_end) = last_newline_end.filter(|&end| end > 0) {
+                    return Ok(actual_offset.saturating_add(rel_end as u64));
+                }
+                // Oversized trailing torn segment (> max_window without a newline):
+                // scan backwards in fixed-size chunks for the last '\n'.
+                return last_newline_end_before(file, actual_offset);
             }
-            None => return 0,
+        }
+    }
+}
+
+fn complete_prefix_len_in_window(bytes: &[u8], starts_at_file_origin: bool) -> TailScanResult {
+    let mut end = bytes.len();
+    let mut last_newline_end: Option<usize> = None;
+    loop {
+        let Some(last_newline) = bytes[..end].iter().rposition(|b| *b == b'\n') else {
+            return if starts_at_file_origin {
+                TailScanResult::NoneFound
+            } else {
+                TailScanResult::NeedMore { last_newline_end }
+            };
+        };
+        if last_newline + 1 != end {
+            // Trailing bytes after the last newline are a torn line.
+            end = last_newline + 1;
+            if last_newline_end.is_none() {
+                last_newline_end = Some(end);
+            }
+            continue;
+        }
+        if last_newline_end.is_none() {
+            last_newline_end = Some(end);
+        }
+        let line_start = match bytes[..last_newline].iter().rposition(|b| *b == b'\n') {
+            Some(prev) => prev + 1,
+            None if starts_at_file_origin => 0,
+            None => return TailScanResult::NeedMore { last_newline_end },
         };
         let line = &bytes[line_start..end - 1];
         if line.is_empty() || serde_json::from_slice::<serde_json::Value>(line).is_ok() {
-            return end;
+            return TailScanResult::Found(end);
         }
         end = line_start;
+        last_newline_end = Some(end);
         if end == 0 {
-            return 0;
+            return if starts_at_file_origin {
+                TailScanResult::NoneFound
+            } else {
+                TailScanResult::NeedMore { last_newline_end }
+            };
         }
     }
+}
+
+fn last_newline_end_before(file: &mut std::fs::File, mut cursor: u64) -> io::Result<u64> {
+    let mut chunk = vec![0u8; STAGE_TAIL_SCAN_INITIAL_BYTES as usize];
+    while cursor > 0 {
+        let start = cursor.saturating_sub(STAGE_TAIL_SCAN_INITIAL_BYTES);
+        let to_read = (cursor - start) as usize;
+        file.seek(SeekFrom::Start(start))?;
+        let slice = &mut chunk[..to_read];
+        file.read_exact(slice)?;
+        if let Some(pos) = slice.iter().rposition(|&b| b == b'\n') {
+            return Ok(start + pos as u64 + 1);
+        }
+        cursor = start;
+    }
+    Ok(0)
 }
 
 fn sweep_stale_stagings(staging_root: &Path) {

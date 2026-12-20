@@ -136,6 +136,19 @@ where
     write_codex_line(writer, &serde_json::to_string(&response)?).await
 }
 
+const CODEX_SUPPORTED_SERVER_REQUEST_METHODS: &[&str] = &[
+    "item/commandExecution/requestApproval",
+    "item/fileChange/requestApproval",
+    "item/permissions/requestApproval",
+    "item/mcpToolCall/requestApproval",
+    "mcpServer/tool/requestApproval",
+    "elicitation/create",
+];
+
+pub(super) fn codex_server_request_is_supported(method: &str) -> bool {
+    CODEX_SUPPORTED_SERVER_REQUEST_METHODS.contains(&method)
+}
+
 pub(crate) async fn reject_unsupported_server_request<W>(
     writer: &Arc<Mutex<BufWriter<W>>>,
     event_tx: &mpsc::UnboundedSender<AgentEvent>,
@@ -145,7 +158,7 @@ pub(crate) async fn reject_unsupported_server_request<W>(
 where
     W: AsyncWrite + Unpin,
 {
-    if super::protocol_watch::codex_server_request_is_supported(method) {
+    if codex_server_request_is_supported(method) {
         return false;
     }
     let result =
@@ -225,7 +238,6 @@ pub struct CodexAgent {
     pending_requests: PendingRequests,
     pending_approvals: PendingApprovals,
     reader_handle: Option<tokio::task::JoinHandle<()>>,
-    protocol_watch: Option<super::protocol_watch::ProtocolWatchHandle>,
     /// Thread id from the most recent `thread/start`. Used by `interrupt_turn`
     /// to build the `turn/interrupt` params without needing a thread handle.
     active_thread_id: Arc<Mutex<Option<String>>>,
@@ -794,7 +806,6 @@ impl CodexAgent {
             pending_requests: Arc::new(Mutex::new(HashMap::new())),
             pending_approvals: Arc::new(Mutex::new(HashMap::new())),
             reader_handle: None,
-            protocol_watch: None,
             active_thread_id: Arc::new(Mutex::new(None)),
             active_turn_id: Arc::new(Mutex::new(None)),
             active_turns: Arc::new(Mutex::new(HashMap::new())),
@@ -1294,8 +1305,6 @@ impl ExternalAgent for CodexAgent {
         self.fork_cut = config.fork_cut;
         self.codex_home = config.codex_home;
         self.working_dir = Some(config.working_dir.clone());
-        let protocol_watch = config.protocol_watch;
-        self.protocol_watch = protocol_watch.clone();
 
         // The Intendant MCP server is wired exclusively via per-process
         // `-c mcp_servers.intendant.{type,url,bearer_token_env_var}`
@@ -1428,7 +1437,6 @@ impl ExternalAgent for CodexAgent {
             latest_token_usage,
             context_pressure_floor,
             model,
-            protocol_watch.clone(),
             writer,
         ));
         self.reader_handle = Some(handle);
@@ -1453,7 +1461,7 @@ impl ExternalAgent for CodexAgent {
         )
         .await;
 
-        let initialize_result = match result {
+        let _initialize_result = match result {
             Ok(Ok(result)) => result,
             Ok(Err(e)) => {
                 return Err(CallerError::ExternalAgent(format!(
@@ -1467,11 +1475,6 @@ impl ExternalAgent for CodexAgent {
                 )));
             }
         };
-        if let Some(watch) = protocol_watch.as_ref() {
-            watch.mark_observed(super::protocol_watch::codex_reported_version(
-                &initialize_result,
-            ));
-        }
 
         // Send initialized notification
         self.send_notification("initialized", None).await?;
@@ -1781,7 +1784,7 @@ impl ExternalAgent for CodexAgent {
                 ))
             })?;
 
-        if !super::protocol_watch::codex_server_request_is_supported(&pending.method) {
+        if !codex_server_request_is_supported(&pending.method) {
             return self
                 .send_error_response(
                     pending.jsonrpc_id,
@@ -2162,9 +2165,6 @@ impl ExternalAgent for CodexAgent {
         if let Some(handle) = self.reader_handle.take() {
             handle.abort();
             let _ = handle.await;
-        }
-        if let Some(watch) = self.protocol_watch.take() {
-            watch.flush_async().await;
         }
 
         // Kill child process

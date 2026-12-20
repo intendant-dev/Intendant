@@ -211,7 +211,7 @@ fn render_occurrence(
         out,
         "- intendant_build: `{}` (`{}`)",
         env!("CARGO_PKG_VERSION"),
-        env!("INTENDANT_GIT_SHA")
+        intendant_build_info::git_sha()
     );
     let _ = writeln!(out, "\nSummary\n{summary}");
     if let Some(details) = details {

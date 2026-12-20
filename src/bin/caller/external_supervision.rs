@@ -841,7 +841,6 @@ pub(crate) async fn create_external_agent(
         kimi_fork_expected_horizon: None,
         kimi_allowed_tools: None,
         codex_home: None,
-        protocol_watch: None,
     };
     let (mut agent, config): (Box<dyn external_agent::ExternalAgent>, AgentConfig) = match backend {
         AgentBackend::Codex => {
@@ -867,16 +866,6 @@ pub(crate) async fn create_external_agent(
                 managed_context: codex_managed_context,
             };
             let effective_command = cfg.effective_command(codex_managed_context);
-            let protocol_watch = external_agent::protocol_watch::ProtocolWatchHandle::new_in(
-                crate::platform::intendant_home(),
-                AgentBackend::Codex,
-                if codex_managed_context {
-                    "managed"
-                } else {
-                    "vanilla"
-                },
-                &effective_command,
-            );
             // Managed sessions spawn the Intendant-aware fork when one is
             // configured (`codex.managed_command`); vanilla sessions and
             // legacy configs use `codex.command`.
@@ -905,19 +894,12 @@ pub(crate) async fn create_external_agent(
                 fork_from_rollout_path: codex_fork_rollout_path.clone(),
                 fork_cut: codex_fork_cut.clone(),
                 codex_home,
-                protocol_watch,
                 ..base
             };
             (agent, config)
         }
         AgentBackend::ClaudeCode => {
             let cfg = &project.config.agent.claude_code;
-            let protocol_watch = external_agent::protocol_watch::ProtocolWatchHandle::new_in(
-                crate::platform::intendant_home(),
-                AgentBackend::ClaudeCode,
-                "default",
-                &cfg.command,
-            );
             let agent = Box::new(
                 external_agent::claude_code::ClaudeCodeAgent::new(
                     cfg.command.clone(),
@@ -933,19 +915,12 @@ pub(crate) async fn create_external_agent(
             let config = AgentConfig {
                 model: cfg.model.clone(),
                 approval_policy: cfg.permission_mode.clone(),
-                protocol_watch,
                 ..base
             };
             (agent, config)
         }
         AgentBackend::Kimi => {
             let cfg = &project.config.agent.kimi;
-            let protocol_watch = external_agent::protocol_watch::ProtocolWatchHandle::new_in(
-                crate::platform::intendant_home(),
-                AgentBackend::Kimi,
-                "server-v1",
-                &cfg.command,
-            );
             let launch = external_agent::kimi_code::KimiLaunchConfig {
                 model: cfg.model.clone(),
                 thinking: project::normalize_kimi_thinking(cfg.thinking.as_deref()),
@@ -966,7 +941,6 @@ pub(crate) async fn create_external_agent(
                 kimi_fork_rollback_turns: cfg.kimi_fork_rollback_turns,
                 kimi_fork_expected_horizon: cfg.kimi_fork_expected_horizon.clone(),
                 kimi_allowed_tools: cfg.allowed_tools.clone(),
-                protocol_watch,
                 ..base
             };
             (agent, config)
@@ -974,12 +948,6 @@ pub(crate) async fn create_external_agent(
         AgentBackend::Pi => {
             let cfg = &project.config.agent.pi;
             let thinking = project::normalize_pi_thinking(cfg.thinking.as_deref());
-            let protocol_watch = external_agent::protocol_watch::ProtocolWatchHandle::new_in(
-                crate::platform::intendant_home(),
-                AgentBackend::Pi,
-                "rpc",
-                &cfg.command,
-            );
             let launch = external_agent::pi::PiLaunchConfig {
                 model: cfg.model.clone(),
                 thinking: thinking.clone(),
@@ -996,7 +964,6 @@ pub(crate) async fn create_external_agent(
             let config = AgentConfig {
                 model: cfg.model.clone(),
                 reasoning_effort: thinking,
-                protocol_watch,
                 ..base
             };
             (agent, config)
@@ -1009,12 +976,6 @@ pub(crate) async fn create_external_agent(
             ));
             let config = AgentConfig {
                 model: cfg.model_id().map(str::to_owned),
-                protocol_watch: external_agent::protocol_watch::ProtocolWatchHandle::new_in(
-                    crate::platform::intendant_home(),
-                    AgentBackend::Agy,
-                    "acp",
-                    &cfg.command,
-                ),
                 ..base
             };
             (agent, config)

@@ -275,11 +275,42 @@ pub(crate) fn session_index_entry_path(namespace: &str, slot: &str) -> PathBuf {
 }
 
 pub(crate) fn write_session_index_entry(path: &Path, body: &[u8]) {
+    use std::io::Write;
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
     let Some(parent) = path.parent() else { return };
     if std::fs::create_dir_all(parent).is_err() {
         return;
     }
-    let _ = crate::file_watcher::atomic_write(path, body);
+    let pid = std::process::id();
+    let (mut file, temp_path) = loop {
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".tmp.{pid}-{n:x}"));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&candidate) {
+            Ok(file) => break (file, candidate),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return,
+        }
+    };
+    let written = file.write_all(body);
+    drop(file);
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp_path);
+        return;
+    }
+    // Disposable derived cache: write temp file + atomic rename without
+    // `sync_all()` (`F_FULLFSYNC` on macOS APFS) to avoid hundreds of
+    // sequential disk barriers during bulk session-index population.
+    if std::fs::rename(&temp_path, path).is_err() {
+        let _ = std::fs::remove_file(&temp_path);
+    }
 }
 
 pub(crate) fn load_persisted_session_entry_in<T: serde::de::DeserializeOwned>(
@@ -391,19 +422,35 @@ pub(crate) fn preload_session_index() {
     static PRELOADED: std::sync::Once = std::sync::Once::new();
     PRELOADED.call_once(|| {
         let base = session_index_dir();
-        let namespaces: [(&'static str, PreloadApply); 5] = [
-            ("codex", preload_codex_entry),
-            ("claude-code", preload_row_entry),
-            ("gemini", preload_row_entry),
-            ("kimi", preload_row_entry),
-            ("codex-parent-baseline", preload_baseline_entry),
+        let codex_dir = base.join("codex");
+        let row_sources = [
+            (
+                base.join("claude-code"),
+                "claude-code",
+                preload_row_entry as PreloadApply,
+            ),
+            (
+                base.join("gemini"),
+                "gemini",
+                preload_row_entry as PreloadApply,
+            ),
+            (base.join("kimi"), "kimi", preload_row_entry as PreloadApply),
         ];
+        let baseline_dir = base.join("codex-parent-baseline");
+        let intendant_dir = base.join("intendant-row");
         std::thread::scope(|scope| {
-            for (namespace, apply) in namespaces {
-                let dir = base.join(namespace);
-                scope.spawn(move || preload_namespace_dir(&dir, namespace, apply));
-            }
-            let intendant_dir = base.join("intendant-row");
+            scope.spawn(move || preload_namespace_dir(&codex_dir, "codex", preload_codex_entry));
+            // `claude-code`, `gemini`, and `kimi` share `session_list_row_cache`,
+            // so merge and cap them together against `SESSION_LIST_ROW_CACHE_LIMIT`
+            // (newest first) rather than letting their sum overflow the limit.
+            scope.spawn(move || preload_namespace_dirs(&row_sources, SESSION_LIST_ROW_CACHE_LIMIT));
+            scope.spawn(move || {
+                preload_namespace_dir(
+                    &baseline_dir,
+                    "codex-parent-baseline",
+                    preload_baseline_entry,
+                )
+            });
             scope.spawn(move || {
                 preload_namespace_dir(&intendant_dir, "intendant-row", preload_intendant_entry)
             });
@@ -425,45 +472,64 @@ pub(crate) enum PreloadOutcome {
 }
 
 pub(crate) fn preload_namespace_dir(dir: &Path, namespace: &'static str, apply: PreloadApply) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with(".tmp.")
-            || (name.starts_with(".intendant-write-") && name.ends_with(".tmp"))
-        {
-            // Writers rename these away within the same call; anything
-            // older than a minute is litter from a crashed daemon.
-            let aged = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .map(|age| age > std::time::Duration::from_secs(60))
-                .unwrap_or(false);
-            if aged {
-                let _ = std::fs::remove_file(&path);
-            }
+    let sources = [(dir.to_path_buf(), namespace, apply)];
+    preload_namespace_dirs(&sources, SESSION_LIST_ROW_CACHE_LIMIT);
+}
+
+fn preload_namespace_dirs(sources: &[(PathBuf, &'static str, PreloadApply)], limit: usize) {
+    let mut candidates: Vec<(u128, PathBuf, &'static str, PreloadApply)> = Vec::new();
+    for (dir, namespace, apply) in sources {
+        let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
-        }
-        if path.extension().and_then(|e| e.to_str()) == Some("json") {
-            paths.push(path);
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(".tmp.")
+                || (name.starts_with(".iw-") && name.ends_with(".tmp"))
+                || (name.starts_with(".intendant-write-") && name.ends_with(".tmp"))
+            {
+                // Writers rename these away within the same call; anything
+                // older than a minute is litter from a crashed daemon.
+                let aged = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .map(|age| age > std::time::Duration::from_secs(60))
+                    .unwrap_or(false);
+                if aged {
+                    let _ = std::fs::remove_file(&path);
+                }
+                continue;
+            }
+            if path.extension().and_then(|e| e.to_str()) == Some("json") {
+                let mtime_nanos = entry
+                    .metadata()
+                    .ok()
+                    .map(|m| metadata_mtime_nanos(&m))
+                    .unwrap_or(0);
+                candidates.push((mtime_nanos, path, *namespace, *apply));
+            }
         }
     }
-    if paths.is_empty() {
+    if candidates.is_empty() || limit == 0 {
         return;
+    }
+    if candidates.len() > limit {
+        // Keep the newest entries up to `limit` so exceeding the cache cap
+        // on disk never overflows the in-memory table on boot.
+        candidates.sort_by_key(|(mtime_nanos, _, _, _)| std::cmp::Reverse(*mtime_nanos));
+        candidates.truncate(limit);
     }
     // The largest namespace holds thousands of entries; a few reader
     // threads keep the preload in the hundreds of milliseconds.
-    let chunk = paths.len().div_ceil(4).max(1);
+    let chunk = candidates.len().div_ceil(4).max(1);
     std::thread::scope(|scope| {
-        for slice in paths.chunks(chunk) {
+        for slice in candidates.chunks(chunk) {
             scope.spawn(move || {
-                for path in slice {
+                for (_, path, namespace, apply) in slice {
                     if let Ok(bytes) = std::fs::read(path) {
                         if apply(namespace, &bytes) == PreloadOutcome::TargetMissing {
                             let _ = std::fs::remove_file(path);
@@ -473,6 +539,32 @@ pub(crate) fn preload_namespace_dir(dir: &Path, namespace: &'static str, apply: 
             });
         }
     });
+}
+
+/// Evict the oldest ~12.5% of entries when a cache hits `limit` so a single
+/// miss past the ceiling never clears the entire warm cache.
+fn evict_oldest_entries<V, K: Ord>(
+    cache: &mut HashMap<String, V>,
+    limit: usize,
+    incoming_slot: &str,
+    age_key: impl Fn(&V) -> K,
+) {
+    if cache.len() < limit || cache.contains_key(incoming_slot) {
+        return;
+    }
+    if limit == 0 {
+        cache.clear();
+        return;
+    }
+    let evict_count = (cache.len().saturating_sub(limit) + (limit / 8).max(1)).min(cache.len());
+    let mut ranked: Vec<(K, String)> = cache
+        .iter()
+        .map(|(slot, entry)| (age_key(entry), slot.clone()))
+        .collect();
+    ranked.select_nth_unstable_by(evict_count.saturating_sub(1), |a, b| a.0.cmp(&b.0));
+    for (_, slot) in ranked.into_iter().take(evict_count) {
+        cache.remove(&slot);
+    }
 }
 
 pub(crate) fn runtime_session_cache_key(
@@ -543,6 +635,9 @@ pub(crate) fn preload_row_entry(namespace: &'static str, bytes: &[u8]) -> Preloa
     let mut cache = session_list_row_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= SESSION_LIST_ROW_CACHE_LIMIT && !cache.contains_key(&slot) {
+        return PreloadOutcome::Skipped;
+    }
     cache.entry(slot).or_insert(SessionListRowCacheEntry {
         key,
         row: entry.value,
@@ -570,6 +665,9 @@ pub(crate) fn preload_codex_entry(namespace: &'static str, bytes: &[u8]) -> Prel
     let mut cache = codex_session_list_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= SESSION_LIST_ROW_CACHE_LIMIT && !cache.contains_key(&slot) {
+        return PreloadOutcome::Skipped;
+    }
     cache.entry(slot).or_insert(CodexSessionListCacheEntry {
         key,
         summary: entry.value,
@@ -597,6 +695,9 @@ pub(crate) fn preload_baseline_entry(namespace: &'static str, bytes: &[u8]) -> P
     let mut cache = codex_parent_usage_baseline_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= SESSION_LIST_ROW_CACHE_LIMIT && !cache.contains_key(&slot) {
+        return PreloadOutcome::Skipped;
+    }
     cache
         .entry(slot)
         .or_insert(CodexParentUsageBaselineCacheEntry {
@@ -617,6 +718,9 @@ pub(crate) fn preload_intendant_entry(_namespace: &'static str, bytes: &[u8]) ->
     let mut cache = intendant_session_list_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= SESSION_LIST_ROW_CACHE_LIMIT && !cache.contains_key(&slot) {
+        return PreloadOutcome::Skipped;
+    }
     cache.entry(slot).or_insert(IntendantSessionListCacheEntry {
         fingerprint: entry.fingerprint,
         row: entry.row,
@@ -645,9 +749,9 @@ pub(crate) fn cached_session_list_row(key: &SessionListCacheKey) -> Option<serde
     let mut cache = session_list_row_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= SESSION_LIST_ROW_CACHE_LIMIT && !cache.contains_key(&slot) {
-        cache.clear();
-    }
+    evict_oldest_entries(&mut cache, SESSION_LIST_ROW_CACHE_LIMIT, &slot, |entry| {
+        entry.key.mtime_nanos
+    });
     cache.insert(
         slot,
         SessionListRowCacheEntry {
@@ -664,9 +768,9 @@ pub(crate) fn store_session_list_row(key: SessionListCacheKey, row: &serde_json:
     let mut cache = session_list_row_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= SESSION_LIST_ROW_CACHE_LIMIT && !cache.contains_key(&slot) {
-        cache.clear();
-    }
+    evict_oldest_entries(&mut cache, SESSION_LIST_ROW_CACHE_LIMIT, &slot, |entry| {
+        entry.key.mtime_nanos
+    });
     cache.insert(
         slot,
         SessionListRowCacheEntry {
@@ -701,9 +805,9 @@ pub(crate) fn cached_codex_session_list_entry(
     let mut cache = codex_session_list_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= SESSION_LIST_ROW_CACHE_LIMIT && !cache.contains_key(&slot) {
-        cache.clear();
-    }
+    evict_oldest_entries(&mut cache, SESSION_LIST_ROW_CACHE_LIMIT, &slot, |entry| {
+        entry.key.mtime_nanos
+    });
     cache.insert(slot, entry.clone());
     Some(entry)
 }
@@ -717,9 +821,9 @@ pub(crate) fn store_codex_session_list_entry(
     let mut cache = codex_session_list_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= SESSION_LIST_ROW_CACHE_LIMIT && !cache.contains_key(&slot) {
-        cache.clear();
-    }
+    evict_oldest_entries(&mut cache, SESSION_LIST_ROW_CACHE_LIMIT, &slot, |entry| {
+        entry.key.mtime_nanos
+    });
     cache.insert(slot, CodexSessionListCacheEntry { key, summary });
 }
 
@@ -744,9 +848,9 @@ pub(crate) fn cached_codex_parent_usage_baseline(
     let mut cache = codex_parent_usage_baseline_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= SESSION_LIST_ROW_CACHE_LIMIT && !cache.contains_key(&slot) {
-        cache.clear();
-    }
+    evict_oldest_entries(&mut cache, SESSION_LIST_ROW_CACHE_LIMIT, &slot, |entry| {
+        entry.key.mtime_nanos
+    });
     cache.insert(
         slot,
         CodexParentUsageBaselineCacheEntry {
@@ -766,9 +870,9 @@ pub(crate) fn store_codex_parent_usage_baseline(
     let mut cache = codex_parent_usage_baseline_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= SESSION_LIST_ROW_CACHE_LIMIT && !cache.contains_key(&slot) {
-        cache.clear();
-    }
+    evict_oldest_entries(&mut cache, SESSION_LIST_ROW_CACHE_LIMIT, &slot, |entry| {
+        entry.key.mtime_nanos
+    });
     cache.insert(slot, CodexParentUsageBaselineCacheEntry { key, usage });
 }
 
@@ -796,9 +900,14 @@ pub(crate) fn cached_intendant_session_list_row(
     let mut cache = intendant_session_list_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= SESSION_LIST_ROW_CACHE_LIMIT && !cache.contains_key(&slot) {
-        cache.clear();
-    }
+    evict_oldest_entries(&mut cache, SESSION_LIST_ROW_CACHE_LIMIT, &slot, |entry| {
+        entry
+            .row
+            .get("updated_at")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    });
     cache.insert(
         slot,
         IntendantSessionListCacheEntry {
@@ -818,9 +927,14 @@ pub(crate) fn store_intendant_session_list_row(
     let mut cache = intendant_session_list_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= SESSION_LIST_ROW_CACHE_LIMIT && !cache.contains_key(&slot) {
-        cache.clear();
-    }
+    evict_oldest_entries(&mut cache, SESSION_LIST_ROW_CACHE_LIMIT, &slot, |entry| {
+        entry
+            .row
+            .get("updated_at")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    });
     cache.insert(
         slot,
         IntendantSessionListCacheEntry {

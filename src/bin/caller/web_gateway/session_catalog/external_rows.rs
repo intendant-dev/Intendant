@@ -822,47 +822,73 @@ pub(crate) fn recording_playlist_m3u8(segments: &[crate::recording::SegmentInfo]
 }
 
 pub(crate) fn session_relationships_from_log_dir(session_dir: &Path) -> Vec<serde_json::Value> {
-    let Ok(contents) = std::fs::read_to_string(session_dir.join("session.jsonl")) else {
+    const MAX_FULL_SCAN_BYTES: u64 = 64 * 1024 * 1024;
+    const OVERSIZED_HEAD_BYTES: u64 = 1024 * 1024;
+
+    let Ok(file) = std::fs::File::open(session_dir.join("session.jsonl")) else {
         return Vec::new();
     };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let read_limit = if len > MAX_FULL_SCAN_BYTES {
+        OVERSIZED_HEAD_BYTES
+    } else {
+        MAX_FULL_SCAN_BYTES
+    };
+    let mut reader = std::io::BufReader::new(file.take(read_limit));
+    let mut raw = Vec::new();
+    let mut relationships = Vec::new();
 
-    contents
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|entry| entry.get("event").and_then(|v| v.as_str()) == Some("session_relationship"))
-        .filter_map(|entry| {
-            let data = entry.get("data")?;
-            let parent_session_id = data
-                .get("parent_session_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim();
-            let child_session_id = data
-                .get("child_session_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim();
-            let relationship = data
-                .get("relationship")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase();
-            if parent_session_id.is_empty()
-                || child_session_id.is_empty()
-                || parent_session_id == child_session_id
-                || !matches!(relationship.as_str(), "side" | "subagent" | "fork")
-            {
-                return None;
-            }
-            Some(serde_json::json!({
-                "parent_session_id": parent_session_id,
-                "child_session_id": child_session_id,
-                "relationship": relationship,
-                "ephemeral": data.get("ephemeral").and_then(|v| v.as_bool()).unwrap_or(false),
-            }))
-        })
-        .collect()
+    loop {
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&raw);
+        if !line.contains("session_relationship") {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        if entry.get("event").and_then(|v| v.as_str()) != Some("session_relationship") {
+            continue;
+        }
+        let Some(data) = entry.get("data") else {
+            continue;
+        };
+        let parent_session_id = data
+            .get("parent_session_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let child_session_id = data
+            .get("child_session_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let relationship = data
+            .get("relationship")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if parent_session_id.is_empty()
+            || child_session_id.is_empty()
+            || parent_session_id == child_session_id
+            || !matches!(relationship.as_str(), "side" | "subagent" | "fork")
+        {
+            continue;
+        }
+        relationships.push(serde_json::json!({
+            "parent_session_id": parent_session_id,
+            "child_session_id": child_session_id,
+            "relationship": relationship,
+            "ephemeral": data.get("ephemeral").and_then(|v| v.as_bool()).unwrap_or(false),
+        }));
+    }
+
+    relationships
 }
 
 // ── Recording/frame asset content core (moved verbatim from

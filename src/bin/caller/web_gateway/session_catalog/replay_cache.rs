@@ -28,6 +28,12 @@ use super::*;
 /// bootstrap cache miss (identical output by construction); larger logs
 /// take the tail scan.
 pub(crate) const REPLAY_FULL_PARSE_MAX_BYTES: u64 = 2 * 1024 * 1024;
+/// Bounded head prefix retained on oversized logs so session header facts
+/// (`Provider:`, `Model:`, `Autonomy:`, `session_identity`) stay visible.
+const REPLAY_TAIL_SCAN_HEAD_BYTES: u64 = 64 * 1024;
+/// Bounded tail read ceiling for oversized `session.jsonl` logs (8 MiB),
+/// preventing a multi-GB log from being read whole into memory.
+pub(crate) const REPLAY_TAIL_SCAN_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Full-entries cache admission gates: converted entries inline the turn
 /// side files, so resident size tracks `session.jsonl` PLUS `turns/`.
@@ -233,7 +239,12 @@ pub(crate) fn cached_bootstrap_replay_payload(
         let prepared = prepare_websocket_bootstrap_replay_entries_ref(&entries, limit);
         (replay_payload_string(&prepared), external_session_id)
     } else {
-        let contents = std::fs::read_to_string(log_dir.join("session.jsonl")).ok()?;
+        let contents = read_session_jsonl_for_tail_scan(
+            &log_dir.join("session.jsonl"),
+            fingerprint.len,
+            REPLAY_TAIL_SCAN_HEAD_BYTES,
+            REPLAY_TAIL_SCAN_MAX_BYTES,
+        )?;
         let (entries, external_session_id) =
             bootstrap_entries_via_tail_scan(&contents, log_dir, limit);
         (replay_payload_string(&entries), external_session_id)
@@ -260,6 +271,61 @@ pub(crate) fn cached_bootstrap_replay_payload(
 // ---------------------------------------------------------------------
 // The tail scan
 // ---------------------------------------------------------------------
+
+/// Bounded read of `session.jsonl` for the oversized-log tail-scan path.
+/// Files up to `head_limit + tail_limit` are read completely; larger files
+/// read only a bounded header prefix (trimmed at the last newline) plus the
+/// last `tail_limit` bytes starting from `len.saturating_sub(tail_limit)`
+/// (skipping any torn first line), avoiding whole-file reads on multi-GB logs.
+fn read_session_jsonl_for_tail_scan(
+    path: &Path,
+    expected_len: u64,
+    head_limit: u64,
+    tail_limit: u64,
+) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file
+        .metadata()
+        .ok()
+        .map(|m| m.len())
+        .unwrap_or(expected_len);
+    let combined_limit = head_limit.saturating_add(tail_limit);
+    if len <= combined_limit {
+        let mut buf = Vec::new();
+        (&mut file)
+            .take(combined_limit)
+            .read_to_end(&mut buf)
+            .ok()?;
+        return Some(String::from_utf8_lossy(&buf).into_owned());
+    }
+
+    let mut head = Vec::new();
+    if head_limit > 0 {
+        (&mut file).take(head_limit).read_to_end(&mut head).ok()?;
+    }
+    let head_slice: &[u8] = match head.iter().rposition(|&b| b == b'\n') {
+        Some(nl) => &head[..=nl],
+        None => &[],
+    };
+
+    let tail_start = len.saturating_sub(tail_limit);
+    file.seek(SeekFrom::Start(tail_start)).ok()?;
+    let mut tail = Vec::new();
+    (&mut file).take(tail_limit).read_to_end(&mut tail).ok()?;
+    let tail_slice: &[u8] = if tail_start > 0 {
+        match tail.iter().position(|&b| b == b'\n') {
+            Some(nl) => &tail[nl + 1..],
+            None => &[],
+        }
+    } else {
+        &tail
+    };
+
+    let mut out = String::with_capacity(head_slice.len().saturating_add(tail_slice.len()));
+    out.push_str(&String::from_utf8_lossy(head_slice));
+    out.push_str(&String::from_utf8_lossy(tail_slice));
+    Some(out)
+}
 
 /// Facts the cheap forward pass collects. Substring prefilters route
 /// lines to `serde_json` only when they can possibly matter; a prefilter

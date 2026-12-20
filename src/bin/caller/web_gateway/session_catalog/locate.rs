@@ -51,6 +51,11 @@ use std::io::SeekFrom;
 /// a locator.
 pub(crate) const LOCATE_PARAM_MAX_BYTES: usize = 8 * 1024;
 
+/// Size ceiling (64 MiB) for transcript/log files scanned on `locate=`
+/// requests so clicking a search hit on a multi-GB rollout can never OOM
+/// or thrash the daemon.
+const LOCATE_MAX_TRANSCRIPT_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Marker key used to find the anchored entry again after paging (the
 /// page keeps always-included metadata rows, so positions shift). Never
 /// serialized: it is removed before the body is assembled.
@@ -154,7 +159,21 @@ fn native_session_detail_with_locate(
     let Some(session_dir) = resolve_bare_session_dir_from_home(home, session_id) else {
         return serde_json::json!({"error": "session not found"}).to_string();
     };
-    let contents = std::fs::read_to_string(session_dir.join("session.jsonl")).ok();
+    let log_path = session_dir.join("session.jsonl");
+    let oversized = std::fs::metadata(&log_path)
+        .map(|meta| meta.len() > LOCATE_MAX_TRANSCRIPT_BYTES)
+        .unwrap_or(false);
+    let contents = if oversized {
+        None
+    } else {
+        std::fs::File::open(&log_path).ok().and_then(|file| {
+            let mut buf = String::new();
+            file.take(LOCATE_MAX_TRANSCRIPT_BYTES)
+                .read_to_string(&mut buf)
+                .ok()
+                .map(|_| buf)
+        })
+    };
     let (mut entries, entry_lines) = match contents.as_deref() {
         Some(contents) => {
             let (entries, entry_lines, _) =
@@ -168,6 +187,7 @@ fn native_session_detail_with_locate(
     compact_context_snapshot_entries_for_replay(&mut entries);
     let outcome = match contents.as_deref() {
         Some(contents) => native_locator_outcome(&session_dir, contents, &entry_lines, locator),
+        None if oversized => LocateOutcome::unavailable("session log exceeds locate size limit"),
         None => LocateOutcome::unavailable("session log not found"),
     };
     let (page, locate) = page_with_locate_outcome(entries, limit, before, None, outcome);
@@ -626,10 +646,24 @@ fn claude_record_outcome(
     path: &Path,
     record_id: &str,
 ) -> LocateOutcome {
-    let Ok(contents) = std::fs::read_to_string(path) else {
+    let Ok(file) = std::fs::File::open(path) else {
         return LocateOutcome::unavailable("session transcript unreadable");
     };
-    for line in contents.lines() {
+    let Ok(meta) = file.metadata() else {
+        return LocateOutcome::unavailable("session transcript unreadable");
+    };
+    if meta.len() > LOCATE_MAX_TRANSCRIPT_BYTES {
+        return LocateOutcome::unavailable("session transcript exceeds locate size limit");
+    }
+    let mut reader = std::io::BufReader::new(file.take(LOCATE_MAX_TRANSCRIPT_BYTES));
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => return LocateOutcome::unavailable("session transcript unreadable"),
+        }
         let trimmed = line.trim();
         if trimmed.is_empty() || !trimmed.contains(record_id) {
             continue;
@@ -688,15 +722,29 @@ fn claude_record_in_subagent_transcripts(main_path: &Path, record_id: &str) -> b
     let Ok(dir) = std::fs::read_dir(parent.join(stem).join("subagents")) else {
         return false;
     };
+    let mut line = String::new();
     for entry in dir.flatten() {
         let path = entry.path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
             continue;
         }
-        let Ok(contents) = std::fs::read_to_string(&path) else {
+        let Ok(file) = std::fs::File::open(&path) else {
             continue;
         };
-        for line in contents.lines() {
+        if file
+            .metadata()
+            .map(|meta| meta.len() > LOCATE_MAX_TRANSCRIPT_BYTES)
+            .unwrap_or(true)
+        {
+            continue;
+        }
+        let mut reader = std::io::BufReader::new(file.take(LOCATE_MAX_TRANSCRIPT_BYTES));
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
             if !line.contains(record_id) {
                 continue;
             }
@@ -720,10 +768,24 @@ fn codex_record_outcome(
     path: &Path,
     record_id: &str,
 ) -> LocateOutcome {
-    let Ok(contents) = std::fs::read_to_string(path) else {
+    let Ok(file) = std::fs::File::open(path) else {
         return LocateOutcome::unavailable("session transcript unreadable");
     };
-    for line in contents.lines() {
+    let Ok(meta) = file.metadata() else {
+        return LocateOutcome::unavailable("session transcript unreadable");
+    };
+    if meta.len() > LOCATE_MAX_TRANSCRIPT_BYTES {
+        return LocateOutcome::unavailable("session transcript exceeds locate size limit");
+    }
+    let mut reader = std::io::BufReader::new(file.take(LOCATE_MAX_TRANSCRIPT_BYTES));
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => return LocateOutcome::unavailable("session transcript unreadable"),
+        }
         let trimmed = line.trim();
         if trimmed.is_empty() || !trimmed.contains(record_id) {
             continue;
@@ -793,17 +855,43 @@ fn external_locator_outcome(
             let Some(path) = external_transcript_path(home, source, session_id) else {
                 return LocateOutcome::unavailable("session transcript not found");
             };
-            let Ok(contents) = std::fs::read_to_string(&path) else {
+            let Ok(file) = std::fs::File::open(&path) else {
                 return LocateOutcome::unavailable("session transcript unreadable");
             };
+            let Ok(meta) = file.metadata() else {
+                return LocateOutcome::unavailable("session transcript unreadable");
+            };
+            if meta.len() > LOCATE_MAX_TRANSCRIPT_BYTES {
+                return LocateOutcome::unavailable("session transcript exceeds locate size limit");
+            }
             if *line_no == 0 {
                 return LocateOutcome::stale("locator points at no transcript line");
             }
-            let Some(line) = contents.lines().nth(*line_no as usize - 1) else {
+            let mut reader = std::io::BufReader::new(file.take(LOCATE_MAX_TRANSCRIPT_BYTES));
+            let mut line = String::new();
+            let mut current_line: u64 = 0;
+            let mut found = false;
+            while current_line < *line_no {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        current_line += 1;
+                        if current_line == *line_no {
+                            found = true;
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        return LocateOutcome::unavailable("session transcript unreadable");
+                    }
+                }
+            }
+            if !found {
                 return LocateOutcome::stale(format!(
                     "the transcript no longer reaches line {line_no} — the thread was rewritten"
                 ));
-            };
+            }
             let Ok(obj) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
                 return LocateOutcome::stale(format!(
                     "line {line_no} is no longer a transcript record"

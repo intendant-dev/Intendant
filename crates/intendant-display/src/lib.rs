@@ -2647,12 +2647,12 @@ impl DisplaySession {
             let mut frame_counter = 0u64;
             let reg_handle = tokio::spawn(async move {
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
-                // The frame the cached JPEG was encoded from, so an
+                // Track the last `Arc<Frame>` already registered so an
                 // unchanged `latest_frame` (event-driven backends emit
-                // nothing while the desktop is idle) re-registers the
-                // cached bytes instead of re-encoding the identical
-                // image every second.
-                let mut last_jpeg: Option<(Arc<Frame>, Vec<u8>)> = None;
+                // nothing while the desktop is idle) skips both JPEG
+                // re-encoding and duplicate `FrameRegistry::register` disk
+                // writes.
+                let mut last_registered: Option<Arc<Frame>> = None;
                 loop {
                     tokio::select! {
                         _ = shutdown_reg.cancelled() => break,
@@ -2666,29 +2666,28 @@ impl DisplaySession {
                             if !agent_visible.load(Ordering::Relaxed) { continue }
                             let frame = latest.read().await.clone();
                             let Some(frame) = frame else { continue };
+                            if last_registered
+                                .as_ref()
+                                .is_some_and(|cached| Arc::ptr_eq(cached, &frame))
+                            {
+                                continue;
+                            }
                             let w = frame.width;
                             let h = frame.height;
-                            let cache_hit = last_jpeg
-                                .as_ref()
-                                .is_some_and(|(cached, _)| Arc::ptr_eq(cached, &frame));
-                            if !cache_hit {
-                                // Encode BGRA/RGBA → JPEG on blocking pool
-                                let encode_frame = Arc::clone(&frame);
-                                let jpeg = tokio::task::spawn_blocking(move || {
-                                    let rgba_data = frame_to_tight_rgba(&encode_frame);
-                                    let img = image::RgbaImage::from_raw(w, h, rgba_data)?;
-                                    let mut buf = std::io::Cursor::new(Vec::new());
-                                    img.write_to(&mut buf, image::ImageFormat::Jpeg).ok()?;
-                                    Some(buf.into_inner())
-                                }).await.ok().flatten();
-                                // On encode failure, register nothing this
-                                // tick (matching the old behavior) rather
-                                // than re-publishing a stale cache entry
-                                // as if it were this frame.
-                                let Some(jpeg) = jpeg else { continue };
-                                last_jpeg = Some((frame, jpeg));
-                            }
-                            let Some((_, jpeg_bytes)) = last_jpeg.as_ref() else { continue };
+                            // Encode BGRA/RGBA → JPEG on blocking pool
+                            let encode_frame = Arc::clone(&frame);
+                            let jpeg = tokio::task::spawn_blocking(move || {
+                                let rgba_data = frame_to_tight_rgba(&encode_frame);
+                                let img = image::RgbaImage::from_raw(w, h, rgba_data)?;
+                                let mut buf = std::io::Cursor::new(Vec::new());
+                                img.write_to(&mut buf, image::ImageFormat::Jpeg).ok()?;
+                                Some(buf.into_inner())
+                            }).await.ok().flatten();
+                            // On encode failure, register nothing this tick
+                            // and leave `last_registered` untouched so a
+                            // transient failure is not mistaken for a
+                            // registered frame.
+                            let Some(jpeg_bytes) = jpeg else { continue };
                             frame_counter += 1;
                             let stream = format!("display_{}", display_id);
                             let frame_id = format!("{}-f{}", stream, frame_counter);
@@ -2702,7 +2701,8 @@ impl DisplaySession {
                                 note: None,
                             };
                             let mut reg = registry.write().await;
-                            let _ = reg.register(meta, jpeg_bytes);
+                            let _ = reg.register(meta, &jpeg_bytes);
+                            last_registered = Some(frame);
                         }
                     }
                 }

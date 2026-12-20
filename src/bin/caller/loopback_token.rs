@@ -399,7 +399,7 @@ mod tests {
             refusal_error_message().contains(marker),
             "the refusal copy lost the marker the dashboard detects"
         );
-        let app = include_str!("../../../static/app.html");
+        let app = crate::web_gateway::static_assets::app_html();
         for needle in [
             // The detection marker, at the shared fetch chokepoint…
             "LOOPBACK_STALE_TOKEN_MARKER = 'per-boot admission token'",

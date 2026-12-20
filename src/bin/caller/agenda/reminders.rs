@@ -463,6 +463,53 @@ impl SessionLineageRole {
     }
 }
 
+const JOURNAL_PREFIX_CHECK_LEN: usize = 64;
+
+/// File identity for incremental journal convergence: detects atomic
+/// replacement (inode change on Unix) and same-length in-place rewrites
+/// (mtime change), so `refresh_if_stale` only folds appended tails when
+/// the underlying file is provably a pure append.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct JournalFileIdentity {
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    mtime: Option<std::time::SystemTime>,
+}
+
+impl JournalFileIdentity {
+    fn from_meta(meta: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            Self {
+                dev: meta.dev(),
+                ino: meta.ino(),
+                mtime: meta.modified().ok(),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            Self {
+                mtime: meta.modified().ok(),
+            }
+        }
+    }
+
+    fn same_file(self, other: Self) -> bool {
+        #[cfg(unix)]
+        {
+            self.dev == other.dev && self.ino == other.ino
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = other;
+            true
+        }
+    }
+}
+
 /// The append-only delivery ledger. `prepare` records are fsync'd — the
 /// brief's "journal fsync'd before delivery" is load-bearing for the
 /// at-least-once contract.
@@ -475,6 +522,15 @@ pub(crate) struct OccurrenceJournal {
     append_lock: std::fs::File,
     state: BTreeMap<String, OccurrenceProgress>,
     folded_len: u64,
+    /// Identity `(dev, ino, mtime)` of the file snapshot reflected in `state`.
+    file_id: Option<JournalFileIdentity>,
+    /// First up to `JOURNAL_PREFIX_CHECK_LEN` bytes of the folded file,
+    /// verified before incremental suffix reads to detect in-place rewrites.
+    prefix_buf: [u8; JOURNAL_PREFIX_CHECK_LEN],
+    prefix_len: usize,
+    /// True when the last folded non-empty file did not end with `\n`
+    /// (crash-torn or in-flight tail), forcing a full refold on next growth.
+    has_unterminated_tail: bool,
     /// Max lease generation observed across every folded row — the Q1
     /// reseed floor ([`journal_generation_floor`]): lease acquisition
     /// never mints a generation at or below what rows already record,
@@ -486,6 +542,8 @@ pub(crate) struct OccurrenceJournal {
 
 impl OccurrenceJournal {
     pub(crate) fn open(dir: &Path) -> std::io::Result<Self> {
+        use std::io::Read as _;
+
         std::fs::create_dir_all(dir)?;
         let path = dir.join(JOURNAL_FILE);
         let append_lock = std::fs::File::options()
@@ -494,25 +552,61 @@ impl OccurrenceJournal {
             .read(true)
             .write(true)
             .open(dir.join(JOURNAL_LOCK_FILE))?;
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(err) => return Err(err),
-        };
-        let (state, folded_len, max_generation) = fold_journal(&bytes);
         let file = std::fs::File::options()
             .create(true)
             .append(true)
             .open(&path)?;
+        let mut reader = std::fs::File::open(&path)?;
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes)?;
+        let file_id = reader
+            .metadata()
+            .ok()
+            .map(|meta| JournalFileIdentity::from_meta(&meta));
+        let (state, folded_len, max_generation) = fold_journal(&bytes);
+        let mut prefix_buf = [0u8; JOURNAL_PREFIX_CHECK_LEN];
+        let prefix_len = bytes.len().min(JOURNAL_PREFIX_CHECK_LEN);
+        prefix_buf[..prefix_len].copy_from_slice(&bytes[..prefix_len]);
+        let has_unterminated_tail = !bytes.is_empty() && bytes.last() != Some(&b'\n');
         Ok(Self {
             path,
             file,
             append_lock,
             state,
             folded_len,
+            file_id,
+            prefix_buf,
+            prefix_len,
+            has_unterminated_tail,
             max_generation,
             stamp: None,
         })
+    }
+
+    fn set_prefix_from_full(&mut self, bytes: &[u8]) {
+        let n = bytes.len().min(JOURNAL_PREFIX_CHECK_LEN);
+        self.prefix_buf[..n].copy_from_slice(&bytes[..n]);
+        self.prefix_len = n;
+    }
+
+    fn extend_prefix_with_suffix(&mut self, suffix: &[u8]) {
+        if self.prefix_len < JOURNAL_PREFIX_CHECK_LEN {
+            let need = JOURNAL_PREFIX_CHECK_LEN - self.prefix_len;
+            let take = suffix.len().min(need);
+            self.prefix_buf[self.prefix_len..self.prefix_len + take]
+                .copy_from_slice(&suffix[..take]);
+            self.prefix_len += take;
+        }
+    }
+
+    fn apply_full_fold(&mut self, bytes: &[u8], file_id: Option<JournalFileIdentity>) {
+        let (state, folded_len, max_generation) = fold_journal(bytes);
+        self.state = state;
+        self.folded_len = folded_len;
+        self.file_id = file_id;
+        self.set_prefix_from_full(bytes);
+        self.has_unterminated_tail = !bytes.is_empty() && bytes.last() != Some(&b'\n');
+        self.max_generation = max_generation;
     }
 
     /// Install (or refresh) the writer stamp: appends fill their
@@ -687,6 +781,8 @@ impl OccurrenceJournal {
     }
 
     fn append_locked(&mut self, record: &OccurrenceRecord) -> std::io::Result<()> {
+        use std::io::Read as _;
+
         // Readers deliberately withhold an unterminated tail because it
         // may be another thread's in-flight append. Occurrence writes are
         // serialized by `append_lock`, so the next lock holder is the safe
@@ -694,12 +790,21 @@ impl OccurrenceJournal {
         // Refresh first so our fold absorbs any complete rows a previous
         // writer landed.
         self.refresh_if_stale()?;
+        if self.file_id.is_none() {
+            self.file = std::fs::File::options()
+                .create(true)
+                .append(true)
+                .open(&self.path)?;
+        }
         if self.terminate_torn_tail()? {
-            let bytes = std::fs::read(&self.path)?;
-            let (state, folded_len, max_generation) = fold_journal(&bytes);
-            self.state = state;
-            self.folded_len = folded_len;
-            self.max_generation = max_generation;
+            let mut reader = std::fs::File::open(&self.path)?;
+            let mut bytes = Vec::new();
+            reader.read_to_end(&mut bytes)?;
+            let file_id = reader
+                .metadata()
+                .ok()
+                .map(|meta| JournalFileIdentity::from_meta(&meta));
+            self.apply_full_fold(&bytes, file_id);
         }
 
         let stamped;
@@ -726,7 +831,12 @@ impl OccurrenceJournal {
         } else {
             self.file.sync_data()?;
         }
+        self.extend_prefix_with_suffix(line.as_bytes());
         self.folded_len += line.len() as u64;
+        self.has_unterminated_tail = false;
+        if let Ok(meta) = self.file.metadata() {
+            self.file_id = Some(JournalFileIdentity::from_meta(&meta));
+        }
         if let Some(generation) = record.generation {
             self.max_generation = self.max_generation.max(generation);
         }
@@ -763,22 +873,84 @@ impl OccurrenceJournal {
         Ok(true)
     }
 
-    /// Refold when another co-homed daemon appended (same convergence
-    /// trick as the op log; see the module docs for the honest limits).
+    /// Converge with appends made by another co-homed daemon or reader
+    /// handle (same pattern as `AgendaStore::refresh_if_stale`). Pure
+    /// appends fold incrementally from `self.folded_len`; truncation,
+    /// in-place rewrite, inode replacement, or a previously unterminated
+    /// tail falls back to a full refold from byte 0.
     pub(crate) fn refresh_if_stale(&mut self) -> std::io::Result<()> {
-        let disk_len = match std::fs::metadata(&self.path) {
-            Ok(meta) => meta.len(),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => 0,
+        use std::io::{Read as _, Seek as _};
+
+        let meta = match std::fs::metadata(&self.path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if self.folded_len != 0 || !self.state.is_empty() || self.file_id.is_some() {
+                    self.apply_full_fold(&[], None);
+                }
+                return Ok(());
+            }
             Err(err) => return Err(err),
         };
-        if disk_len == self.folded_len {
+        let disk_len = meta.len();
+        let disk_id = JournalFileIdentity::from_meta(&meta);
+        if disk_len == self.folded_len && self.file_id == Some(disk_id) {
             return Ok(());
         }
-        let bytes = std::fs::read(&self.path)?;
-        let (state, folded_len, max_generation) = fold_journal(&bytes);
-        self.state = state;
-        self.folded_len = folded_len;
-        self.max_generation = max_generation;
+
+        let same_file = self.file_id.is_some_and(|prev| prev.same_file(disk_id));
+        if !same_file {
+            self.file = std::fs::File::options()
+                .create(true)
+                .append(true)
+                .open(&self.path)?;
+        }
+
+        if same_file
+            && disk_len > self.folded_len
+            && self.folded_len > 0
+            && !self.has_unterminated_tail
+        {
+            let mut reader = std::fs::File::open(&self.path)?;
+            let reader_meta = reader.metadata()?;
+            let reader_id = JournalFileIdentity::from_meta(&reader_meta);
+            let reader_len = reader_meta.len();
+            if self.file_id.is_some_and(|prev| prev.same_file(reader_id))
+                && reader_len >= self.folded_len
+            {
+                let mut check = [0u8; JOURNAL_PREFIX_CHECK_LEN];
+                let prefix_matches = reader.read_exact(&mut check[..self.prefix_len]).is_ok()
+                    && check[..self.prefix_len] == self.prefix_buf[..self.prefix_len];
+                if prefix_matches {
+                    reader.seek(std::io::SeekFrom::Start(self.folded_len))?;
+                    let mut suffix =
+                        Vec::with_capacity(reader_len.saturating_sub(self.folded_len) as usize);
+                    reader.read_to_end(&mut suffix)?;
+                    if !suffix.is_empty() {
+                        let post_id = reader
+                            .metadata()
+                            .ok()
+                            .map(|m| JournalFileIdentity::from_meta(&m))
+                            .unwrap_or(reader_id);
+                        fold_lines_into(&suffix, &mut self.state, &mut self.max_generation);
+                        self.extend_prefix_with_suffix(&suffix);
+                        self.folded_len += suffix.len() as u64;
+                        self.has_unterminated_tail = suffix.last() != Some(&b'\n');
+                        self.file_id = Some(post_id);
+                        return Ok(());
+                    }
+                }
+            }
+        }
+
+        let mut reader = std::fs::File::open(&self.path)?;
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes)?;
+        let final_id = reader
+            .metadata()
+            .ok()
+            .map(|m| JournalFileIdentity::from_meta(&m))
+            .or(Some(disk_id));
+        self.apply_full_fold(&bytes, final_id);
         Ok(())
     }
 
@@ -943,14 +1115,16 @@ fn fold_record_into(entry: &mut OccurrenceProgress, record: &OccurrenceRecord) {
     }
 }
 
-fn fold_journal(bytes: &[u8]) -> (BTreeMap<String, OccurrenceProgress>, u64, u64) {
+fn fold_lines_into(
+    bytes: &[u8],
+    state: &mut BTreeMap<String, OccurrenceProgress>,
+    max_generation: &mut u64,
+) {
     // A fully encoded final record is safe to fold even before its newline
     // becomes visible. A genuinely partial record fails the typed parse and
     // is retried when the file grows; unlike the raw serving lane, the fold
     // has no cursor slot to expose prematurely.
     let text = String::from_utf8_lossy(bytes);
-    let mut state: BTreeMap<String, OccurrenceProgress> = BTreeMap::new();
-    let mut max_generation = 0u64;
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -959,7 +1133,7 @@ fn fold_journal(bytes: &[u8]) -> (BTreeMap<String, OccurrenceProgress>, u64, u64
         match serde_json::from_str::<OccurrenceRecord>(line) {
             Ok(record) => {
                 if let Some(generation) = record.generation {
-                    max_generation = max_generation.max(generation);
+                    *max_generation = (*max_generation).max(generation);
                 }
                 fold_record_into(
                     state.entry(record.occurrence_id.clone()).or_default(),
@@ -972,6 +1146,12 @@ fn fold_journal(bytes: &[u8]) -> (BTreeMap<String, OccurrenceProgress>, u64, u64
             }
         }
     }
+}
+
+fn fold_journal(bytes: &[u8]) -> (BTreeMap<String, OccurrenceProgress>, u64, u64) {
+    let mut state: BTreeMap<String, OccurrenceProgress> = BTreeMap::new();
+    let mut max_generation = 0u64;
+    fold_lines_into(bytes, &mut state, &mut max_generation);
     (state, bytes.len() as u64, max_generation)
 }
 

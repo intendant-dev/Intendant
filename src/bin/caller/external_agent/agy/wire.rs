@@ -3,7 +3,6 @@
 //! reading while the user is deciding on permissions or cancelling.
 
 use super::{error, updates, AgentEvent, ApprovalDecision, CallerError, LOGIN_HINT};
-use crate::external_agent::protocol_watch;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -79,7 +78,6 @@ pub(super) struct Connection<R, W> {
     // retained across select! iterations (e.g. a concurrent interrupt).
     line: Vec<u8>,
     events: mpsc::UnboundedSender<AgentEvent>,
-    watch: Option<protocol_watch::ProtocolWatchHandle>,
     session: String,
     next_id: u64,
     pending: Option<u64>,
@@ -89,18 +87,12 @@ pub(super) struct Connection<R, W> {
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Connection<R, W> {
-    pub(super) fn new(
-        input: R,
-        writer: W,
-        events: mpsc::UnboundedSender<AgentEvent>,
-        watch: Option<protocol_watch::ProtocolWatchHandle>,
-    ) -> Self {
+    pub(super) fn new(input: R, writer: W, events: mpsc::UnboundedSender<AgentEvent>) -> Self {
         Self {
             reader: BufReader::new(input),
             writer,
             line: Vec::new(),
             events,
-            watch,
             session: String::new(),
             next_id: 1,
             pending: None,
@@ -138,14 +130,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Connection<R, W> {
         let value: Value =
             serde_json::from_slice(&self.line).map_err(|e| error(format!("invalid JSON: {e}")))?;
         self.line.clear();
-        if let Some(watch) = &self.watch {
-            for message in watch.observe_all(protocol_watch::agy_findings(&value)) {
-                let _ = self.events.send(AgentEvent::Log {
-                    level: "warn".into(),
-                    message,
-                });
-            }
-        }
         if value["jsonrpc"] != "2.0" {
             return Err(error("expected JSON-RPC 2.0"));
         }
@@ -201,9 +185,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Connection<R, W> {
             return Err(error("this adapter requires ACP protocol version 1"));
         }
         let caps = &init["agentCapabilities"];
-        if let Some(watch) = &self.watch {
-            watch.mark_observed(init["agentInfo"]["version"].as_str().map(str::to_owned));
-        }
         if !servers.is_empty() && caps["mcpCapabilities"]["http"] != true {
             return Err(error("this version of agy lacks HTTP MCP support"));
         }
@@ -426,10 +407,7 @@ mod tests {
             serde_json::to_writer(&mut bytes, reply).unwrap();
             bytes.push(b'\n');
         }
-        (
-            Connection::new(std::io::Cursor::new(bytes), vec![], tx, None),
-            rx,
-        )
+        (Connection::new(std::io::Cursor::new(bytes), vec![], tx), rx)
     }
 
     fn written(c: &TestConnection) -> Vec<Value> {

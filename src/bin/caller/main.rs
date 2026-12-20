@@ -16,8 +16,7 @@ mod background_tasks;
 mod boot_readopt;
 mod bounded_cu_task;
 mod browser_workspace;
-#[path = "../../build_info.rs"]
-mod build_info;
+pub(crate) use intendant_build_info as build_info;
 mod builtin_skills;
 mod capacity;
 mod claude_auth_ceremony;
@@ -32,7 +31,6 @@ mod control;
 mod control_plane;
 mod coordination;
 mod custom_domain;
-mod cutover_absence;
 mod kimi_auth_ceremony;
 pub(crate) use intendant_core::conversation;
 mod cli_descriptor;
@@ -69,7 +67,6 @@ mod global_store;
 mod handover;
 mod hosted_verify;
 mod key_custody;
-mod landing_shepherd;
 mod lease_transcript_staging;
 mod lineage_ledger;
 mod linux_display_env;
@@ -88,7 +85,6 @@ mod pgp_identity;
 mod plugin_registry;
 pub(crate) use intendant_platform::platform;
 mod presence;
-mod presence_dots;
 mod project;
 mod prompts;
 mod provider;
@@ -97,7 +93,6 @@ mod quarantine;
 mod recording;
 mod relay_tunnel;
 mod remote_compute;
-mod safeguards_recast;
 mod sandbox;
 mod schema_validator;
 mod service_mode;
@@ -139,7 +134,7 @@ mod voice_broker;
 mod web_gateway;
 mod web_tls;
 #[cfg(windows)]
-#[path = "../../win_sandbox.rs"]
+#[path = "../../../crates/intendant-runtime/src/win_sandbox.rs"]
 mod win_sandbox;
 mod windows_uia;
 mod worktree;
@@ -540,7 +535,6 @@ fn print_help() {
     println!("    setup                 Install or verify host-level Intendant dependencies");
     println!("    auth                  Manage native provider authentication");
     println!("    codex-cloud           Submit and track ephemeral Codex Cloud workers");
-    println!("    presence-dots         Experimental dots diagnostics and explicitly elected test probes");
     println!();
     println!("SESSION LOGS:");
     println!("    Default: $INTENDANT_HOME/logs/<uuid>/ when INTENDANT_HOME is non-empty;");
@@ -561,7 +555,6 @@ fn print_help() {
     println!("    GEMINI_API_KEY        Google AI API key (for gemini provider)");
     println!("    PROVIDER              Default provider (openai, anthropic, or gemini)");
     println!("    MODEL_NAME            Default model name");
-    println!("    STRUCTURED_OUTPUT     Enable JSON structured output (true/false)");
     println!("    REASONING_EFFORT      Reasoning effort: low, medium, high");
     println!("    REASONING_SUMMARY     Reasoning summary: auto, concise, detailed");
 }
@@ -986,49 +979,6 @@ fn start_fission_lifecycle(
     watcher
 }
 
-fn extract_json(text: &str) -> Option<&str> {
-    // Try to find JSON in ```json code fences
-    if let Some(start) = text.find("```json") {
-        let json_start = start + 7;
-        if let Some(end) = text[json_start..].find("```") {
-            let candidate = text[json_start..json_start + end].trim();
-            if candidate.starts_with('{') {
-                return Some(candidate);
-            }
-        }
-    }
-
-    // Try generic code fences
-    if let Some(start) = text.find("```") {
-        let after_fence = start + 3;
-        let json_start = if let Some(nl) = text[after_fence..].find('\n') {
-            after_fence + nl + 1
-        } else {
-            after_fence
-        };
-        if let Some(end) = text[json_start..].find("```") {
-            let candidate = text[json_start..json_start + end].trim();
-            if candidate.starts_with('{') {
-                return Some(candidate);
-            }
-        }
-    }
-
-    // Try bare JSON - find first { and last }
-    if let Some(start) = text.find('{') {
-        if let Some(end) = text.rfind('}') {
-            if end > start {
-                let candidate = &text[start..=end];
-                if serde_json::from_str::<serde_json::Value>(candidate).is_ok() {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-
-    None
-}
-
 /// Parse a `BRIEF: ...` line from the model's last response.
 /// Returns `(brief_text, was_explicit)` — `was_explicit` is false when falling back.
 fn parse_brief(text: &str) -> (String, bool) {
@@ -1095,64 +1045,6 @@ fn extract_brief_from_text(text: &str) -> String {
         }
     }
     sentences
-}
-
-/// Returns (json_string, had_context_directives).
-/// Empty json_string means no commands to execute.
-fn apply_context_directives(json_str: &str, conversation: &mut Conversation) -> (String, bool) {
-    let mut value: serde_json::Value = match serde_json::from_str(json_str) {
-        Ok(v) => v,
-        Err(_) => return (json_str.to_string(), false),
-    };
-
-    let mut had_context = false;
-
-    if let Some(context) = value.get("context").cloned() {
-        had_context = true;
-
-        // Apply drop_turns
-        if let Some(drops) = context.get("drop_turns").and_then(|d| d.as_array()) {
-            let indices: Vec<usize> = drops
-                .iter()
-                .filter_map(|v| v.as_u64().map(|n| n as usize))
-                .collect();
-            conversation.drop_turns(&indices);
-        }
-
-        // Apply summarize
-        if let Some(summarize) = context.get("summarize") {
-            if let (Some(turns), Some(summary)) = (
-                summarize.get("turns").and_then(|t| t.as_array()),
-                summarize.get("summary").and_then(|s| s.as_str()),
-            ) {
-                let indices: Vec<usize> = turns
-                    .iter()
-                    .filter_map(|v| v.as_u64().map(|n| n as usize))
-                    .collect();
-                conversation.summarize_turns(&indices, summary);
-            }
-        }
-
-        // Strip context field before passing to agent
-        if let Some(obj) = value.as_object_mut() {
-            obj.remove("context");
-        }
-    }
-
-    // Check if there are commands; if not, return empty to signal no commands
-    let has_commands = value
-        .get("commands")
-        .and_then(|c| c.as_array())
-        .is_some_and(|a| !a.is_empty());
-
-    if !has_commands {
-        return (String::new(), had_context);
-    }
-
-    (
-        serde_json::to_string(&value).unwrap_or_else(|_| json_str.to_string()),
-        had_context,
-    )
 }
 
 /// Finalize a command batch before dispatch by normalizing legacy command
@@ -2317,19 +2209,6 @@ async fn normal_main() -> Result<(), CallerError> {
     if env::args().nth(1).as_deref() == Some("codex-cloud") {
         let argv: Vec<String> = env::args().skip(2).collect();
         return match codex_cloud::run(argv).await {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                eprintln!("error: {e}");
-                std::process::exit(1);
-            }
-        };
-    }
-
-    // Explicit read-only diagnostic; this does not select a Presence provider
-    // or start a daemon, dot, call, or desktop session.
-    if env::args().nth(1).as_deref() == Some("presence-dots") {
-        let argv: Vec<String> = env::args().skip(2).collect();
-        return match presence_dots::run(argv).await {
             Ok(()) => Ok(()),
             Err(e) => {
                 eprintln!("error: {e}");

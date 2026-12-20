@@ -3789,7 +3789,7 @@ mod tests {
     /// fails). Those copies can't derive from this file, so these tests pin
     /// their ID SETS to the builtin catalog — labels and prose stay free.
     fn app_html() -> &'static str {
-        include_str!("../../../../static/app.html")
+        crate::web_gateway::static_assets::app_html()
     }
 
     fn slice_between<'a>(hay: &'a str, start: &str, end: &str) -> &'a str {

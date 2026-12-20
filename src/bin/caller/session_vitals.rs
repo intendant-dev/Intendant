@@ -2244,34 +2244,48 @@ pub(crate) fn spawn_session_vitals_producer(
         async move {
             let mut prober = GitVitalsProber::default();
             let mut tick_seq: u64 = 0;
+            let mut prev_empty = false;
             loop {
-                let mut tick_cache: HashMap<PathBuf, Option<SessionGitVitals>> = HashMap::new();
-                let mut tick_ledger = TickLedger::default();
                 // Live targets every tick; restored targets exactly once
                 // (the boot paint) until live evidence upgrades them —
-                // see [`TargetOrigin`].
-                for (session_id, cwd) in registry.snapshot_probe() {
-                    let mut probed =
-                        probe_cached(&mut prober, &mut tick_cache, &mut tick_ledger, &cwd).await;
-                    if probed.is_none() {
-                        // A dead activity locus (worktree deleted, checkout
-                        // gone) falls back to the registered root in the
-                        // same tick so the chip never blanks.
-                        if let Some(root) = registry.demote_locus(&session_id, &cwd) {
-                            probed =
-                                probe_cached(&mut prober, &mut tick_cache, &mut tick_ledger, &root)
-                                    .await;
+                // see [`TargetOrigin`]. When there are zero live targets on
+                // consecutive ticks, skip advancing `tick_seq` and replacing
+                // the watch value so idle daemons don't wake `coordination::radar`
+                // every 5 s with empty ledgers.
+                let targets = registry.snapshot_probe();
+                let is_empty = targets.is_empty();
+                if !is_empty || !prev_empty {
+                    let mut tick_cache: HashMap<PathBuf, Option<SessionGitVitals>> = HashMap::new();
+                    let mut tick_ledger = TickLedger::default();
+                    for (session_id, cwd) in targets {
+                        let mut probed =
+                            probe_cached(&mut prober, &mut tick_cache, &mut tick_ledger, &cwd)
+                                .await;
+                        if probed.is_none() {
+                            // A dead activity locus (worktree deleted, checkout
+                            // gone) falls back to the registered root in the
+                            // same tick so the chip never blanks.
+                            if let Some(root) = registry.demote_locus(&session_id, &cwd) {
+                                probed = probe_cached(
+                                    &mut prober,
+                                    &mut tick_cache,
+                                    &mut tick_ledger,
+                                    &root,
+                                )
+                                .await;
+                            }
                         }
+                        hub.apply(&session_id, |vitals| vitals.git = probed);
+                        registry.mark_probed(&session_id);
                     }
-                    hub.apply(&session_id, |vitals| vitals.git = probed);
-                    registry.mark_probed(&session_id);
+                    tick_seq += 1;
+                    status_tx.send_replace(GitStatusLedger {
+                        seq: tick_seq,
+                        dirty_by_toplevel: Arc::new(tick_ledger.dirty_by_toplevel),
+                        toplevel_by_cwd: Arc::new(tick_ledger.toplevel_by_cwd),
+                    });
                 }
-                tick_seq += 1;
-                status_tx.send_replace(GitStatusLedger {
-                    seq: tick_seq,
-                    dirty_by_toplevel: Arc::new(tick_ledger.dirty_by_toplevel),
-                    toplevel_by_cwd: Arc::new(tick_ledger.toplevel_by_cwd),
-                });
+                prev_empty = is_empty;
                 // Wait out the cadence, or probe immediately when the
                 // maintainer sees a backend VCS notice. `Notify` holds at
                 // most one stored permit, so a burst of notices (a merge

@@ -4414,30 +4414,39 @@ impl DeltaCoalesceBuffer {
 /// Per-token `ModelResponseDelta` events are coalesced here — the single
 /// outbound choke point — instead of fanning one wire line (and one WS
 /// message per connection) out per token: delta text buffers per session
-/// and flushes on a ~40ms tick, when the buffer crosses a size cap, or
-/// IMMEDIATELY before any non-delta event is forwarded, so deltas never
-/// reorder against other events and per-session text order is preserved.
+/// and flushes via an on-demand ~40ms timer (armed only while deltas are
+/// buffered so idle daemons incur zero timer wakes), when the buffer crosses
+/// a size cap, or IMMEDIATELY before any non-delta event is forwarded, so
+/// deltas never reorder against other events and per-session text order is
+/// preserved.
 pub fn spawn_outbound_broadcaster(
     mut event_rx: tokio::sync::broadcast::Receiver<AppEvent>,
     outbound_tx: tokio::sync::broadcast::Sender<String>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut deltas = DeltaCoalesceBuffer::default();
-        let mut flush_tick = tokio::time::interval(DELTA_COALESCE_INTERVAL);
-        flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut flush_sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
         loop {
+            let has_pending_flush = flush_sleep.is_some();
             tokio::select! {
                 recv = event_rx.recv() => match recv {
                     Ok(AppEvent::ModelResponseDelta { session_id, text }) => {
                         deltas.push(&session_id, &text);
                         if deltas.should_flush_early() {
                             deltas.flush(&outbound_tx);
+                            flush_sleep = None;
+                        } else if flush_sleep.is_none() {
+                            flush_sleep =
+                                Some(Box::pin(tokio::time::sleep(DELTA_COALESCE_INTERVAL)));
                         }
                     }
                     Ok(event) => {
                         // Ordering barrier: buffered deltas were emitted
                         // before this event — flush them first.
-                        deltas.flush(&outbound_tx);
+                        if !deltas.pending.is_empty() {
+                            deltas.flush(&outbound_tx);
+                            flush_sleep = None;
+                        }
                         if let Some(outbound) = app_event_to_outbound(&event) {
                             if let Ok(json) = serde_json::to_string(&outbound) {
                                 let _ = outbound_tx.send(json);
@@ -4450,7 +4459,15 @@ pub fn spawn_outbound_broadcaster(
                         break;
                     }
                 },
-                _ = flush_tick.tick() => deltas.flush(&outbound_tx),
+                _ = async {
+                    match flush_sleep.as_mut() {
+                        Some(sleep) => sleep.as_mut().await,
+                        None => std::future::pending().await,
+                    }
+                }, if has_pending_flush => {
+                    deltas.flush(&outbound_tx);
+                    flush_sleep = None;
+                }
             }
         }
     })

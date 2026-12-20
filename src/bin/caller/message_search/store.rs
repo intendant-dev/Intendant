@@ -16,11 +16,56 @@
 use super::cursor::SourceCursor;
 use super::record::{MessageRecord, SupersessionMark, PARSER_VERSION};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 const MANIFEST_NAME: &str = "manifest.json";
 const LOCK_NAME: &str = "writer.lock";
+const MANIFEST_CACHE_MAX_STORES: usize = 16;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ManifestFileFingerprint {
+    len: u64,
+    mtime_nanos: u128,
+    ctime_nanos: i128,
+    dev: u64,
+    ino: u64,
+}
+
+impl ManifestFileFingerprint {
+    fn from_metadata(meta: &std::fs::Metadata) -> Option<Self> {
+        if !meta.is_file() {
+            return None;
+        }
+        let mtime_nanos = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let ctime_nanos = crate::platform::metadata_ctime_nanos(meta);
+        let (dev, ino) = crate::platform::metadata_dev_ino(meta);
+        Some(Self {
+            len: meta.len(),
+            mtime_nanos,
+            ctime_nanos,
+            dev,
+            ino,
+        })
+    }
+}
+
+struct CachedManifest {
+    fingerprint: ManifestFileFingerprint,
+    manifest: Manifest,
+}
+
+fn manifest_cache() -> &'static Mutex<HashMap<PathBuf, CachedManifest>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedManifest>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 /// A lockfile older than this is a crashed holder; take it over. The lock
 /// guards efficiency, not correctness, so takeover errs brisk.
 const LOCK_STALE_MS: i64 = 5 * 60 * 1000;
@@ -134,20 +179,67 @@ impl Store {
     }
 
     fn read_manifest(&self) -> Manifest {
-        let raw = match std::fs::read_to_string(self.manifest_path()) {
-            Ok(raw) => raw,
-            Err(_) => return Manifest::default(),
+        let path = self.manifest_path();
+        let stat_fp = match std::fs::metadata(&path) {
+            Ok(meta) => ManifestFileFingerprint::from_metadata(&meta),
+            Err(_) => {
+                let mut cache = manifest_cache().lock().unwrap_or_else(|e| e.into_inner());
+                cache.remove(&path);
+                return Manifest::default();
+            }
         };
+        if let Some(fp) = stat_fp.as_ref() {
+            let cache = manifest_cache().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = cache.get(&path).filter(|entry| &entry.fingerprint == fp) {
+                return entry.manifest.clone();
+            }
+        }
+
+        let mut file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(_) => {
+                let mut cache = manifest_cache().lock().unwrap_or_else(|e| e.into_inner());
+                cache.remove(&path);
+                return Manifest::default();
+            }
+        };
+        // Stat the open file descriptor so the cached fingerprint matches
+        // the exact inode bytes we parse, even across concurrent renames.
+        let fd_fp = file
+            .metadata()
+            .ok()
+            .and_then(|meta| ManifestFileFingerprint::from_metadata(&meta));
+        let mut raw = String::new();
+        if file.read_to_string(&mut raw).is_err() {
+            return Manifest::default();
+        }
         match serde_json::from_str::<Manifest>(&raw) {
-            Ok(manifest) => manifest,
+            Ok(manifest) => {
+                if let Some(fp) = fd_fp {
+                    let mut cache = manifest_cache().lock().unwrap_or_else(|e| e.into_inner());
+                    if cache.len() >= MANIFEST_CACHE_MAX_STORES && !cache.contains_key(&path) {
+                        cache.clear();
+                    }
+                    cache.insert(
+                        path,
+                        CachedManifest {
+                            fingerprint: fp,
+                            manifest: manifest.clone(),
+                        },
+                    );
+                }
+                manifest
+            }
             Err(err) => {
                 // Corrupt manifest: quarantine it and rebuild from empty —
                 // generations are re-derivable from sources (plan §6).
                 eprintln!("[message-search] corrupt manifest ({err}); quarantining");
                 let _ = std::fs::rename(
-                    self.manifest_path(),
+                    &path,
                     self.root.join(format!("manifest.corrupt-{}", now_ms())),
                 );
+                let mut cache = manifest_cache().lock().unwrap_or_else(|e| e.into_inner());
+                cache.remove(&path);
                 Manifest::default()
             }
         }
@@ -405,7 +497,27 @@ impl Store {
         // on every publish flush — indentation was pure write
         // amplification.
         let body = serde_json::to_string(manifest).map_err(std::io::Error::other)?;
-        crate::file_watcher::atomic_write(&self.manifest_path(), body.as_bytes())
+        let path = self.manifest_path();
+        crate::file_watcher::atomic_write(&path, body.as_bytes())?;
+        let mut cache = manifest_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(fp) = std::fs::metadata(&path)
+            .ok()
+            .and_then(|meta| ManifestFileFingerprint::from_metadata(&meta))
+        {
+            if cache.len() >= MANIFEST_CACHE_MAX_STORES && !cache.contains_key(&path) {
+                cache.clear();
+            }
+            cache.insert(
+                path,
+                CachedManifest {
+                    fingerprint: fp,
+                    manifest: manifest.clone(),
+                },
+            );
+        } else {
+            cache.remove(&path);
+        }
+        Ok(())
     }
 }
 

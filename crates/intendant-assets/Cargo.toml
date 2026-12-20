@@ -1,0 +1,13 @@
+[package]
+name = "intendant-assets"
+version = "0.2.0-alpha.7"
+edition = "2021"
+license = "MIT"
+description = "Embedded dashboard static assets, app.html assembly, WASM freshness checks, and build-time pre-gzip compression isolated from the main intendant crate."
+
+[dependencies]
+flate2 = "1"
+
+[build-dependencies]
+app-html-assembler = { path = "../app-html-assembler" }
+flate2 = "1"

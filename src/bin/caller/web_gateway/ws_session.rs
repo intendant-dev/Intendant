@@ -302,6 +302,12 @@ pub(crate) fn bootstrap_cache_resync_lines(
 /// once this lane fills and the forwarders park.
 pub(crate) const TERMINAL_FORWARD_LANE_CAP: usize = 16;
 
+/// Idle-tab authority recheck cadence for `/ws` outbound loops: coarsened from
+/// `LIVE_AUTHORITY_RECHECK_INTERVAL` (250 ms) to cut idle `stat(iam.json)` load
+/// 8x per open tab while still noticing revocations within 2 s (active frames
+/// still recheck synchronously).
+const WS_IDLE_AUTHORITY_RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Outbound half of a local `/ws` session: broadcast + direct responses ->
 /// the WebSocket, converting each input-authority change into a personalized
 /// `display_input_authority_state` wire message. Connection IDs never leave
@@ -343,8 +349,7 @@ pub(crate) async fn ws_outbound_task(
 ) {
     let mut bootstrap_flushed = false;
     let mut terminal_lane_open = true;
-    let mut authority_tick =
-        tokio::time::interval(crate::dashboard_control::LIVE_AUTHORITY_RECHECK_INTERVAL);
+    let mut authority_tick = tokio::time::interval(WS_IDLE_AUTHORITY_RECHECK_INTERVAL);
     authority_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {

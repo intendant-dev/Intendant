@@ -1,0 +1,47 @@
+[package]
+name = "intendant-runtime"
+version = "0.2.0-alpha.7"
+edition = "2021"
+license = "MIT"
+description = "Sandboxed command executor subprocess for Intendant. Never holds model API keys."
+
+[[bin]]
+name = "intendant-runtime"
+path = "src/main.rs"
+
+[dependencies]
+intendant-core = { path = "../intendant-core" }
+intendant-build-info = { path = "../intendant-build-info" }
+tokio = { version = "1.0", features = ["full"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2"
+chrono = "0.4"
+env_logger = { version = "0.11", default-features = false }
+regex = "1.5"
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"], default-features = false }
+html2text = "0.17"
+portable-pty = "0.9"
+futures-util = "0.3"
+dirs = "6"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+bytes = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_Environment",
+] }
+
+[dev-dependencies]
+tempfile = "3"

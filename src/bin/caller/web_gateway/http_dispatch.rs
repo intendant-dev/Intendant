@@ -3112,9 +3112,11 @@ pub(crate) async fn serve_http_request(
                 asset_version(),
                 StaticAssetView {
                     content_type: "text/html; charset=utf-8",
-                    body: app_html.as_bytes(),
+                    payload: StaticAssetPayload::Inline {
+                        body: app_html.as_bytes(),
+                        gzip: Some(gzip),
+                    },
                     etag,
-                    gzip: Some(gzip),
                     cache_control: Some("no-cache"),
                 },
                 reuse,

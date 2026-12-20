@@ -90,6 +90,11 @@ pub(crate) const WORKTREE_OBSERVED_PATHS_PER_SESSION: usize = 32;
 
 pub(crate) const EXTERNAL_TRANSCRIPT_CACHE_LIMIT: usize = 32;
 
+/// Total estimated in-memory byte ceiling across all cached external
+/// transcripts (64 MiB). Enforced alongside [`EXTERNAL_TRANSCRIPT_CACHE_LIMIT`]
+/// so up to 32 multi-MB transcripts cannot pin gigabytes of heap.
+pub(crate) const EXTERNAL_TRANSCRIPT_CACHE_MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
 pub(crate) const SESSION_LIST_ROW_CACHE_LIMIT: usize = 8_192;
 
 /// Ceiling for explicit numeric `limit=` requests, and the cache-slot key the
@@ -141,6 +146,11 @@ pub(crate) struct ExternalTranscriptCacheEntry {
     /// Shared: a cache hit hands out the Arc instead of deep-cloning the
     /// whole parsed transcript per bootstrap/detail request.
     entries: std::sync::Arc<Vec<serde_json::Value>>,
+    /// Approximate resident heap size of `entries`, used to enforce
+    /// [`EXTERNAL_TRANSCRIPT_CACHE_MAX_TOTAL_BYTES`].
+    estimated_bytes: usize,
+    /// Monotonic access sequence for LRU eviction under the entry/byte caps.
+    last_used_seq: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -1909,15 +1919,37 @@ pub(crate) fn intendant_session_list_row_from_dir(
         preview.push_user(task_text);
     }
 
+    const SUMMARIZE_SESSION_LOG_MAX_BYTES: u64 = 64 * 1024 * 1024;
+    const SUMMARIZE_SESSION_LOG_OVERSIZED_HEAD_BYTES: u64 = 256 * 1024;
+    const SUMMARIZE_SESSION_LOG_OVERSIZED_TAIL_BYTES: u64 = 2 * 1024 * 1024;
+    const SUMMARIZE_EVENT_NEEDLES: [&str; 12] = [
+        "session_start",
+        "session_identity",
+        "\"info\"",
+        "\"debug\"",
+        "turn_start",
+        "steer_requested",
+        "model_response",
+        "task_complete",
+        "session_end",
+        "error",
+        "session_capabilities",
+        "round_complete",
+    ];
+
     let jsonl_path = dir.join("session.jsonl");
-    if let Ok(contents) = std::fs::read_to_string(&jsonl_path) {
-        for line in contents.lines() {
+    if let Ok(mut file) = std::fs::File::open(&jsonl_path) {
+        let mut process_line = |line: &str| {
             let line = line.trim();
-            if line.is_empty() {
-                continue;
+            if line.is_empty()
+                || !SUMMARIZE_EVENT_NEEDLES
+                    .iter()
+                    .any(|needle| line.contains(needle))
+            {
+                return;
             }
             let Ok(obj) = serde_json::from_str::<serde_json::Value>(line) else {
-                continue;
+                return;
             };
             let event = obj.get("event").and_then(|v| v.as_str()).unwrap_or("");
             let message = obj.get("message").and_then(|v| v.as_str()).unwrap_or("");
@@ -1946,7 +1978,7 @@ pub(crate) fn intendant_session_list_row_from_dir(
                     canonical_session_id.as_deref(),
                 ) || external_resume_id.as_deref() == Some(event_session_id);
                 if !belongs {
-                    continue;
+                    return;
                 }
             }
 
@@ -2107,6 +2139,58 @@ pub(crate) fn intendant_session_list_row_from_dir(
                     status = "idle".to_string();
                 }
                 _ => {}
+            }
+        };
+
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        if len <= SUMMARIZE_SESSION_LOG_MAX_BYTES {
+            let mut reader = std::io::BufReader::new(file.take(SUMMARIZE_SESSION_LOG_MAX_BYTES));
+            let mut raw = Vec::new();
+            loop {
+                raw.clear();
+                match reader.read_until(b'\n', &mut raw) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => process_line(&String::from_utf8_lossy(&raw)),
+                }
+            }
+        } else {
+            // Oversized log (> 64 MiB): read a bounded header prefix (session
+            // identity, provider/model/task) plus a bounded tail (latest turns,
+            // status, errors, capabilities) so listing sessions never OOMs.
+            let mut head = Vec::new();
+            if (&mut file)
+                .take(SUMMARIZE_SESSION_LOG_OVERSIZED_HEAD_BYTES)
+                .read_to_end(&mut head)
+                .is_ok()
+            {
+                let head_slice: &[u8] = match head.iter().rposition(|&b| b == b'\n') {
+                    Some(nl) => &head[..=nl],
+                    None => &[],
+                };
+                for line in String::from_utf8_lossy(head_slice).lines() {
+                    process_line(line);
+                }
+            }
+            let tail_start = len.saturating_sub(SUMMARIZE_SESSION_LOG_OVERSIZED_TAIL_BYTES);
+            if file.seek(SeekFrom::Start(tail_start)).is_ok() {
+                let mut tail = Vec::new();
+                if (&mut file)
+                    .take(SUMMARIZE_SESSION_LOG_OVERSIZED_TAIL_BYTES)
+                    .read_to_end(&mut tail)
+                    .is_ok()
+                {
+                    let tail_slice: &[u8] = if tail_start > 0 {
+                        match tail.iter().position(|&b| b == b'\n') {
+                            Some(nl) => &tail[nl + 1..],
+                            None => &[],
+                        }
+                    } else {
+                        &tail
+                    };
+                    for line in String::from_utf8_lossy(tail_slice).lines() {
+                        process_line(line);
+                    }
+                }
             }
         }
     }

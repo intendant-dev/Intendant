@@ -39,7 +39,6 @@ pub(crate) async fn spawn_driver(
     api: KimiApi,
     shared: Arc<KimiSharedState>,
     event_tx: mpsc::UnboundedSender<AgentEvent>,
-    protocol_watch: Option<super::super::protocol_watch::ProtocolWatchHandle>,
 ) -> Result<
     (
         mpsc::UnboundedSender<WsCommand>,
@@ -49,14 +48,7 @@ pub(crate) async fn spawn_driver(
 > {
     let (command_tx, command_rx) = mpsc::unbounded_channel();
     let (ready_tx, ready_rx) = oneshot::channel();
-    let handle = tokio::spawn(driver_task(
-        api,
-        shared,
-        event_tx,
-        protocol_watch,
-        command_rx,
-        ready_tx,
-    ));
+    let handle = tokio::spawn(driver_task(api, shared, event_tx, command_rx, ready_tx));
     match tokio::time::timeout(Duration::from_secs(15), ready_rx).await {
         Ok(Ok(Ok(()))) => Ok((command_tx, handle)),
         Ok(Ok(Err(error))) => {
@@ -93,7 +85,6 @@ async fn driver_task(
     api: KimiApi,
     shared: Arc<KimiSharedState>,
     event_tx: mpsc::UnboundedSender<AgentEvent>,
-    protocol_watch: Option<super::super::protocol_watch::ProtocolWatchHandle>,
     mut commands: mpsc::UnboundedReceiver<WsCommand>,
     ready: oneshot::Sender<Result<(), CallerError>>,
 ) {
@@ -238,9 +229,6 @@ async fn driver_task(
                         }
                         Some(WsCommand::Shutdown) | None => {
                             let _ = socket.close(None).await;
-                            if let Some(watch) = protocol_watch.as_ref() {
-                                watch.flush_async().await;
-                            }
                             return;
                         }
                     }
@@ -249,16 +237,6 @@ async fn driver_task(
                     match frame {
                         Some(Ok(Message::Text(text))) => {
                             let Ok(value) = serde_json::from_str::<Value>(&text) else {
-                                if let Some(watch) = protocol_watch.as_ref() {
-                                    if let Some(message) = watch.observe(
-                                        super::super::protocol_watch::ProtocolFinding::malformed(),
-                                    ) {
-                                        let _ = event_tx.send(AgentEvent::Log {
-                                            level: "warn".into(),
-                                            message,
-                                        });
-                                    }
-                                }
                                 let _ = event_tx.send(AgentEvent::Log {
                                     level: "warn".into(),
                                     message: "Kimi sent malformed JSON on its event stream".into(),
@@ -273,18 +251,6 @@ async fn driver_task(
                                 )
                             {
                                 continue;
-                            }
-                            if event_frame {
-                                if let Some(watch) = protocol_watch.as_ref() {
-                                    for message in watch.observe_all(
-                                        super::super::protocol_watch::kimi_findings(&value),
-                                    ) {
-                                        let _ = event_tx.send(AgentEvent::Log {
-                                            level: "warn".into(),
-                                            message,
-                                        });
-                                    }
-                                }
                             }
                             match value.get("type").and_then(Value::as_str).unwrap_or_default() {
                                 "ping" => {

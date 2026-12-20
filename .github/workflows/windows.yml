@@ -99,21 +99,23 @@ jobs:
         if: runner.environment == 'github-hosted' && runner.os == 'macOS'
         run: brew install pkg-config libvpx
 
-      - name: cargo check (package bins)
-        run: cargo check -p intendant --bins --locked --target ${{ matrix.target }}
+      - name: cargo check (binaries)
+        run: cargo check -p intendant -p intendant-runtime -p intendant-connect --locked --target ${{ matrix.target }}
 
       - name: cargo check (library crates)
-        run: cargo check -p intendant-core -p intendant-custody -p intendant-display -p intendant-platform -p owner-plane-core -p owner-plane-reducer --locked --target ${{ matrix.target }}
+        run: cargo check -p intendant-assets -p intendant-build-info -p intendant-core -p intendant-custody -p intendant-display -p intendant-platform --locked --target ${{ matrix.target }}
 
-      - name: cargo test (package bins)
-        run: cargo test -p intendant --bins --locked --target ${{ matrix.target }}
+      - name: cargo test (binaries)
+        run: cargo test -p intendant-runtime -p intendant-connect -p intendant --bins --locked --target ${{ matrix.target }}
 
       - name: cargo test (library crates)
-        run: cargo test -p intendant-core -p intendant-custody -p intendant-display -p intendant-platform -p owner-plane-core -p owner-plane-reducer --locked --target ${{ matrix.target }}
+        run: cargo test -p intendant-core -p intendant-custody -p intendant-display -p intendant-platform --locked --target ${{ matrix.target }}
 
       - name: cargo test e2e (mock provider, headless)
         if: runner.os == 'Linux'
-        run: cargo test -p intendant --test e2e --locked --target ${{ matrix.target }}
+        run: |
+          cargo build -p intendant-runtime --locked --target ${{ matrix.target }}
+          cargo test -p intendant --test e2e --locked --target ${{ matrix.target }}
 
       - name: Reap job-scoped processes and temp (linux fleet)
         if: always() && runner.environment != 'github-hosted' && runner.os == 'Linux'

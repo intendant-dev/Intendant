@@ -34,8 +34,13 @@ pub(crate) const NUDGE_GRACE_MS: u64 = 45_000;
 /// approvals (or a retry loop) collapses into one push.
 pub(crate) const NUDGE_SESSION_COOLDOWN_MS: u64 = 10 * 60 * 1000;
 
-/// How often the monitor re-evaluates pending requests.
+/// How often the monitor re-evaluates pending requests when work is queued.
 const MONITOR_TICK_MS: u64 = 5_000;
+
+/// Backed-off idle heartbeat when neither `pending` nor `escalations` holds
+/// any work. Any arriving request or urgent escalation wakes immediately on
+/// the event bus and shortens the deadline back to [`MONITOR_TICK_MS`].
+const IDLE_MONITOR_TICK_MS: u64 = 30_000;
 
 /// Live local-dashboard `/ws` connections (the "somebody is watching"
 /// signal). Maintained by the web gateway's WS session lifecycle.
@@ -556,24 +561,46 @@ pub(crate) fn spawn_attention_nudge_monitor(bus: EventBus) {
     let mut events = bus.subscribe();
     tokio::spawn(async move {
         let mut state = MonitorState::new();
-        let mut tick = tokio::time::interval(std::time::Duration::from_millis(MONITOR_TICK_MS));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut active_cadence = false;
+        let sleep = tokio::time::sleep(std::time::Duration::from_millis(IDLE_MONITOR_TICK_MS));
+        tokio::pin!(sleep);
         loop {
             tokio::select! {
                 event = events.recv() => {
                     match event {
-                        Ok(event) => state.observe(&event),
+                        Ok(event) => {
+                            state.observe(&event);
+                            let has_work =
+                                !state.pending.is_empty() || !state.escalations.is_empty();
+                            if has_work != active_cadence {
+                                active_cadence = has_work;
+                                let next_ms = if has_work {
+                                    MONITOR_TICK_MS
+                                } else {
+                                    IDLE_MONITOR_TICK_MS
+                                };
+                                sleep.as_mut().reset(
+                                    tokio::time::Instant::now()
+                                        + std::time::Duration::from_millis(next_ms),
+                                );
+                            }
+                        }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }
                 }
-                _ = tick.tick() => {
+                _ = &mut sleep => {
                     let now = now_unix_ms();
                     let connected = dashboards_connected();
                     if connected {
                         LAST_DASHBOARD_SEEN_UNIX_MS.store(now, Ordering::SeqCst);
                     }
                     if state.pending.is_empty() && state.escalations.is_empty() {
+                        active_cadence = false;
+                        sleep.as_mut().reset(
+                            tokio::time::Instant::now()
+                                + std::time::Duration::from_millis(IDLE_MONITOR_TICK_MS),
+                        );
                         continue;
                     }
                     // Escalations first: marking last_nudge here also
@@ -605,6 +632,16 @@ pub(crate) fn spawn_attention_nudge_monitor(bus: EventBus) {
                             Err(e) => eprintln!("[attention] nudge skipped: {e}"),
                         }
                     }
+                    let has_work = !state.pending.is_empty() || !state.escalations.is_empty();
+                    active_cadence = has_work;
+                    let next_ms = if has_work {
+                        MONITOR_TICK_MS
+                    } else {
+                        IDLE_MONITOR_TICK_MS
+                    };
+                    sleep.as_mut().reset(
+                        tokio::time::Instant::now() + std::time::Duration::from_millis(next_ms),
+                    );
                 }
             }
         }

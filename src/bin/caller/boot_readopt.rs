@@ -720,7 +720,8 @@ pub(crate) fn decide_candidate_with_lens(
     // nudged; the owner's fresh recast is the only lane out.
     if session_safeguards_terminal(home, &resume_root_key) {
         return ReadoptDecision::LeftDead(
-            crate::safeguards_recast::SAFEGUARDS_LEFT_DEAD_REASON.to_string(),
+            "safeguards-flagged — needs a recast in a fresh session; never auto-resumed"
+                .to_string(),
         );
     }
     let project_root =
@@ -1268,35 +1269,10 @@ pub(crate) async fn run_boot_readopt_pass(
             .collect();
         left_dead.retain(|(session, _)| !woken_sessions.contains(session.as_str()));
     }
-    // Safeguards terminals the ladder left down are LISTED durably as
-    // needs-recast: the flag-time lane already parks live flags, so this
-    // covers flags a dead daemon never surfaced and re-states the boot
-    // fact that flagged mid-work sessions were deliberately not resumed.
-    {
-        let recast_entries: Vec<crate::safeguards_recast::RecastRef> = left_dead
-            .iter()
-            .filter(|(_, reason)| {
-                reason.as_str() == crate::safeguards_recast::SAFEGUARDS_LEFT_DEAD_REASON
-            })
-            .map(|(session_id, _)| {
-                let source =
-                    crate::external_wrapper_index::conversation_for_wrapper(&home, session_id)
-                        .map(|(source, _)| source)
-                        .unwrap_or_else(|| "external".to_string());
-                let reason = session_meta_for(&home, session_id)
-                    .and_then(|meta| meta.safeguards_flag)
-                    .map(|flag| flag.reason_preview)
-                    .or_else(|| session_summary_outcome(&home, session_id))
-                    .unwrap_or_else(|| "provider safeguards flagged the conversation".to_string());
-                crate::safeguards_recast::RecastRef {
-                    session_id: session_id.clone(),
-                    source,
-                    reason,
-                    disposition: crate::safeguards_recast::RecastDisposition::SessionEnded,
-                }
-            })
-            .collect();
-        crate::safeguards_recast::report_boot_needs_recast(agenda.as_deref(), &recast_entries);
+    for (session_id, reason) in &left_dead {
+        if reason.starts_with("safeguards-flagged") {
+            eprintln!("[boot-readopt] session {session_id} left down: {reason}");
+        }
     }
     if let Some(notification) = summary_notification(
         handover.boot_id(),

@@ -215,21 +215,32 @@ pub(crate) enum ClaudeRewindWireCapability {
 /// is ~250 MB) and caches the verdict per executable fingerprint, so
 /// the cost is paid once per installed version, not per edit.
 pub(crate) fn claude_rewind_wire_capability(command: &str) -> ClaudeRewindWireCapability {
-    static CACHE: std::sync::OnceLock<StdMutex<HashMap<String, (String, bool)>>> =
+    static CACHE: std::sync::OnceLock<StdMutex<HashMap<PathBuf, ((u64, u128), bool)>>> =
         std::sync::OnceLock::new();
-    let Some(fingerprint) =
-        super::protocol_watch::executable_fingerprint(&super::AgentBackend::ClaudeCode, command)
+    let Some(resolved) =
+        super::resolve_backend_command_path(&super::AgentBackend::ClaudeCode, command)
     else {
         return ClaudeRewindWireCapability::Unknown;
     };
+    let canonical = std::fs::canonicalize(&resolved).unwrap_or(resolved);
+    let Ok(metadata) = std::fs::metadata(&canonical) else {
+        return ClaudeRewindWireCapability::Unknown;
+    };
+    let modified_nanos = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let key = (metadata.len(), modified_nanos);
     let cache = CACHE.get_or_init(|| StdMutex::new(HashMap::new()));
     {
         let guard = match cache.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if let Some((digest, found)) = guard.get(&fingerprint.canonical_path) {
-            if *digest == fingerprint.digest {
+        if let Some((cached_key, found)) = guard.get(&canonical) {
+            if *cached_key == key {
                 return if *found {
                     ClaudeRewindWireCapability::Supported
                 } else {
@@ -238,10 +249,7 @@ pub(crate) fn claude_rewind_wire_capability(command: &str) -> ClaudeRewindWireCa
             }
         }
     }
-    let found = match binary_contains_token(
-        Path::new(&fingerprint.canonical_path),
-        CLAUDE_REWIND_WIRE_SUBTYPE.as_bytes(),
-    ) {
+    let found = match binary_contains_token(&canonical, CLAUDE_REWIND_WIRE_SUBTYPE.as_bytes()) {
         Ok(found) => found,
         Err(_) => return ClaudeRewindWireCapability::Unknown,
     };
@@ -249,7 +257,7 @@ pub(crate) fn claude_rewind_wire_capability(command: &str) -> ClaudeRewindWireCa
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     };
-    guard.insert(fingerprint.canonical_path, (fingerprint.digest, found));
+    guard.insert(canonical, (key, found));
     if found {
         ClaudeRewindWireCapability::Supported
     } else {
@@ -928,9 +936,6 @@ fn normalize_permission_mode(mode: &str) -> String {
 struct CcLineOutcome {
     events: Vec<AgentEvent>,
     outbound: Vec<String>,
-    protocol_findings: Vec<super::protocol_watch::ProtocolFinding>,
-    protocol_observed: bool,
-    reported_version: Option<String>,
 }
 
 impl CcLineOutcome {
@@ -1605,14 +1610,11 @@ impl CcReader {
         let mut out = CcLineOutcome::default();
         let msg = match serde_json::from_str::<serde_json::Value>(line) {
             Ok(msg) => msg,
-            Err(_) => {
-                out.protocol_findings
-                    .push(super::protocol_watch::ProtocolFinding::malformed());
+            Err(err) => {
+                eprintln!("[claude_code] ignoring malformed JSON line: {err}");
                 return out;
             }
         };
-        out.protocol_findings
-            .extend(super::protocol_watch::claude_findings(&msg));
         self.capture_session_id(&msg, &mut out);
         let msg_type = msg.get("type").and_then(|t| t.as_str()).unwrap_or("");
 
@@ -1913,10 +1915,7 @@ impl CcReader {
 
     fn handle_system(&mut self, msg: &serde_json::Value, out: &mut CcLineOutcome) {
         match msg.get("subtype").and_then(|s| s.as_str()) {
-            Some("init") => {
-                out.protocol_observed = true;
-                out.reported_version = super::protocol_watch::claude_reported_version(msg);
-            }
+            Some("init") => {}
             // General status channel (2.1.201): compaction progress and
             // permission-mode echoes arrive here.
             Some("status") => {
@@ -3308,7 +3307,14 @@ impl CcReader {
             .get("subtype")
             .and_then(|s| s.as_str())
             .unwrap_or("success");
-        let safe_subtype = super::protocol_watch::claude_result_identifier(subtype);
+        let safe_subtype = {
+            let trimmed = subtype.trim();
+            if trimmed.is_empty() {
+                "unknown".to_string()
+            } else {
+                trimmed.to_string()
+            }
+        };
         let is_error = msg
             .get("is_error")
             .and_then(|v| v.as_bool())
@@ -3479,7 +3485,14 @@ impl CcReader {
             // doesn't understand (a future permission-shaped subtype must
             // not slip through as an implicit allow). The error response
             // unblocks the CLI's pending promise.
-            let safe_subtype = super::protocol_watch::redact_protocol_identifier(subtype);
+            let safe_subtype = {
+                let trimmed = subtype.trim();
+                if trimmed.is_empty() {
+                    "<missing>"
+                } else {
+                    trimmed
+                }
+            };
             out.log(
                 "warn",
                 format!(
@@ -3697,7 +3710,6 @@ async fn reader_task(
     event_tx: mpsc::UnboundedSender<AgentEvent>,
     writer: SharedWriter,
     mut reader_state: CcReader,
-    protocol_watch: Option<super::protocol_watch::ProtocolWatchHandle>,
 ) {
     let reader = BufReader::new(stdout);
     let mut lines = reader.lines();
@@ -3706,9 +3718,6 @@ async fn reader_task(
         let line = match lines.next_line().await {
             Ok(Some(line)) => line,
             Ok(None) => {
-                if let Some(watch) = protocol_watch.as_ref() {
-                    watch.flush_async().await;
-                }
                 let mut cleanup = CcLineOutcome::default();
                 reader_state.close_open_task_children(&mut cleanup);
                 // A process that dies mid-turn never sends its result —
@@ -3735,9 +3744,6 @@ async fn reader_task(
                 break;
             }
             Err(e) => {
-                if let Some(watch) = protocol_watch.as_ref() {
-                    watch.flush_async().await;
-                }
                 let mut cleanup = CcLineOutcome::default();
                 reader_state.close_open_task_children(&mut cleanup);
                 // Same turn-close as the EOF arm: an IO-error death must
@@ -3759,17 +3765,6 @@ async fn reader_task(
         };
 
         let outcome = reader_state.process_line(&line);
-        if let Some(watch) = protocol_watch.as_ref() {
-            for message in watch.observe_all(outcome.protocol_findings) {
-                let _ = event_tx.send(AgentEvent::Log {
-                    level: "warn".to_string(),
-                    message,
-                });
-            }
-            if outcome.protocol_observed {
-                watch.mark_observed(outcome.reported_version);
-            }
-        }
         for event in outcome.events {
             let _ = event_tx.send(event);
         }
@@ -3812,7 +3807,6 @@ pub struct ClaudeCodeAgent {
     event_tx: Option<mpsc::UnboundedSender<AgentEvent>>,
     pending_approvals: PendingApprovals,
     reader_handle: Option<tokio::task::JoinHandle<()>>,
-    protocol_watch: Option<super::protocol_watch::ProtocolWatchHandle>,
     /// Backend session id to resume via `--resume`. Claude Code keeps the
     /// same id across resumed processes, so this doubles as the known
     /// native id until the stream confirms it.
@@ -3865,7 +3859,6 @@ impl ClaudeCodeAgent {
             event_tx: None,
             pending_approvals: Arc::new(StdMutex::new(HashMap::new())),
             reader_handle: None,
-            protocol_watch: None,
             resume_session: None,
             fork_resume: false,
             pending_goal_notice: None,
@@ -4312,8 +4305,6 @@ impl ExternalAgent for ClaudeCodeAgent {
         self.fork_resume = config.fork_resume && self.resume_session.is_some();
         self.mcp_auth_token = config.mcp_auth_token;
         self.mcp_session_id = config.mcp_session_id;
-        let protocol_watch = config.protocol_watch;
-        self.protocol_watch = protocol_watch.clone();
         // In fork mode the resume id is the PARENT thread, not this
         // session's identity — seed nothing and let the stream announce the
         // forked child's own id.
@@ -4491,13 +4482,7 @@ impl ExternalAgent for ClaudeCodeAgent {
             web_port.is_some(),
         )
         .with_task_spawn_resolver(spawn_resolver);
-        let handle = tokio::spawn(reader_task(
-            stdout,
-            event_tx,
-            writer,
-            reader_state,
-            protocol_watch,
-        ));
+        let handle = tokio::spawn(reader_task(stdout, event_tx, writer, reader_state));
         self.reader_handle = Some(handle);
 
         // No handshake needed — Claude Code starts immediately.
@@ -4773,9 +4758,6 @@ impl ExternalAgent for ClaudeCodeAgent {
         if let Some(handle) = self.reader_handle.take() {
             handle.abort();
             let _ = handle.await;
-        }
-        if let Some(watch) = self.protocol_watch.take() {
-            watch.flush_async().await;
         }
 
         if let Some(ref mut child) = self.child {
