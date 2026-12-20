@@ -683,7 +683,7 @@ fn build_manual_http_tool_definitions() -> Vec<serde_json::Value> {
         "post_session_note",
         manual_http_tool_definition!(
             "post_session_note",
-            "Post a display-only note into the session transcript, with optional base64 images. The note renders live in the dashboard transcript and persists for replay; it never enters any model's context. Images are committed to the session upload store and rendered as clickable thumbnails. Caps: 16 KB text, 6 images, 4 MB per image, 8 MB total.",
+            "Post a display-only note into the session transcript, with optional base64 images and audio clips. The note renders live in the dashboard transcript and persists for replay; it never enters any model's context. Images are committed to the session upload store and rendered as clickable thumbnails; audio clips are committed to the session upload store and rendered as inline audio players. Caps: 16 KB text, 6 images (4 MB each, 8 MB images total), 4 audio clips (8 MB each), 10 MB combined media total.",
             PostSessionNoteParams
         ),
     );

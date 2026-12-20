@@ -48,6 +48,7 @@
          measured height / the #app reservation). Filled by
          ui2-composer-peek.js; inert while hidden. -->
     <div id="ui2-composer-peek" class="ui2-composer-peek" hidden></div>
+    <div id="audio-compose-tray" class="audio-compose-tray" hidden aria-live="polite"></div>
     <div class="phase-banner phase-idle" id="phase-banner">
       <span class="spinner" id="phase-spinner"></span>
       <span class="phase-text" id="phase-text">Idle</span>
@@ -72,6 +73,9 @@
          attachment. -->
     <input type="file" id="upload-file-input" multiple style="display:none" />
     <button id="upload-attach-btn" class="global-attach-btn" title="Attach file(s). Files are staged under the project's ignored .intendant/uploads/ store and attached to the next task.">&#x1F4CE;</button>
+    <button id="audio-record-btn" class="global-record-btn" type="button" title="Record raw audio clip (Alt+R) — captures unprocessed WAV for music/singing/piano and attaches it to the next message" aria-label="Record audio clip" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+    </button>
     <div id="global-pending-attachments" class="global-pending-attachments hidden" aria-live="polite"></div>
     <label class="global-direct-toggle" title="Skip the presence AI and send the task straight to the worker agent (internal or external). Use this for testing, automation, or when you don't need conversational mediation."><input type="checkbox" id="direct-mode-toggle" />Direct</label>
     <button id="activity-submit-btn" class="global-send-btn" onclick="submitActivityOrSteer()" title="Start a new task or send a follow-up.">Send</button>

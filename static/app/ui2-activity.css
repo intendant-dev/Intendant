@@ -909,12 +909,51 @@ html.ui-v2 .diff-log-entry .diff-log-body {
   margin-top: 5px;
 }
 
-/* — attachment strips + image galleries — */
+/* — attachment strips + image galleries + inline audio — */
 html.ui-v2 .log-attachment-strip { gap: 6px; }
 html.ui-v2 .log-attachment-thumb,
 html.ui-v2 .log-screenshot {
   border-radius: 8px;
   border: 1px solid var(--line);
+}
+html.ui-v2 .log-attachment-audio {
+  max-width: 380px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  gap: 6px;
+}
+html.ui-v2 .log-attachment-audio-head {
+  color: var(--text-2);
+  font-size: 11px;
+}
+html.ui-v2 .log-attachment-audio-icon {
+  color: var(--iris-2);
+}
+html.ui-v2 .log-attachment-audio-name {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+}
+html.ui-v2 .log-attachment-audio-dl {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-1);
+  color: var(--text-3);
+  transition: color var(--t-fast), border-color var(--t-fast), background var(--t-fast);
+}
+html.ui-v2 .log-attachment-audio-dl:hover {
+  color: var(--text);
+  border-color: var(--line-2);
+  background: var(--surface);
+}
+html.ui-v2 .log-attachment-audio-el {
+  width: 100%;
+  max-width: 364px;
+  height: 34px;
+  border-radius: 6px;
 }
 html.ui-v2 .log-image-badge {
   font-family: var(--mono);
@@ -1317,6 +1356,44 @@ html.ui-v2 .pending-attachment-chip .chip-thumb {
   width: 22px; height: 22px;
   object-fit: cover;
   border-radius: 5px;
+}
+html.ui-v2 .pending-attachment-chip.is-audio {
+  padding: 3px 7px 3px 4px;
+  border-color: rgba(var(--iris-rgb), .26);
+  background: rgba(var(--iris-rgb), .06);
+  color: var(--text);
+}
+html.ui-v2 .pending-attachment-chip.is-audio.is-playing {
+  border-color: rgba(var(--green-rgb), .42);
+  background: rgba(var(--green-rgb), .1);
+}
+html.ui-v2 .pending-attachment-chip .chip-audio-play {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 8.5px;
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+}
+html.ui-v2 .pending-attachment-chip .chip-audio-play:hover {
+  border-color: var(--iris);
+  color: var(--iris-2);
+  background: var(--surface-2);
+}
+html.ui-v2 .pending-attachment-chip.is-playing .chip-audio-play {
+  border-color: var(--green);
+  background: rgba(var(--green-rgb), .2);
+  color: var(--green);
+}
+html.ui-v2 .pending-attachment-chip .chip-audio-dur {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--text-3);
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--surface-2);
 }
 html.ui-v2 .pending-attachment-chip .chip-remove {
   border: 0;
@@ -2250,6 +2327,415 @@ html.ui-v2 .global-pending-attachments {
   padding: 2px 2px 0;
 }
 html.ui-v2 .global-pending-attachments.hidden { display: none !important; }
+
+/* — Audio Composer record trigger + floating recorder tray — */
+html.ui-v2 .global-record-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-3);
+  box-shadow: none;
+  cursor: pointer;
+  transition: color var(--t-fast), background var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
+}
+html.ui-v2 .global-record-btn:hover {
+  color: var(--text);
+  background: var(--surface-2);
+  border-color: var(--line-2);
+}
+html.ui-v2 .global-record-btn.config-open {
+  color: var(--iris-2);
+  border-color: rgba(var(--iris-rgb), .45);
+  background: rgba(var(--iris-rgb), .1);
+}
+html.ui-v2 .global-record-btn.paused {
+  color: var(--amber);
+  border-color: rgba(var(--amber-rgb), .55);
+  background: rgba(var(--amber-rgb), .12);
+}
+html.ui-v2 .global-record-btn.recording {
+  color: var(--rose);
+  border-color: var(--rose);
+  background: rgba(var(--rose-rgb), .14);
+  box-shadow: 0 0 0 3px rgba(var(--rose-rgb), .2);
+}
+html.ui-v2 .global-record-btn.recording::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rose);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+@keyframes audio-rec-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(var(--rose-rgb), .28); }
+  50% { box-shadow: 0 0 0 5px rgba(var(--rose-rgb), .08); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html.ui-v2 .global-record-btn.recording {
+    animation: audio-rec-pulse 1.5s ease-in-out infinite;
+  }
+}
+
+html.ui-v2 .audio-compose-tray {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  margin-bottom: 10px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  color: var(--text);
+}
+html.ui-v2 .audio-compose-tray[hidden] { display: none !important; }
+html.ui-v2 .audio-compose-tray[data-state="recording"] {
+  border-color: rgba(var(--rose-rgb), .38);
+}
+html.ui-v2 .audio-compose-tray[data-state="paused"] {
+  border-color: rgba(var(--amber-rgb), .38);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html.ui-v2 .audio-compose-tray:not([hidden]) {
+    animation: ui2-peek-in var(--t-slow) ease;
+  }
+}
+
+html.ui-v2 .audio-compose-main-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+html.ui-v2 .audio-compose-config-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+html.ui-v2 .audio-compose-config-head[hidden] { display: none !important; }
+html.ui-v2 .audio-compose-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+html.ui-v2 .audio-compose-hint {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  margin-right: auto;
+}
+
+html.ui-v2 .audio-compose-live-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+html.ui-v2 .audio-compose-live-bar[hidden] { display: none !important; }
+
+html.ui-v2 .audio-compose-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+html.ui-v2 .audio-compose-rec-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--rose);
+  flex-shrink: 0;
+}
+html.ui-v2 .audio-compose-rec-dot.paused {
+  background: var(--amber);
+  animation: none !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html.ui-v2 .audio-compose-tray[data-state="recording"] .audio-compose-rec-dot {
+    animation: ui2-pulse 1.2s ease-in-out infinite;
+  }
+}
+html.ui-v2 .audio-compose-timer {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  min-width: 54px;
+}
+
+html.ui-v2 .audio-compose-viz {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 180px;
+  min-width: 140px;
+}
+html.ui-v2 .audio-compose-wave {
+  width: 100%;
+  height: 34px;
+  display: block;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+}
+html.ui-v2 .audio-compose-meter-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+html.ui-v2 .audio-compose-meter-track {
+  flex: 1 1 auto;
+  height: 5px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+html.ui-v2 .audio-compose-meter-fill {
+  height: 100%;
+  width: 0;
+  border-radius: var(--r-pill);
+  background: linear-gradient(90deg, var(--green) 0%, var(--green) 66%, var(--amber) 85%, var(--rose) 100%);
+  transition: width 40ms linear;
+}
+html.ui-v2 .audio-compose-meter-fill.is-clip {
+  background: var(--rose);
+}
+html.ui-v2 .audio-compose-clip-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+  transition: background var(--t-fast), box-shadow var(--t-fast);
+}
+html.ui-v2 .audio-compose-clip-led.lit {
+  background: var(--rose);
+  border-color: var(--rose);
+  box-shadow: 0 0 8px rgba(var(--rose-rgb), .75);
+}
+html.ui-v2 .audio-compose-db {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  min-width: 36px;
+  text-align: right;
+  flex-shrink: 0;
+}
+html.ui-v2 .audio-compose-db.is-clip {
+  color: var(--rose);
+  font-weight: 700;
+}
+
+html.ui-v2 .audio-compose-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+html.ui-v2 .audio-compose-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--t-fast), background var(--t-fast), border-color var(--t-fast), filter var(--t-fast);
+}
+html.ui-v2 .audio-compose-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--line-2);
+  background: var(--surface-3);
+}
+html.ui-v2 .audio-compose-btn:disabled {
+  opacity: .5;
+  cursor: default;
+}
+html.ui-v2 .audio-compose-btn.primary {
+  border-color: transparent;
+  background: linear-gradient(180deg, var(--iris), var(--iris-deep));
+  color: var(--on-accent);
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(var(--iris-rgb), .28);
+}
+html.ui-v2 .audio-compose-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  color: var(--on-accent);
+  background: linear-gradient(180deg, var(--iris), var(--iris-deep));
+}
+html.ui-v2 .audio-compose-btn.ghost {
+  background: transparent;
+  color: var(--text-3);
+}
+html.ui-v2 .audio-compose-btn.ghost:hover:not(:disabled) {
+  background: var(--hover-wash);
+  color: var(--text);
+}
+html.ui-v2 .audio-compose-gear-btn {
+  width: 29px;
+  padding: 0;
+  font-size: 13px;
+}
+html.ui-v2 .audio-compose-gear-btn.active {
+  color: var(--iris-2);
+  border-color: rgba(var(--iris-rgb), .42);
+  background: rgba(var(--iris-rgb), .1);
+}
+
+html.ui-v2 .audio-compose-settings {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+html.ui-v2 .audio-compose-settings[hidden] { display: none !important; }
+html.ui-v2 .audio-compose-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-3);
+  min-width: 0;
+}
+html.ui-v2 .audio-compose-field-label {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+html.ui-v2 .audio-compose-select {
+  height: 27px;
+  max-width: 210px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-1);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+html.ui-v2 .audio-compose-select:hover { border-color: var(--line-2); }
+html.ui-v2 .audio-compose-metro-field {
+  gap: 5px;
+}
+html.ui-v2 .audio-compose-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  user-select: none;
+}
+html.ui-v2 .audio-compose-check input {
+  margin: 0;
+  accent-color: var(--iris);
+  cursor: pointer;
+}
+html.ui-v2 .audio-compose-bpm {
+  width: 54px;
+  height: 27px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-1);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+html.ui-v2 .audio-compose-bpm-unit {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--text-3);
+}
+html.ui-v2 .audio-compose-midi-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color var(--t-fast), border-color var(--t-fast), background var(--t-fast);
+}
+html.ui-v2 .audio-compose-midi-pill[hidden] { display: none !important; }
+html.ui-v2 .audio-compose-midi-pill.connected {
+  border-color: rgba(var(--green-rgb), .38);
+  background: rgba(var(--green-rgb), .11);
+  color: var(--green);
+}
+html.ui-v2 .audio-compose-midi-pill.muted {
+  opacity: .65;
+}
+
+@media (max-width: 760px) {
+  html.ui-v2 .global-task-bar .global-record-btn {
+    order: 2;
+    min-height: 35px;
+    display: none;
+  }
+  html.ui-v2 .global-task-bar:focus-within .global-record-btn,
+  html.ui-v2 .global-task-bar .global-record-btn:is(.recording, .paused, .config-open) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  html.ui-v2 .audio-compose-tray {
+    padding: 9px 10px;
+  }
+  html.ui-v2 .audio-compose-select {
+    max-width: 170px;
+  }
+}
 
 /* ═══ 10. Chapter navigation (carried from v2 — already in-language) ═══ */
 

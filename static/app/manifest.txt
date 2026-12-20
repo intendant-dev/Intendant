@@ -88,6 +88,7 @@ ui2-activity.js
 45b-cu-overlays.js
 46-recording-replay.js
 47-annotation-clips.js
+47b-audio-compose.js
 # Agenda must evaluate BEFORE the router (48): a #agenda deep link makes the
 # router's eval-time boot call agendaOnTabShown(), which reads these six
 # fragments' module-level lets/consts — they must be initialized by then

@@ -979,6 +979,82 @@ impl streaming::SseFold for OpenAIStreamFold {
     }
 }
 
+/// Build a Responses API `input_audio` part from an [`crate::conversation::AudioData`]
+/// attachment. OpenAI natively accepts `"wav"` and `"mp3"`; other audio
+/// containers are opportunistically transcoded to 24 kHz mono WAV via
+/// `ffmpeg`. If `ffmpeg` is missing or fails, returns `None` so the request
+/// still succeeds with the stored-path prelude already present in `m.content`.
+fn openai_input_audio_part(aud: &crate::conversation::AudioData) -> Option<serde_json::Value> {
+    let base_mime = aud
+        .media_type
+        .split(';')
+        .next()
+        .unwrap_or(&aud.media_type)
+        .trim()
+        .to_ascii_lowercase();
+    let (format_str, b64_data): (&str, std::borrow::Cow<'_, str>) = match base_mime.as_str() {
+        "audio/wav" | "audio/x-wav" | "audio/wave" => {
+            ("wav", std::borrow::Cow::Borrowed(&aud.data))
+        }
+        "audio/mpeg" | "audio/mp3" => ("mp3", std::borrow::Cow::Borrowed(&aud.data)),
+        other => {
+            let wav_b64 = transcode_audio_base64_to_wav(&aud.data, other)?;
+            ("wav", std::borrow::Cow::Owned(wav_b64))
+        }
+    };
+    Some(serde_json::json!({
+        "type": "input_audio",
+        "input_audio": {
+            "data": b64_data.as_ref(),
+            "format": format_str,
+        }
+    }))
+}
+
+/// Opportunistically transcode base64-encoded non-WAV/MP3 audio into 24 kHz
+/// mono WAV via `ffmpeg`. Writes to a seekable temp file so container formats
+/// whose metadata sits at the tail (such as MP4/M4A) decode reliably without
+/// pipe deadlocks.
+fn transcode_audio_base64_to_wav(b64: &str, base_mime: &str) -> Option<String> {
+    use base64::Engine as _;
+    use std::io::Write as _;
+
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .ok()?;
+    if raw.is_empty() {
+        return None;
+    }
+    let suffix = match base_mime {
+        "audio/ogg" => ".ogg",
+        "audio/flac" => ".flac",
+        "audio/webm" => ".webm",
+        "audio/mp4" | "audio/m4a" | "audio/x-m4a" => ".m4a",
+        "audio/aac" => ".aac",
+        _ => ".audio",
+    };
+    let mut input = tempfile::Builder::new().suffix(suffix).tempfile().ok()?;
+    input.write_all(&raw).ok()?;
+    input.flush().ok()?;
+
+    let output = std::process::Command::new("ffmpeg")
+        .arg("-y")
+        .arg("-v")
+        .arg("error")
+        .arg("-i")
+        .arg(input.path())
+        .args(["-ar", "24000", "-ac", "1", "-f", "wav", "pipe:1"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() || output.stdout.is_empty() {
+        return None;
+    }
+    Some(base64::engine::general_purpose::STANDARD.encode(&output.stdout))
+}
+
 /// Build OpenAI request parts (shared between streaming and non-streaming).
 pub(crate) fn build_openai_request_parts(
     messages: &[Message],
@@ -1059,25 +1135,39 @@ pub(crate) fn build_openai_request_parts(
                     return items;
                 }
             }
-            // User messages with images: multipart content
-            if m.role == "user" {
-                if let Some(ref images) = m.images {
-                    let mut content_parts = vec![serde_json::json!({
+            // User messages with images or audio: multipart content
+            if m.role == "user" && (m.images.is_some() || m.audio.is_some()) {
+                let images = m.images.as_deref().unwrap_or(&[]);
+                let audio = m.audio.as_deref().unwrap_or(&[]);
+                let mut content_parts = Vec::with_capacity(1 + images.len() + audio.len());
+                if !m.content.is_empty() || (images.is_empty() && audio.is_empty()) {
+                    content_parts.push(serde_json::json!({
                         "type": "input_text",
                         "text": m.content,
-                    })];
-                    for img in images {
-                        content_parts.push(serde_json::json!({
-                            "type": "input_image",
-                            "image_url": format!("data:{};base64,{}", img.media_type, img.data),
-                        }));
-                    }
-                    items.push(serde_json::json!({
-                        "role": "user",
-                        "content": content_parts,
                     }));
-                    return items;
                 }
+                for img in images {
+                    content_parts.push(serde_json::json!({
+                        "type": "input_image",
+                        "image_url": format!("data:{};base64,{}", img.media_type, img.data),
+                    }));
+                }
+                for aud in audio {
+                    if let Some(part) = openai_input_audio_part(aud) {
+                        content_parts.push(part);
+                    }
+                }
+                if content_parts.is_empty() {
+                    content_parts.push(serde_json::json!({
+                        "type": "input_text",
+                        "text": m.content,
+                    }));
+                }
+                items.push(serde_json::json!({
+                    "role": "user",
+                    "content": content_parts,
+                }));
+                return items;
             }
             items.push(openai_message_item(&m.role, &m.content));
             items
@@ -1101,4 +1191,44 @@ pub(crate) fn build_openai_request_parts(
     };
 
     (instructions, input, tools)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversation::{AudioData, Message};
+
+    #[test]
+    fn build_openai_request_emits_input_audio_for_wav_and_mp3() {
+        let provider =
+            OpenAIProvider::new_plain("test-key".to_string(), "gpt-5.4".to_string(), 128_000, 8192);
+        let messages = vec![Message {
+            role: "user".to_string(),
+            content: "check these takes".to_string(),
+            audio: Some(vec![
+                AudioData {
+                    media_type: "audio/x-wav".to_string(),
+                    data: "V0FW".to_string(),
+                    name: Some("take1.wav".to_string()),
+                },
+                AudioData {
+                    media_type: "audio/mpeg".to_string(),
+                    data: "TVAz".to_string(),
+                    name: Some("take2.mp3".to_string()),
+                },
+            ]),
+            ..Default::default()
+        }];
+        let (_, input, _) = build_openai_request_parts(&messages, &provider);
+        let content = input[0]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 3);
+        assert_eq!(content[0]["type"], "input_text");
+        assert_eq!(content[0]["text"], "check these takes");
+        assert_eq!(content[1]["type"], "input_audio");
+        assert_eq!(content[1]["input_audio"]["format"], "wav");
+        assert_eq!(content[1]["input_audio"]["data"], "V0FW");
+        assert_eq!(content[2]["type"], "input_audio");
+        assert_eq!(content[2]["input_audio"]["format"], "mp3");
+        assert_eq!(content[2]["input_audio"]["data"], "TVAz");
+    }
 }

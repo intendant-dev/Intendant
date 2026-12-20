@@ -171,7 +171,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Connection<R, W> {
         servers: Vec<Value>,
         resume: Option<&str>,
         model: Option<&str>,
-    ) -> Result<(String, bool), CallerError> {
+    ) -> Result<(String, bool, bool), CallerError> {
         let init = self
             .call(
                 "initialize",
@@ -229,6 +229,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Connection<R, W> {
         Ok((
             self.session.clone(),
             caps["promptCapabilities"]["image"] == true,
+            caps["promptCapabilities"]["audio"] == true,
         ))
     }
 
@@ -421,7 +422,7 @@ mod tests {
         json!({"jsonrpc":"2.0","id":1,"result":{
             "protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server","version":"1.6.1"},
             "agentCapabilities":{"sessionCapabilities":{"resume":{}},
-                "promptCapabilities":{"image":true},"mcpCapabilities":{"http":true}}
+                "promptCapabilities":{"image":true,"audio":true},"mcpCapabilities":{"http":true}}
         }})
     }
 
@@ -451,12 +452,13 @@ mod tests {
         let servers = vec![
             json!({"name":"intendant","type":"http","url":"http://localhost/mcp","headers":[]}),
         ];
-        let (id, images) = c
+        let (id, images, audio) = c
             .open("/project", servers.clone(), None, Some("model-x"))
             .await
             .unwrap();
         assert_eq!(id, "thread");
         assert!(images);
+        assert!(audio);
         let sent = written(&c);
         assert_eq!(sent[0]["method"], "initialize");
         assert_eq!(sent[1]["method"], "session/new");

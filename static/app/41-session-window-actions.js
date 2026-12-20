@@ -3401,15 +3401,77 @@ function appendEditUserMessageButton(entry, c) {
   entry.appendChild(btn);
 }
 
-// Render a log entry's attachment previews as a thumbnail strip.
-// Each preview is { dataUrl?, url?, name?, note?, frameId?, mime? }:
-// `dataUrl` (a data: URL or a same-origin /raw URL) renders as an <img>;
-// `url` additionally wraps the thumb in a click-through link that opens
-// the blob in a new tab. A preview without pixels — or one whose blob was
-// deleted from the upload store (the <img> error path) — degrades to a
-// named chip instead of a broken image.
+const LOG_AUDIO_EXT_RE = /\.(wav|mp3|ogg|flac|m4a|aac|webm)$/i;
+function isAudioAttachmentPreview(att) {
+  if (!att) return false;
+  const mime = String(att.mime || '').trim().toLowerCase();
+  // MIDI files carry audio/midi MIME but are score data, not HTML <audio> streams.
+  if (mime === 'audio/midi' || mime === 'audio/x-midi' || mime === 'audio/mid') return false;
+  if (mime.startsWith('audio/')) return true;
+  const name = String(att.name || '').trim();
+  return LOG_AUDIO_EXT_RE.test(name);
+}
+
+const hydratedLogAudioBlobUrls = new Map(); // uploadId -> blobUrl
+const hydratedLogAudioInflight = new Map(); // uploadId -> Promise<string|null>
+window.addEventListener('beforeunload', () => {
+  for (const url of hydratedLogAudioBlobUrls.values()) {
+    try { URL.revokeObjectURL(url); } catch (_) {}
+  }
+  hydratedLogAudioBlobUrls.clear();
+  hydratedLogAudioInflight.clear();
+});
+
+function hydrateConnectUploadAudioUrl(uploadId, mime) {
+  const id = String(uploadId || '').trim();
+  if (!id) return Promise.resolve(null);
+  if (hydratedLogAudioBlobUrls.has(id)) {
+    return Promise.resolve(hydratedLogAudioBlobUrls.get(id));
+  }
+  if (hydratedLogAudioInflight.has(id)) {
+    return hydratedLogAudioInflight.get(id);
+  }
+  const promise = (async () => {
+    if (
+      typeof dashboardTransport === 'undefined' ||
+      !dashboardTransport ||
+      typeof dashboardTransport.requestBytes !== 'function'
+    ) {
+      return null;
+    }
+    try {
+      const raw = await dashboardTransport.requestBytes('api_session_current_upload_raw', { id }, {
+        timeoutMs: 60000,
+      });
+      if (raw?._httpOk === false) return null;
+      if (!(raw?.bytes instanceof Uint8Array) || raw.bytes.byteLength === 0) return null;
+      const blob = new Blob([raw.bytes], { type: raw.content_type || mime || 'audio/wav' });
+      const blobUrl = URL.createObjectURL(blob);
+      hydratedLogAudioBlobUrls.set(id, blobUrl);
+      return blobUrl;
+    } catch (err) {
+      console.warn(`[upload] Failed to hydrate audio attachment (${id}) over Connect:`, err);
+      return null;
+    } finally {
+      hydratedLogAudioInflight.delete(id);
+    }
+  })();
+  hydratedLogAudioInflight.set(id, promise);
+  return promise;
+}
+
+// Render a log entry's attachment previews as a thumbnail/audio strip.
+// Each preview is { dataUrl?, url?, audioUrl?, name?, note?, frameId?, mime? }:
+// Audio attachments render an inline `.log-attachment-audio` card with an
+// `<audio controls>` player; `dataUrl` (a data: URL or a same-origin /raw URL)
+// renders as an <img>; `url` additionally wraps the thumb in a click-through
+// link that opens the blob in a new tab. A preview without playable/renderable
+// media — or one whose blob was deleted from the upload store — degrades to a
+// named chip instead of a broken element.
 function appendLogAttachmentStrip(cnt, c) {
-  const attachmentPreviews = Array.isArray(c?.attachment_previews) ? c.attachment_previews : [];
+  const attachmentPreviews = Array.isArray(c?.attachment_previews)
+    ? c.attachment_previews
+    : (Array.isArray(c?.attachments) ? userLogAttachmentPreviews(c) : []);
   if (attachmentPreviews.length === 0) return;
   const strip = document.createElement('div');
   strip.className = 'log-attachment-strip';
@@ -3420,7 +3482,73 @@ function appendLogAttachmentStrip(cnt, c) {
     return chip;
   };
   for (const att of attachmentPreviews) {
-    if (att && att.dataUrl) {
+    if (att && isAudioAttachmentPreview(att) && (att.audioUrl || att.url)) {
+      const rawSrc = String(att.audioUrl || att.url || '').trim();
+      const card = document.createElement('div');
+      card.className = 'log-attachment-audio';
+      card.addEventListener('click', (e) => e.stopPropagation());
+
+      const head = document.createElement('div');
+      head.className = 'log-attachment-audio-head';
+      const icon = document.createElement('span');
+      icon.className = 'log-attachment-audio-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = '♪';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'log-attachment-audio-name';
+      nameEl.textContent = att.name || 'audio';
+      nameEl.title = att.note || att.name || att.frameId || 'audio';
+      const dl = document.createElement('a');
+      dl.className = 'log-attachment-audio-dl';
+      dl.textContent = '↓';
+      dl.title = `Download ${att.name || 'audio'}`;
+      dl.setAttribute('aria-label', `Download ${att.name || 'audio'}`);
+      dl.setAttribute('download', att.name || 'audio.wav');
+      dl.target = '_blank';
+      dl.rel = 'noopener';
+      head.append(icon, nameEl, dl);
+
+      const audio = document.createElement('audio');
+      audio.className = 'log-attachment-audio-el';
+      audio.controls = true;
+      audio.preload = 'metadata';
+
+      const degrade = () => {
+        const chip = missingChip(att);
+        chip.classList.add('log-attachment-missing');
+        chip.title = 'attachment unavailable (blob deleted from the upload store)';
+        card.replaceWith(chip);
+      };
+      audio.addEventListener('error', degrade, { once: true });
+
+      const uploadMatch = rawSrc.match(/^\/api\/session\/current\/uploads\/([^/?#]+)\/raw(?:\?.*)?$/);
+      const needsConnectHydration = Boolean(
+        uploadMatch &&
+        !rawSrc.startsWith('blob:') &&
+        typeof dashboardConnectModeEnabled === 'function' &&
+        dashboardConnectModeEnabled()
+      );
+      if (needsConnectHydration) {
+        const uploadId = decodeURIComponent(uploadMatch[1]);
+        dl.style.visibility = 'hidden';
+        hydrateConnectUploadAudioUrl(uploadId, att.mime).then((blobUrl) => {
+          if (!card.isConnected && !strip.isConnected) return;
+          if (!blobUrl) {
+            degrade();
+            return;
+          }
+          audio.src = blobUrl;
+          dl.href = blobUrl;
+          dl.style.visibility = '';
+        });
+      } else {
+        audio.src = rawSrc;
+        dl.href = rawSrc;
+      }
+
+      card.append(head, audio);
+      strip.appendChild(card);
+    } else if (att && att.dataUrl) {
       const img = document.createElement('img');
       img.className = 'log-attachment-thumb';
       img.loading = 'lazy';
@@ -3461,28 +3589,34 @@ function appendLogAttachmentStrip(cnt, c) {
 
 function sessionNoteAttachmentPreviews(d) {
   const attachments = Array.isArray(d?.attachments) ? d.attachments : [];
-  return attachments.map(att => ({
-    dataUrl: att?.url || '',
-    url: att?.url || '',
-    name: att?.name || 'image',
-    mime: att?.mime || '',
-  }));
+  return attachments.map(att => {
+    const isAudio = isAudioAttachmentPreview(att);
+    return {
+      dataUrl: isAudio ? '' : (att?.url || ''),
+      url: att?.url || '',
+      audioUrl: isAudio ? (att?.url || '') : '',
+      name: att?.name || (isAudio ? 'audio' : 'image'),
+      mime: att?.mime || '',
+    };
+  });
 }
 
 // User log_entry rows can carry the same upload-ref shape
 // ({upload_id, name, mime, url}) on `attachments` — the daemon's
 // UserMessageLog lane persists what the user attached. Same strip
-// renderer as session notes, but only image refs get a thumbnail src;
-// non-image files degrade straight to the named chip instead of an
-// <img> that errors into one.
+// renderer as session notes, but only image refs get a thumbnail src,
+// audio refs get an inline `<audio>` player, and other files degrade
+// straight to the named chip instead of an <img> that errors into one.
 function userLogAttachmentPreviews(d) {
   const attachments = Array.isArray(d?.attachments) ? d.attachments : [];
   return attachments.map(att => {
-    const image = String(att?.mime || '').toLowerCase().startsWith('image/');
+    const isAudio = isAudioAttachmentPreview(att);
+    const image = !isAudio && String(att?.mime || '').toLowerCase().startsWith('image/');
     return {
       dataUrl: image ? (att?.url || '') : '',
       url: att?.url || '',
-      name: att?.name || 'attachment',
+      audioUrl: isAudio ? (att?.url || '') : '',
+      name: att?.name || (isAudio ? 'audio' : 'attachment'),
       mime: att?.mime || '',
     };
   });

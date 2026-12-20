@@ -916,9 +916,23 @@ function sendDiedTaskRerun(sessionId, tasks, cause) {
   return true;
 }
 
+function effectiveComposerText(rawText) {
+  const trimmed = String(rawText || '').trim();
+  if (trimmed) return trimmed;
+  if (typeof pendingAttachments === 'undefined' || pendingAttachments.length === 0) {
+    return '';
+  }
+  const hasAudio = pendingAttachments.some((att) =>
+    typeof isAudioMimeOrName === 'function'
+      ? isAudioMimeOrName(att?.uploadMime, att?.uploadName || att?.uploadSafeName || '')
+      : String(att?.uploadMime || '').toLowerCase().startsWith('audio/')
+  );
+  return hasAudio ? 'Listen to the attached audio.' : 'See attached.';
+}
+
 function dispatchTaskText(text, options = {}) {
   if (!app) return false;
-  text = String(text || '').trim();
+  text = effectiveComposerText(text);
   if (!text) return false;
   const peerTarget =
     typeof currentPromptTargetPeer === 'function' ? currentPromptTargetPeer() : null;
@@ -970,7 +984,7 @@ function dispatchTaskText(text, options = {}) {
 window.submitActivityTask = function(options = {}) {
   const input = document.getElementById('activity-task-input');
   if (!input || !app) return;
-  const text = input.value.trim();
+  const text = effectiveComposerText(input.value);
   if (!text) return;
   if (dispatchTaskText(text, options)) clearTaskTextarea(input);
 };
@@ -981,7 +995,7 @@ window.submitActivityTask = function(options = {}) {
 // caller clears its own input).
 function submitComposedText(text) {
   if (!app) return false;
-  text = String(text || '').trim();
+  text = effectiveComposerText(text);
   if (!text) return false;
   const composerPeerTarget =
     typeof currentPromptTargetPeer === 'function' ? currentPromptTargetPeer() : null;
@@ -1054,7 +1068,7 @@ window.submitActivityOrSteer = function() {
   if (!app) return;
   const input = document.getElementById('activity-task-input');
   if (!input) return;
-  const text = input.value.trim();
+  const text = effectiveComposerText(input.value);
   if (!text) return;
   if (editMessageDraft) {
     submitEditedUserMessage(input, text);

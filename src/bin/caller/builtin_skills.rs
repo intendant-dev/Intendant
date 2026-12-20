@@ -73,6 +73,20 @@ pub(crate) const BUILTIN_SKILLS: &[BuiltinSkill] = &[
         support_files: &[],
     },
     BuiltinSkill {
+        name: "vibe-compose",
+        skill_md: include_str!("../../../skills/vibe-compose/SKILL.md"),
+        support_files: &[
+            (
+                "scripts/midi_tool.swift",
+                include_bytes!("../../../skills/vibe-compose/scripts/midi_tool.swift"),
+            ),
+            (
+                "scripts/piano_roll.py",
+                include_bytes!("../../../skills/vibe-compose/scripts/piano_roll.py"),
+            ),
+        ],
+    },
+    BuiltinSkill {
         name: "visual-collaboration",
         skill_md: include_str!("../../../skills/visual-collaboration/SKILL.md"),
         support_files: &[],

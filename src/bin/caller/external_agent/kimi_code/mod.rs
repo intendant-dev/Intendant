@@ -516,6 +516,32 @@ impl KimiCodeAgent {
                         }
                     }));
                 }
+                AgentAttachment::Audio(audio) => {
+                    let uploaded = self
+                        .api()?
+                        .upload_file(&audio.local_path, &audio.name, &audio.mime_type)
+                        .await?;
+                    let file_id = uploaded
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| external("Kimi file upload omitted file id"))?;
+                    content.push(serde_json::json!({
+                        "type": "file",
+                        "file_id": file_id,
+                        "name": uploaded
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&audio.name),
+                        "media_type": uploaded
+                            .get("media_type")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&audio.mime_type),
+                        "size": uploaded
+                            .get("size")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(audio.size),
+                    }));
+                }
                 AgentAttachment::File(file) => {
                     let uploaded = self
                         .api()?

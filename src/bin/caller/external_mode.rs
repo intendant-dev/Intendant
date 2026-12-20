@@ -80,7 +80,9 @@ fn warn_undeliverable_images(
     }
     let stored_path = |a: &&external_agent::AgentAttachment| match a {
         external_agent::AgentAttachment::Image(img) => Some(img.local_path.is_some()),
-        external_agent::AgentAttachment::File(_) => None,
+        external_agent::AgentAttachment::Audio(_) | external_agent::AgentAttachment::File(_) => {
+            None
+        }
     };
     let referenced = attachments
         .iter()

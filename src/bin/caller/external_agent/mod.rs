@@ -958,6 +958,16 @@ impl AgentImageAttachment {
     }
 }
 
+/// One audio attachment passed alongside a user message.
+#[derive(Debug, Clone)]
+pub struct AgentAudioAttachment {
+    pub local_path: PathBuf,
+    pub base64: String,
+    pub mime_type: String,
+    pub name: String,
+    pub size: u64,
+}
+
 /// One non-image file attached to a user message.
 ///
 /// Codex and Claude Code do not expose a native "document" content block, so
@@ -985,6 +995,7 @@ pub struct AgentFileAttachment {
 #[derive(Debug, Clone)]
 pub enum AgentAttachment {
     Image(AgentImageAttachment),
+    Audio(AgentAudioAttachment),
     File(AgentFileAttachment),
 }
 
@@ -1042,6 +1053,16 @@ pub fn format_attachments_prelude(attachments: &[AgentAttachment]) -> String {
                     img.mime_type,
                     ATTACHMENT_STORED_MARKER,
                     path.display(),
+                ));
+            }
+            AgentAttachment::Audio(a) => {
+                lines.push_str(&format!(
+                    "- `{}` ({}, {}, audio) — {}{}]\n",
+                    a.name,
+                    a.mime_type,
+                    human_bytes(a.size),
+                    ATTACHMENT_STORED_MARKER,
+                    a.local_path.display(),
                 ));
             }
         }
@@ -2168,6 +2189,27 @@ pub trait ExternalAgent: Send + Sync {
         false
     }
 
+    /// Whether this backend delivers audio attachments natively through its
+    /// wire protocol.
+    #[allow(dead_code)]
+    fn supports_audio_input(&self) -> bool {
+        false
+    }
+
+    /// Send a user message with attached images and audio. Default
+    /// implementation delegates to `send_message_with_images`, ignoring
+    /// inline audio (the stored-path prelude still names every audio file on
+    /// disk). Backends that support native audio input should override this.
+    async fn send_message_with_media(
+        &mut self,
+        thread: &AgentThread,
+        message: &str,
+        images: &[AgentImageAttachment],
+        _audio: &[AgentAudioAttachment],
+    ) -> Result<(), CallerError> {
+        self.send_message_with_images(thread, message, images).await
+    }
+
     /// Return the latest exact model request payload captured at the provider
     /// boundary. Backends without such a payload return `None`; callers should
     /// not synthesize transcript-shaped replacements.
@@ -2204,15 +2246,17 @@ pub trait ExternalAgent: Send + Sync {
         message: &str,
         attachments: &[AgentAttachment],
     ) -> Result<(), CallerError> {
-        let images: Vec<AgentImageAttachment> = attachments
-            .iter()
-            .filter_map(|a| match a {
-                AgentAttachment::Image(img) => Some(img.clone()),
-                AgentAttachment::File(_) => None,
-            })
-            .collect();
+        let mut images = Vec::new();
+        let mut audio = Vec::new();
+        for attachment in attachments {
+            match attachment {
+                AgentAttachment::Image(img) => images.push(img.clone()),
+                AgentAttachment::Audio(aud) => audio.push(aud.clone()),
+                AgentAttachment::File(_) => {}
+            }
+        }
         let augmented = text_with_attachments_prelude(message, attachments);
-        self.send_message_with_images(thread, &augmented, &images)
+        self.send_message_with_media(thread, &augmented, &images, &audio)
             .await
     }
 

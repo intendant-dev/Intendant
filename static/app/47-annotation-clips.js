@@ -758,19 +758,130 @@ function addPendingAttachment(att) {
 }
 
 function revokePendingAttachmentPreview(att) {
-  const objectUrl = String(att?.dataObjectUrl || '').trim();
-  if (objectUrl) {
-    try { URL.revokeObjectURL(objectUrl); } catch (_) {}
-    retainedAttachmentPreviewObjectUrls.delete(objectUrl);
+  for (const key of ['dataObjectUrl', 'audioObjectUrl']) {
+    const objectUrl = String(att?.[key] || '').trim();
+    if (objectUrl) {
+      try { URL.revokeObjectURL(objectUrl); } catch (_) {}
+      retainedAttachmentPreviewObjectUrls.delete(objectUrl);
+    }
   }
 }
 
 function retainPendingAttachmentPreview(att) {
-  const objectUrl = String(att?.dataObjectUrl || '').trim();
-  if (objectUrl) retainedAttachmentPreviewObjectUrls.add(objectUrl);
+  for (const key of ['dataObjectUrl', 'audioObjectUrl']) {
+    const objectUrl = String(att?.[key] || '').trim();
+    if (objectUrl) retainedAttachmentPreviewObjectUrls.add(objectUrl);
+  }
+}
+
+const AUDIO_FILE_EXT_RE = /\.(wav|mp3|ogg|flac|m4a|aac|webm)$/i;
+function isAudioMimeOrName(mime, name) {
+  const m = String(mime || '').trim().toLowerCase();
+  // MIDI files carry audio/midi MIME but are score data, not HTML <audio> streams.
+  if (m === 'audio/midi' || m === 'audio/x-midi' || m === 'audio/mid') return false;
+  if (m.startsWith('audio/')) return true;
+  const n = String(name || '').trim();
+  return AUDIO_FILE_EXT_RE.test(n);
+}
+
+function formatAudioChipDuration(seconds) {
+  const s = Number(seconds);
+  if (!Number.isFinite(s) || s <= 0) return '';
+  const rounded = Math.round(s);
+  const mins = Math.floor(rounded / 60);
+  const secs = rounded % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+let activePendingChipAudio = null; // { frameId, audio }
+
+function syncPendingChipAudioButtons() {
+  const playingId = (activePendingChipAudio && !activePendingChipAudio.audio.paused && !activePendingChipAudio.audio.ended)
+    ? activePendingChipAudio.frameId
+    : '';
+  document.querySelectorAll('.pending-attachment-chip.is-audio').forEach((chip) => {
+    const fid = chip.dataset.audioFrameId || '';
+    const isPlaying = Boolean(playingId && fid === playingId);
+    chip.classList.toggle('is-playing', isPlaying);
+    const btn = chip.querySelector('.chip-audio-play');
+    if (btn) {
+      btn.textContent = isPlaying ? '❚❚' : '▶';
+      btn.setAttribute('aria-label', isPlaying ? 'Pause audio preview' : 'Play audio preview');
+      btn.setAttribute('aria-pressed', isPlaying ? 'true' : 'false');
+    }
+  });
+}
+
+function stopPendingChipAudio(frameId = '') {
+  if (!activePendingChipAudio) return;
+  if (frameId && activePendingChipAudio.frameId !== frameId) return;
+  const { audio } = activePendingChipAudio;
+  activePendingChipAudio = null;
+  try {
+    audio.pause();
+    audio.currentTime = 0;
+  } catch (_) {}
+  syncPendingChipAudioButtons();
+}
+
+function togglePendingChipAudio(att) {
+  if (!att || !att.audioUrl) return;
+  if (activePendingChipAudio && activePendingChipAudio.frameId === att.frameId) {
+    const { audio } = activePendingChipAudio;
+    if (audio.paused || audio.ended) {
+      audio.play().catch(() => stopPendingChipAudio(att.frameId));
+    } else {
+      audio.pause();
+    }
+    return;
+  }
+  stopPendingChipAudio();
+  const audio = new Audio(att.audioUrl);
+  activePendingChipAudio = { frameId: att.frameId, audio };
+  audio.addEventListener('play', syncPendingChipAudioButtons);
+  audio.addEventListener('pause', syncPendingChipAudioButtons);
+  audio.addEventListener('ended', () => {
+    if (activePendingChipAudio?.audio === audio) {
+      activePendingChipAudio = null;
+      syncPendingChipAudioButtons();
+    }
+  });
+  audio.addEventListener('error', () => {
+    if (activePendingChipAudio?.audio === audio) {
+      activePendingChipAudio = null;
+      syncPendingChipAudioButtons();
+    }
+  });
+  audio.addEventListener('loadedmetadata', () => {
+    if (!att.audioDurationSec && Number.isFinite(audio.duration) && audio.duration > 0) {
+      att.audioDurationSec = audio.duration;
+      const formatted = formatAudioChipDuration(att.audioDurationSec);
+      if (formatted) {
+        document.querySelectorAll('.pending-attachment-chip.is-audio').forEach((chip) => {
+          if (chip.dataset.audioFrameId !== att.frameId) return;
+          let durEl = chip.querySelector('.chip-audio-dur');
+          if (!durEl) {
+            durEl = document.createElement('span');
+            durEl.className = 'chip-audio-dur';
+            const removeBtn = chip.querySelector('.chip-remove');
+            if (removeBtn) chip.insertBefore(durEl, removeBtn);
+            else chip.appendChild(durEl);
+          }
+          durEl.textContent = formatted;
+        });
+      }
+    }
+  }, { once: true });
+  audio.play().catch(() => {
+    if (activePendingChipAudio?.audio === audio) {
+      activePendingChipAudio = null;
+      syncPendingChipAudioButtons();
+    }
+  });
 }
 
 window.addEventListener('beforeunload', () => {
+  stopPendingChipAudio();
   for (const objectUrl of retainedAttachmentPreviewObjectUrls) {
     try { URL.revokeObjectURL(objectUrl); } catch (_) {}
   }
@@ -803,6 +914,7 @@ function removePendingAttachment(frameId, options = {}) {
   const idx = pendingAttachments.findIndex(p => p.frameId === frameId);
   if (idx >= 0) {
     const [removed] = pendingAttachments.splice(idx, 1);
+    stopPendingChipAudio(removed.frameId);
     revokePendingAttachmentPreview(removed);
     renderPendingAttachments();
     if (options.deleteUpload) deletePendingUploadRecord(pendingAttachmentUploadId(removed));
@@ -810,6 +922,7 @@ function removePendingAttachment(frameId, options = {}) {
 }
 
 function clearPendingAttachments(options = {}) {
+  stopPendingChipAudio();
   const uploadIds = options.deleteUploads
     ? pendingAttachments.map(pendingAttachmentUploadId).filter(Boolean)
     : [];
@@ -888,6 +1001,50 @@ async function uploadImagePreviewUrl(descriptor) {
   return {
     dataUrl: `/api/session/current/uploads/${encodeURIComponent(id)}/raw`,
     dataObjectUrl: null,
+  };
+}
+
+async function uploadAudioPreviewUrl(descriptor, displayName, safeName) {
+  const id = String(descriptor?.id || '').trim();
+  const mime = String(descriptor?.mime || 'audio/wav');
+  if (!id || !isAudioMimeOrName(mime, displayName)) {
+    return { audioUrl: null, audioObjectUrl: null, audioDurationSec: null };
+  }
+  if (typeof window.consumeLocalAudioPreview === 'function') {
+    const local = window.consumeLocalAudioPreview(displayName)
+      || (safeName && safeName !== displayName ? window.consumeLocalAudioPreview(safeName) : null);
+    if (local && local.objectUrl) {
+      return {
+        audioUrl: local.objectUrl,
+        audioObjectUrl: local.objectUrl,
+        audioDurationSec: Number.isFinite(local.durationSec) && local.durationSec > 0 ? local.durationSec : null,
+      };
+    }
+  }
+  if (dashboardConnectModeEnabled()) {
+    if (dashboardUploadRawRpcAvailable()) {
+      try {
+        const raw = await dashboardTransport.requestBytes('api_session_current_upload_raw', { id }, {
+          timeoutMs: 60000,
+        });
+        if (raw?._httpOk === false) {
+          throw new Error(raw.error || `upload raw returned ${raw._httpStatus || 'error'}`);
+        }
+        if (raw?.bytes instanceof Uint8Array && raw.bytes.byteLength > 0) {
+          const blob = new Blob([raw.bytes], { type: raw.content_type || mime });
+          const url = URL.createObjectURL(blob);
+          return { audioUrl: url, audioObjectUrl: url, audioDurationSec: null };
+        }
+      } catch (err) {
+        console.warn('[upload] Failed to load audio preview over dashboard control; no HTTP fallback in Connect mode', err);
+      }
+    }
+    return { audioUrl: null, audioObjectUrl: null, audioDurationSec: null };
+  }
+  return {
+    audioUrl: `/api/session/current/uploads/${encodeURIComponent(id)}/raw`,
+    audioObjectUrl: null,
+    audioDurationSec: null,
   };
 }
 
@@ -991,12 +1148,20 @@ function formatSessionDetailTimestamp(value) {
 // local-only and never persisted, so replays show only the canonical row.
 function renderAttachmentReceipt(text, attachments, verb, sessionId) {
   if (!attachments || attachments.length === 0 || typeof renderLogEntry !== 'function') return;
-  const previews = attachments.map((att) => ({
-    frameId: att.frameId,
-    name: att.uploadName || att.frameId,
-    note: att.note || att.uploadName || att.frameId,
-    dataUrl: att.dataUrl || null,
-  }));
+  const previews = attachments.map((att) => {
+    const rawUrl = att.uploadId
+      ? `/api/session/current/uploads/${encodeURIComponent(att.uploadId)}/raw`
+      : '';
+    return {
+      frameId: att.frameId,
+      name: att.uploadName || att.frameId,
+      note: att.note || att.uploadName || att.frameId,
+      mime: att.uploadMime || '',
+      dataUrl: att.dataUrl || null,
+      url: att.audioUrl || rawUrl,
+      audioUrl: att.audioUrl || '',
+    };
+  });
   const count = attachments.length;
   const label = count === 1 ? '1 attachment' : count + ' attachments';
   const content = `${verb || 'Sent'} ${label}${text ? `: ${text}` : ''}`;
@@ -1042,14 +1207,18 @@ async function onUploadReady(descriptor, options = {}) {
   if (!descriptor || !descriptor.id) return;
   if (options.fromBroadcast) return;
   const frameId = `upload:${descriptor.id}`;
-  // Thumbnail for images, a paperclip + name label for files.
-  const isImage = typeof descriptor.mime === 'string' && descriptor.mime.startsWith('image/');
-  const preview = isImage
-    ? await uploadImagePreviewUrl(descriptor)
-    : { dataUrl: null, dataObjectUrl: null };
   const safeName = String(descriptor.name || 'upload.bin');
   const originalName = String(descriptor.original_name || descriptor.originalName || '').trim();
   const displayName = originalName || safeName;
+  // Thumbnail for images, playable preview for audio, paperclip + name for other files.
+  const isImage = typeof descriptor.mime === 'string' && descriptor.mime.startsWith('image/');
+  const isAudio = !isImage && isAudioMimeOrName(descriptor.mime, displayName);
+  const preview = isImage
+    ? await uploadImagePreviewUrl(descriptor)
+    : { dataUrl: null, dataObjectUrl: null };
+  const audioPreview = isAudio
+    ? await uploadAudioPreviewUrl(descriptor, displayName, safeName)
+    : { audioUrl: null, audioObjectUrl: null, audioDurationSec: null };
   const noteName = originalName && originalName !== safeName
     ? `${originalName} (stored as ${safeName})`
     : displayName;
@@ -1059,6 +1228,9 @@ async function onUploadReady(descriptor, options = {}) {
     note: `${noteName} (${humanBytes(descriptor.size || 0)}, ${descriptor.destination})`,
     dataUrl: preview.dataUrl,
     dataObjectUrl: preview.dataObjectUrl,
+    audioUrl: audioPreview.audioUrl,
+    audioObjectUrl: audioPreview.audioObjectUrl,
+    audioDurationSec: audioPreview.audioDurationSec,
     uploadId: descriptor.id,
     uploadName: displayName,
     uploadSafeName: safeName,
@@ -1139,10 +1311,34 @@ function buildPendingAttachmentChip(att) {
   const chip = document.createElement('span');
   chip.className = 'pending-attachment-chip';
   const displayName = pendingAttachmentDisplayName(att);
+  const isPlayableAudio = Boolean(att.audioUrl && isAudioMimeOrName(att.uploadMime, displayName));
   chip.title = att.note
     ? `${displayName || att.frameId} — ${att.note}`
     : (displayName || att.frameId);
-  if (att.dataUrl) {
+  if (isPlayableAudio) {
+    chip.classList.add('is-audio');
+    chip.dataset.audioFrameId = att.frameId;
+    const isPlaying = Boolean(
+      activePendingChipAudio &&
+      activePendingChipAudio.frameId === att.frameId &&
+      !activePendingChipAudio.audio.paused &&
+      !activePendingChipAudio.audio.ended
+    );
+    if (isPlaying) chip.classList.add('is-playing');
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.className = 'chip-audio-play';
+    playBtn.textContent = isPlaying ? '❚❚' : '▶';
+    playBtn.title = 'Play / pause audio preview';
+    playBtn.setAttribute('aria-label', isPlaying ? 'Pause audio preview' : 'Play audio preview');
+    playBtn.setAttribute('aria-pressed', isPlaying ? 'true' : 'false');
+    playBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      togglePendingChipAudio(att);
+    });
+    chip.appendChild(playBtn);
+  } else if (att.dataUrl) {
     const img = document.createElement('img');
     img.className = 'chip-thumb';
     img.src = att.dataUrl;
@@ -1150,15 +1346,33 @@ function buildPendingAttachmentChip(att) {
     chip.appendChild(img);
   }
   const label = document.createElement('span');
-  // Upload chips get a paperclip + filename; frame chips keep the ID
-  // (it's already short — `ann-*`, `clip-*`, `display_*`).
+  label.className = 'chip-label';
+  // Upload chips get a paperclip + filename (audio chips already lead with
+  // a play button); frame chips keep the ID (`ann-*`, `clip-*`, `display_*`).
   if (displayName) {
     const suffix = pendingAttachmentDuplicateSuffix(att, displayName);
-    label.textContent = clippedAttachmentLabel(displayName, suffix);
+    if (isPlayableAudio) {
+      const maxLen = suffix ? 20 : 24;
+      const clipped = displayName.length > maxLen
+        ? displayName.slice(0, Math.max(1, maxLen - 2)) + '…'
+        : displayName;
+      label.textContent = clipped + suffix;
+    } else {
+      label.textContent = clippedAttachmentLabel(displayName, suffix);
+    }
   } else {
     label.textContent = att.frameId.length > 24 ? '…' + att.frameId.slice(-22) : att.frameId;
   }
   chip.appendChild(label);
+  if (isPlayableAudio) {
+    const durText = formatAudioChipDuration(att.audioDurationSec);
+    if (durText) {
+      const dur = document.createElement('span');
+      dur.className = 'chip-audio-dur';
+      dur.textContent = durText;
+      chip.appendChild(dur);
+    }
+  }
   const x = document.createElement('button');
   x.className = 'chip-remove';
   x.title = 'Remove from attachments';

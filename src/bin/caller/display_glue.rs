@@ -210,6 +210,8 @@ pub(crate) async fn resolve_attachments_with_scopes(
             else {
                 continue;
             };
+            const AUDIO_INLINE_CAP_BYTES: u64 = 25 * 1024 * 1024;
+            let display_name = d.original_name.clone().unwrap_or_else(|| d.name.clone());
             if d.is_image() {
                 // Load the bytes eagerly so Gemini ACP can base64-encode
                 // inline. Codex prefers the path.
@@ -230,11 +232,40 @@ pub(crate) async fn resolve_attachments_with_scopes(
                         mime,
                     ),
                 ));
+            } else if d.is_audio() {
+                let inlined = if d.size <= AUDIO_INLINE_CAP_BYTES {
+                    std::fs::read(&d.path).ok().map(|bytes| {
+                        use base64::Engine;
+                        base64::engine::general_purpose::STANDARD.encode(&bytes)
+                    })
+                } else {
+                    None
+                };
+                if let Some(base64) = inlined {
+                    out.push(external_agent::AgentAttachment::Audio(
+                        external_agent::AgentAudioAttachment {
+                            local_path: d.path.clone(),
+                            base64,
+                            mime_type: d.mime.clone(),
+                            name: display_name.clone(),
+                            size: d.size,
+                        },
+                    ));
+                } else {
+                    out.push(external_agent::AgentAttachment::File(
+                        external_agent::AgentFileAttachment {
+                            local_path: d.path.clone(),
+                            name: display_name.clone(),
+                            mime_type: d.mime.clone(),
+                            size: d.size,
+                        },
+                    ));
+                }
             } else {
                 out.push(external_agent::AgentAttachment::File(
                     external_agent::AgentFileAttachment {
                         local_path: d.path.clone(),
-                        name: d.original_name.clone().unwrap_or_else(|| d.name.clone()),
+                        name: display_name.clone(),
                         mime_type: d.mime.clone(),
                         size: d.size,
                     },
@@ -247,7 +278,7 @@ pub(crate) async fn resolve_attachments_with_scopes(
             refs.push(crate::types::SessionNoteAttachment {
                 url: format!("/api/session/current/uploads/{}/raw", d.id),
                 upload_id: d.id.clone(),
-                name: d.original_name.clone().unwrap_or_else(|| d.name.clone()),
+                name: display_name,
                 mime: d.mime.clone(),
             });
             continue;

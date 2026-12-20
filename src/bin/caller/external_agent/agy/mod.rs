@@ -7,8 +7,8 @@ mod wire;
 use super::{
     add_intendant_bootstrap_env, apply_external_child_env_policy, intendant_bootstrap_mcp_url,
     intendant_mcp_bearer_token, register_child_process, spawn_backend_command,
-    spawn_stderr_forwarder, unregister_child_process, AgentBackend, AgentConfig, AgentEvent,
-    AgentImageAttachment, AgentThread, ApprovalDecision, ExternalAgent,
+    spawn_stderr_forwarder, unregister_child_process, AgentAudioAttachment, AgentBackend,
+    AgentConfig, AgentEvent, AgentImageAttachment, AgentThread, ApprovalDecision, ExternalAgent,
 };
 use crate::error::CallerError;
 use async_trait::async_trait;
@@ -67,6 +67,7 @@ pub struct AgyAgent {
     control: Option<mpsc::Sender<Request>>,
     session: Option<String>,
     images: bool,
+    audio: bool,
 }
 
 impl AgyAgent {
@@ -79,6 +80,7 @@ impl AgyAgent {
             control: None,
             session: None,
             images: false,
+            audio: false,
         }
     }
 
@@ -98,6 +100,7 @@ impl AgyAgent {
         self.control = None;
         self.session = None;
         self.images = false;
+        self.audio = false;
         if let Some(task) = self.task.take() {
             task.abort();
         }
@@ -193,7 +196,7 @@ impl ExternalAgent for AgyAgent {
         )
         .await
         .unwrap_or_else(|_| Err(error("session startup timed out")));
-        let (session, images) = match started {
+        let (session, images, audio) = match started {
             Ok(result) => result,
             Err(err) => {
                 drop(connection);
@@ -205,6 +208,7 @@ impl ExternalAgent for AgyAgent {
         self.control = Some(control);
         self.session = Some(session);
         self.images = images;
+        self.audio = audio;
         self.task = Some(tokio::spawn(connection.run(requests)));
         Ok(rx)
     }
@@ -221,12 +225,17 @@ impl ExternalAgent for AgyAgent {
         self.images
     }
 
+    fn supports_audio_input(&self) -> bool {
+        self.audio
+    }
+
     async fn send_message(
         &mut self,
         thread: &AgentThread,
         message: &str,
     ) -> Result<(), CallerError> {
-        self.send_message_with_images(thread, message, &[]).await
+        self.send_message_with_media(thread, message, &[], &[])
+            .await
     }
 
     async fn send_message_with_images(
@@ -234,6 +243,17 @@ impl ExternalAgent for AgyAgent {
         thread: &AgentThread,
         message: &str,
         images: &[AgentImageAttachment],
+    ) -> Result<(), CallerError> {
+        self.send_message_with_media(thread, message, images, &[])
+            .await
+    }
+
+    async fn send_message_with_media(
+        &mut self,
+        thread: &AgentThread,
+        message: &str,
+        images: &[AgentImageAttachment],
+        audio: &[AgentAudioAttachment],
     ) -> Result<(), CallerError> {
         if self.session.as_deref() != Some(&thread.thread_id) {
             return Err(error("prompt addressed to another session"));
@@ -243,6 +263,13 @@ impl ExternalAgent for AgyAgent {
             prompt.extend(images.iter().map(|image| {
                 json!({
                     "type":"image", "mimeType":image.mime_type, "data": image.base64,
+                })
+            }));
+        }
+        if self.audio {
+            prompt.extend(audio.iter().map(|aud| {
+                json!({
+                    "type":"audio", "mimeType":aud.mime_type, "data": aud.base64,
                 })
             }));
         }

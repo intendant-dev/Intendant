@@ -157,6 +157,37 @@ pub(crate) fn gemini_role(role: &str) -> &str {
     }
 }
 
+/// Normalize common audio MIME aliases to canonical IANA media types for
+/// Gemini `inlineData`. Strips optional parameters (such as `;codecs=opus`
+/// from browser `MediaRecorder`) while passing standard `audio/*` types
+/// through unchanged.
+fn canonical_gemini_audio_mime(mime: &str) -> &str {
+    let base = mime.split(';').next().unwrap_or(mime).trim();
+    if base.eq_ignore_ascii_case("audio/x-wav")
+        || base.eq_ignore_ascii_case("audio/wave")
+        || base.eq_ignore_ascii_case("audio/wav")
+    {
+        "audio/wav"
+    } else if base.eq_ignore_ascii_case("audio/mp3") || base.eq_ignore_ascii_case("audio/mpeg") {
+        "audio/mpeg"
+    } else if base.eq_ignore_ascii_case("audio/m4a")
+        || base.eq_ignore_ascii_case("audio/x-m4a")
+        || base.eq_ignore_ascii_case("audio/mp4")
+    {
+        "audio/mp4"
+    } else if base.eq_ignore_ascii_case("audio/ogg") {
+        "audio/ogg"
+    } else if base.eq_ignore_ascii_case("audio/flac") {
+        "audio/flac"
+    } else if base.eq_ignore_ascii_case("audio/aac") {
+        "audio/aac"
+    } else if base.eq_ignore_ascii_case("audio/webm") {
+        "audio/webm"
+    } else {
+        base
+    }
+}
+
 #[async_trait]
 impl ChatProvider for GeminiProvider {
     /// The one request build: contents assembly, systemInstruction, and a
@@ -670,23 +701,34 @@ pub(crate) fn build_gemini_request_parts(
                 continue;
             }
         }
-        if m.role == "user" {
-            if let Some(ref images) = m.images {
-                let mut parts = vec![serde_json::json!({"text": m.content})];
-                for img in images {
-                    parts.push(serde_json::json!({
-                        "inlineData": {
-                            "mimeType": img.media_type,
-                            "data": img.data,
-                        }
-                    }));
-                }
-                contents.push(serde_json::json!({
-                    "role": role,
-                    "parts": parts,
-                }));
-                continue;
+        if m.role == "user" && (m.images.is_some() || m.audio.is_some()) {
+            let images = m.images.as_deref().unwrap_or(&[]);
+            let audio = m.audio.as_deref().unwrap_or(&[]);
+            let mut parts = Vec::with_capacity(1 + images.len() + audio.len());
+            if !m.content.is_empty() || (images.is_empty() && audio.is_empty()) {
+                parts.push(serde_json::json!({"text": m.content}));
             }
+            for img in images {
+                parts.push(serde_json::json!({
+                    "inlineData": {
+                        "mimeType": img.media_type,
+                        "data": img.data,
+                    }
+                }));
+            }
+            for aud in audio {
+                parts.push(serde_json::json!({
+                    "inlineData": {
+                        "mimeType": canonical_gemini_audio_mime(&aud.media_type),
+                        "data": aud.data,
+                    }
+                }));
+            }
+            contents.push(serde_json::json!({
+                "role": role,
+                "parts": parts,
+            }));
+            continue;
         }
         contents.push(serde_json::json!({
             "role": role,
@@ -860,5 +902,57 @@ pub(crate) fn parse_gemini_cu_action(
             key: "ctrl+l".to_string(),
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversation::{AudioData, ImageData, Message};
+
+    #[test]
+    fn canonical_gemini_audio_mime_normalizes_aliases() {
+        assert_eq!(canonical_gemini_audio_mime("audio/x-wav"), "audio/wav");
+        assert_eq!(canonical_gemini_audio_mime("audio/wave"), "audio/wav");
+        assert_eq!(canonical_gemini_audio_mime("audio/mp3"), "audio/mpeg");
+        assert_eq!(canonical_gemini_audio_mime("audio/m4a"), "audio/mp4");
+        assert_eq!(canonical_gemini_audio_mime("audio/x-m4a"), "audio/mp4");
+        assert_eq!(
+            canonical_gemini_audio_mime("audio/webm;codecs=opus"),
+            "audio/webm"
+        );
+        assert_eq!(canonical_gemini_audio_mime("audio/flac"), "audio/flac");
+    }
+
+    #[test]
+    fn build_gemini_request_inlines_user_audio_and_images() {
+        let provider = GeminiProvider::new_plain(
+            "test-key".to_string(),
+            "gemini-2.5-pro".to_string(),
+            128_000,
+            8192,
+        );
+        let messages = vec![Message {
+            role: "user".to_string(),
+            content: "listen to this".to_string(),
+            images: Some(vec![ImageData {
+                media_type: "image/png".to_string(),
+                data: "IMGDATA".to_string(),
+            }]),
+            audio: Some(vec![AudioData {
+                media_type: "audio/x-wav".to_string(),
+                data: "AUDDATA".to_string(),
+                name: Some("take.wav".to_string()),
+            }]),
+            ..Default::default()
+        }];
+        let (_, body) = build_gemini_request_parts(&messages, &provider);
+        let parts = body["contents"][0]["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0]["text"], "listen to this");
+        assert_eq!(parts[1]["inlineData"]["mimeType"], "image/png");
+        assert_eq!(parts[1]["inlineData"]["data"], "IMGDATA");
+        assert_eq!(parts[2]["inlineData"]["mimeType"], "audio/wav");
+        assert_eq!(parts[2]["inlineData"]["data"], "AUDDATA");
     }
 }

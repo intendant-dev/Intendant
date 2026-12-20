@@ -127,7 +127,23 @@ impl UserAttachments {
                     media_type: img.mime_type.clone(),
                     data: img.base64.clone(),
                 }),
-                external_agent::AgentAttachment::File(_) => None,
+                external_agent::AgentAttachment::Audio(_)
+                | external_agent::AgentAttachment::File(_) => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn conversation_audio(&self) -> Vec<conversation::AudioData> {
+        self.items
+            .iter()
+            .filter_map(|att| match att {
+                external_agent::AgentAttachment::Audio(aud) => Some(conversation::AudioData {
+                    media_type: aud.mime_type.clone(),
+                    data: aud.base64.clone(),
+                    name: Some(aud.name.clone()),
+                }),
+                external_agent::AgentAttachment::Image(_)
+                | external_agent::AgentAttachment::File(_) => None,
             })
             .collect()
     }
@@ -1453,6 +1469,9 @@ pub(crate) async fn run_agent_loop(
         if provider.requires_image_stripping() {
             conversation.strip_old_images();
         }
+        // Keep the 3 most recent audio takes live in conversation context
+        // without unbounded memory/token growth.
+        conversation.strip_old_audio(3);
 
         // The per-turn full-conversation dump is debug-only: it
         // re-serialized the entire transcript (base64 screenshots
@@ -3556,6 +3575,7 @@ pub(crate) async fn run_round_loop(
                     .attachments
                     .text_with_attachments_prelude(&message.text);
                 let followup_images = message.attachments.conversation_images();
+                let followup_audio = message.attachments.conversation_audio();
                 slog(&session_log, |l| {
                     l.info(&format!(
                         "Round {} follow-up: {}{}",
@@ -3592,13 +3612,14 @@ pub(crate) async fn run_round_loop(
                 } else {
                     MessageProvenance::FollowUp
                 };
-                let followup_seq = if followup_images.is_empty() {
+                let followup_seq = if followup_images.is_empty() && followup_audio.is_empty() {
                     conversation.add_user(followup_provenance, followup_text)
                 } else {
-                    conversation.add_user_with_images(
+                    conversation.add_user_with_media(
                         followup_provenance,
                         followup_text,
                         followup_images,
+                        followup_audio,
                     )
                 };
                 // The canonical record carries the renderable upload refs

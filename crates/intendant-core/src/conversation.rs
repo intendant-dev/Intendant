@@ -64,6 +64,15 @@ pub struct ImageData {
     pub data: String,       // base64-encoded
 }
 
+/// Base64-encoded audio data attached to a message.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioData {
+    pub media_type: String, // e.g. "audio/wav", "audio/mpeg"
+    pub data: String,       // base64-encoded
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub name: Option<String>,
+}
+
 /// Reference to a tool call, stored on assistant messages.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolCallRef {
@@ -92,6 +101,9 @@ pub struct Message {
     /// Base64-encoded images attached to this message (e.g. from captureScreen).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub images: Option<Vec<ImageData>>,
+    /// Base64-encoded audio clips attached to this message (e.g. composer recordings or uploaded audio).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub audio: Option<Vec<AudioData>>,
     /// Opaque provider transcript items for verbatim echo-back. Used by
     /// providers that require exact replay of response parts, including
     /// OpenAI Responses items and Gemini `thoughtSignature` parts.
@@ -297,15 +309,26 @@ impl Conversation {
         content: String,
         images: Vec<ImageData>,
     ) -> u64 {
+        self.add_user_with_media(provenance, content, images, Vec::new())
+    }
+
+    pub fn add_user_with_media(
+        &mut self,
+        provenance: MessageProvenance,
+        content: impl Into<String>,
+        images: Vec<ImageData>,
+        audio: Vec<AudioData>,
+    ) -> u64 {
         let seq = self.assign_seq();
         self.messages.push(Message {
             role: "user".to_string(),
-            content,
+            content: content.into(),
             images: if images.is_empty() {
                 None
             } else {
                 Some(images)
             },
+            audio: if audio.is_empty() { None } else { Some(audio) },
             provenance,
             seq,
             ..Default::default()
@@ -644,6 +667,27 @@ impl Conversation {
             if changed {
                 self.mark_history_mutated();
             }
+        }
+    }
+
+    /// Strip older audio attachments from the conversation, keeping the
+    /// `keep_recent` most recent messages that carry audio. Marks history
+    /// mutated only when at least one message had audio stripped so no-op
+    /// calls preserve the incremental append fast path.
+    pub fn strip_old_audio(&mut self, keep_recent: usize) {
+        let mut seen = 0usize;
+        let mut changed = false;
+        for msg in self.messages.iter_mut().rev() {
+            if msg.audio.is_some() {
+                seen += 1;
+                if seen > keep_recent {
+                    msg.audio = None;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.mark_history_mutated();
         }
     }
 
@@ -2424,6 +2468,82 @@ mod tests {
         let msg = &loaded.messages()[1];
         assert!(msg.images.is_some());
         assert_eq!(msg.images.as_ref().unwrap()[0].data, "base64data");
+    }
+
+    // --- AudioData tests ---
+
+    #[test]
+    fn audio_data_serialization_roundtrip_and_backward_compat() {
+        let msg = Message {
+            role: "user".to_string(),
+            content: "listen to this take".to_string(),
+            audio: Some(vec![AudioData {
+                media_type: "audio/wav".to_string(),
+                data: "UklGRg==".to_string(),
+                name: Some("take1.wav".to_string()),
+            }]),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&msg).unwrap();
+        assert!(json.contains("audio"));
+        assert!(json.contains("take1.wav"));
+        let decoded: Message = serde_json::from_str(&json).unwrap();
+        let audio = decoded.audio.unwrap();
+        assert_eq!(audio.len(), 1);
+        assert_eq!(audio[0].media_type, "audio/wav");
+        assert_eq!(audio[0].data, "UklGRg==");
+        assert_eq!(audio[0].name.as_deref(), Some("take1.wav"));
+
+        // Legacy messages without the audio field deserialize cleanly and omit it on write.
+        let legacy: Message =
+            serde_json::from_str(r#"{"role":"user","content":"legacy"}"#).unwrap();
+        assert!(legacy.audio.is_none());
+        let reserialized = serde_json::to_string(&legacy).unwrap();
+        assert!(!reserialized.contains("audio"));
+    }
+
+    #[test]
+    fn strip_old_audio_keeps_recent_and_marks_dirty_only_on_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("conversation.jsonl");
+
+        let mut conv = Conversation::new("sys".to_string(), 100_000);
+        for i in 1..=5 {
+            conv.add_user_with_media(
+                MessageProvenance::FollowUp,
+                format!("take {i}"),
+                vec![],
+                vec![AudioData {
+                    media_type: "audio/wav".to_string(),
+                    data: format!("DATA{i}"),
+                    name: Some(format!("take_{i}.wav")),
+                }],
+            );
+        }
+        conv.save_to_file(&path).unwrap();
+
+        // Keep the 3 most recent audio messages (indices 3, 4, 5); strip 1 and 2.
+        conv.strip_old_audio(3);
+        assert!(conv.messages()[1].audio.is_none());
+        assert!(conv.messages()[2].audio.is_none());
+        assert!(conv.messages()[3].audio.is_some());
+        assert!(conv.messages()[4].audio.is_some());
+        assert!(conv.messages()[5].audio.is_some());
+
+        // Dirty flag forces a full rewrite matching memory.
+        conv.save_to_file(&path).unwrap();
+        let after_strip = std::fs::read_to_string(&path).unwrap();
+        let loaded = Conversation::load_from_file(&path, 100_000).unwrap();
+        assert!(loaded.messages()[1].audio.is_none());
+        assert!(loaded.messages()[2].audio.is_none());
+        assert!(loaded.messages()[3].audio.is_some());
+
+        // Repeat strip with no new audio is a no-op and preserves the append path.
+        conv.strip_old_audio(3);
+        conv.add_user(MessageProvenance::FollowUp, "next".to_string());
+        conv.save_to_file(&path).unwrap();
+        let after_append = std::fs::read_to_string(&path).unwrap();
+        assert!(after_append.starts_with(&after_strip));
     }
 
     #[test]

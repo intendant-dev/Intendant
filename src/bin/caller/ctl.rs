@@ -1783,11 +1783,11 @@ async fn run_session(
 }
 
 /// Build `post_session_note` arguments from `session note` flags. Reads
-/// each `--image` file locally (so the caller's own sandbox governs what
-/// is readable) and base64-encodes it into the tool arguments; the daemon
-/// deliberately accepts no file paths from MCP callers.
+/// each `--image` and `--audio` file locally (so the caller's own sandbox
+/// governs what is readable) and base64-encodes it into the tool arguments;
+/// the daemon deliberately accepts no file paths from MCP callers.
 fn session_note_args(raw: &[String]) -> Result<Value, String> {
-    let args = parse_command_args(raw, &["--image", "--source", "--session"], &[])?;
+    let args = parse_command_args(raw, &["--image", "--audio", "--source", "--session"], &[])?;
     let text = if args.positional.is_empty() {
         return Err("session note requires note text".to_string());
     } else {
@@ -1813,11 +1813,11 @@ fn session_note_args(raw: &[String]) -> Result<Value, String> {
         ));
     }
     let mut images = Vec::new();
-    let mut total_bytes = 0usize;
+    let mut total_image_bytes = 0usize;
     for path in image_paths {
         let (media_type, name, data, size) = read_session_note_image(Path::new(path))?;
-        total_bytes = total_bytes.saturating_add(size);
-        if total_bytes > crate::mcp::SESSION_NOTE_MAX_TOTAL_IMAGE_BYTES {
+        total_image_bytes = total_image_bytes.saturating_add(size);
+        if total_image_bytes > crate::mcp::SESSION_NOTE_MAX_TOTAL_IMAGE_BYTES {
             return Err(format!(
                 "total image size exceeds the {} MB per-note cap",
                 crate::mcp::SESSION_NOTE_MAX_TOTAL_IMAGE_BYTES / (1024 * 1024)
@@ -1832,7 +1832,81 @@ fn session_note_args(raw: &[String]) -> Result<Value, String> {
     if !images.is_empty() {
         map.insert("images".to_string(), Value::Array(images));
     }
+    let audio_paths: Vec<&str> = args.all("--audio").collect();
+    if audio_paths.len() > crate::mcp::SESSION_NOTE_MAX_AUDIO {
+        return Err(format!(
+            "too many audio clips: {} (max {} per note)",
+            audio_paths.len(),
+            crate::mcp::SESSION_NOTE_MAX_AUDIO
+        ));
+    }
+    let mut audio = Vec::new();
+    let mut total_media_bytes = total_image_bytes;
+    for path in audio_paths {
+        let (media_type, name, data, size) = read_session_note_audio(Path::new(path))?;
+        total_media_bytes = total_media_bytes.saturating_add(size);
+        if total_media_bytes > crate::mcp::SESSION_NOTE_MAX_TOTAL_MEDIA_BYTES {
+            return Err(format!(
+                "total media size exceeds the {} MB per-note cap",
+                crate::mcp::SESSION_NOTE_MAX_TOTAL_MEDIA_BYTES / (1024 * 1024)
+            ));
+        }
+        audio.push(json_object([
+            ("media_type", Value::String(media_type.to_string())),
+            ("data", Value::String(data)),
+            ("name", Value::String(name)),
+        ]));
+    }
+    if !audio.is_empty() {
+        map.insert("audio".to_string(), Value::Array(audio));
+    }
     Ok(Value::Object(map))
+}
+
+/// Read one `--audio` file: infer the MIME type from the extension,
+/// enforce the per-clip cap, and return (mime, basename, base64, size).
+fn read_session_note_audio(path: &Path) -> Result<(&'static str, String, String, usize), String> {
+    let media_type = match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("wav") => "audio/wav",
+        Some("mp3") => "audio/mpeg",
+        Some("ogg") => "audio/ogg",
+        Some("flac") => "audio/flac",
+        Some("m4a") | Some("mp4") => "audio/mp4",
+        Some("aac") => "audio/aac",
+        Some("webm") => "audio/webm",
+        other => {
+            return Err(format!(
+                "unsupported audio extension {:?} for {}; supported: wav, mp3, ogg, flac, m4a, mp4, aac, webm",
+                other.unwrap_or(""),
+                path.display()
+            ));
+        }
+    };
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    if bytes.is_empty() {
+        return Err(format!("{} is empty", path.display()));
+    }
+    if bytes.len() > crate::mcp::SESSION_NOTE_MAX_AUDIO_BYTES {
+        return Err(format!(
+            "{} is {} bytes; max {} MB per audio clip",
+            path.display(),
+            bytes.len(),
+            crate::mcp::SESSION_NOTE_MAX_AUDIO_BYTES / (1024 * 1024)
+        ));
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "audio".to_string());
+    let size = bytes.len();
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok((media_type, name, data, size))
 }
 
 /// Read one `--image` file: infer the MIME type from the extension,
@@ -6232,7 +6306,7 @@ fn help_settings() {
 fn help_session() {
     println!(
         "Usage:\n\
-  intendant ctl session note TEXT [--image PATH ...] [--source LABEL] [--session ID]\n\
+  intendant ctl session note TEXT [--image PATH ...] [--audio PATH ...] [--source LABEL] [--session ID]\n\
 \n\
 Run `intendant ctl session note --help` for details."
     );
@@ -6240,20 +6314,25 @@ Run `intendant ctl session note --help` for details."
 
 fn help_session_note() {
     println!(
-        "Usage: intendant ctl session note TEXT [--image PATH ...] [--source LABEL] [--session ID]\n\
+        "Usage: intendant ctl session note TEXT [--image PATH ...] [--audio PATH ...] [--source LABEL] [--session ID]\n\
 \n\
 Post a display-only note into the session transcript. The note shows up\n\
 live in the dashboard and persists for replay; it never enters any model's\n\
 context. Each --image file (png, jpg, jpeg, gif, webp, bmp) is read locally,\n\
 stored in the session upload store, and rendered as a clickable thumbnail.\n\
-Caps: 16 KB text, 6 images, 4 MB per image, 8 MB total.\n\
+Each --audio file (wav, mp3, ogg, flac, m4a, mp4, aac, webm; repeatable) is\n\
+read locally, stored in the session upload store, and rendered as an inline\n\
+audio player.\n\
+Caps: 16 KB text, 6 images (4 MB each, 8 MB images total), 4 audio clips\n\
+(8 MB each), 10 MB combined media total.\n\
 \n\
 --session defaults to the calling session (INTENDANT_SESSION_ID or the\n\
 session bound into your injected MCP URL).\n\
 \n\
 Examples:\n\
   intendant ctl session note \"Milestone: encoder pool rewired\"\n\
-  intendant ctl session note \"Before/after comparison\" --image before.png --image after.png"
+  intendant ctl session note \"Before/after comparison\" --image before.png --image after.png\n\
+  intendant ctl session note \"Idea 1 — Cm9 voicing\" --audio /tmp/idea_1.wav --image /tmp/idea_1_roll.png"
     );
 }
 

@@ -162,6 +162,17 @@ pub struct SessionNoteImageParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SessionNoteAudioParams {
+    /// Audio MIME type: audio/wav, audio/mpeg, audio/ogg, audio/flac, audio/mp4, audio/aac, or audio/webm.
+    pub media_type: String,
+    /// Base64-encoded audio bytes (standard alphabet; an optional data-URL prefix is tolerated).
+    pub data: String,
+    /// Optional display filename for the attachment.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PostSessionNoteParams {
     /// Note text shown in the session transcript. Plain text (rendered escaped).
     pub text: String,
@@ -174,6 +185,9 @@ pub struct PostSessionNoteParams {
     /// Optional images to attach. Each is committed to the session upload store and rendered as a clickable thumbnail.
     #[serde(default)]
     pub images: Vec<SessionNoteImageParams>,
+    /// Optional audio clips to attach. Each is committed to the session upload store and rendered as an inline audio player.
+    #[serde(default)]
+    pub audio: Vec<SessionNoteAudioParams>,
 }
 
 // Clone/Eq/Serialize: the agenda park command (`AgendaCommand::Ask`)

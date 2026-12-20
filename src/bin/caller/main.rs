@@ -1504,9 +1504,9 @@ fn setup_fresh_conversation(conv: &mut Conversation, project: &Project, task: &s
 }
 
 /// Set up a fresh conversation with the working directory, project instructions,
-/// skills, a task, and optional user-attached images. When images are present,
-/// they are added to the same user message as the task so the model sees them
-/// as inline context.
+/// skills, a task, and optional user-attached images/audio. When media is
+/// present, it is added to the same user message as the task so the model sees
+/// it as inline context.
 /// Returns the seq of the task message, so callers can emit its canonical
 /// `conversation_message` record (this helper has no session-log handle).
 fn setup_fresh_conversation_with_attachments(
@@ -1514,12 +1514,13 @@ fn setup_fresh_conversation_with_attachments(
     project: &Project,
     task: &str,
     images: Vec<conversation::ImageData>,
+    audio: Vec<conversation::AudioData>,
 ) -> u64 {
     setup_fresh_conversation_no_task(conv, project);
-    if images.is_empty() {
+    if images.is_empty() && audio.is_empty() {
         conv.add_user(MessageProvenance::Task, task.to_string())
     } else {
-        conv.add_user_with_images(MessageProvenance::Task, task.to_string(), images)
+        conv.add_user_with_media(MessageProvenance::Task, task.to_string(), images, audio)
     }
 }
 

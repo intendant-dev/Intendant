@@ -824,11 +824,142 @@ body.display-fullscreen-open {
   border-radius: 2px;
   margin-right: 2px;
 }
+.pending-attachment-chip.is-audio {
+  padding: 2px 6px 2px 4px;
+  gap: 5px;
+}
+.global-pending-attachments .pending-attachment-chip.is-audio {
+  max-width: 280px;
+}
+.pending-attachment-chip .chip-audio-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--surface1);
+  border-radius: 50%;
+  background: var(--mantle);
+  color: var(--text);
+  font-size: 8px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.pending-attachment-chip .chip-audio-play:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.pending-attachment-chip.is-playing .chip-audio-play {
+  border-color: var(--green);
+  background: color-mix(in srgb, var(--green) 20%, transparent);
+  color: var(--green);
+}
+.pending-attachment-chip .chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pending-attachment-chip .chip-audio-dur {
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+  color: var(--overlay0);
+  flex-shrink: 0;
+}
 .log-attachment-strip {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 7px;
+}
+.log-attachment-audio {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  max-width: 380px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--surface1);
+  background: var(--surface0);
+  box-sizing: border-box;
+}
+.log-attachment-audio-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--subtext1);
+}
+.log-attachment-audio-icon {
+  color: var(--blue);
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.log-attachment-audio-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: monospace;
+  font-size: 11px;
+}
+.log-attachment-audio-dl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--surface1);
+  background: var(--mantle);
+  color: var(--subtext0);
+  text-decoration: none;
+  font-size: 11px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.log-attachment-audio-dl:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+  text-decoration: none;
+}
+.log-attachment-audio-el {
+  width: 100%;
+  max-width: 364px;
+  height: 34px;
+  display: block;
+  border-radius: 6px;
+}
+.global-record-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 3px 8px;
+  border: 1px solid var(--glass-hairline-bright);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface0) 50%, transparent);
+  color: var(--text);
+  cursor: pointer;
+  line-height: 1;
+  box-shadow: var(--glass-highlight);
+}
+.global-record-btn:hover {
+  background: color-mix(in srgb, var(--surface1) 70%, transparent);
+}
+.global-record-btn.recording {
+  border-color: var(--red);
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 16%, transparent);
+}
+.audio-compose-tray[hidden] {
+  display: none !important;
 }
 .log-attachment-thumb {
   width: 76px;
@@ -1789,12 +1920,14 @@ body.display-fullscreen-open {
     min-height: 36px;
   }
   .global-attach-btn,
+  .global-record-btn,
   .global-direct-toggle,
   .global-send-btn {
     order: 4;
     flex: 0 0 auto;
   }
-  .global-attach-btn {
+  .global-attach-btn,
+  .global-record-btn {
     min-width: 40px;
     min-height: 36px;
   }

@@ -99,6 +99,11 @@ impl UploadDescriptor {
     pub fn is_image(&self) -> bool {
         self.mime.starts_with("image/")
     }
+
+    /// True if the upload is an audio MIME type (audio/wav, audio/mpeg, ...).
+    pub fn is_audio(&self) -> bool {
+        self.mime.to_ascii_lowercase().starts_with("audio/")
+    }
 }
 
 /// Sanitize a user-supplied filename so it's safe to write to disk.

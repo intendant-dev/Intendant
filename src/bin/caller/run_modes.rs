@@ -2909,6 +2909,24 @@ pub(crate) async fn run_with_presence(
             // their own capabilities, so this keeps the last emission
             // truthful for the shape that actually runs.
             emit_native_session_capabilities(&bus, local_session_id.as_deref());
+            let session_dir = session_log
+                .lock()
+                .ok()
+                .map(|l| l.dir().to_path_buf())
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            let native_attachments = if envelope.attachment_frame_ids.is_empty() {
+                UserAttachments::default()
+            } else {
+                resolve_attachments(
+                    &envelope.attachment_frame_ids,
+                    &frame_registry,
+                    &session_dir,
+                    &project.root,
+                )
+                .await
+            };
+            let native_attachment_images = native_attachments.conversation_images();
+            let native_attachment_audio = native_attachments.conversation_audio();
             if persistent_conv.is_none() {
                 // ── First task: full initialization ──
                 let proj = match Project::from_root(project_root.clone()) {
@@ -2970,25 +2988,25 @@ pub(crate) async fn run_with_presence(
                 // (from the dashboard's "Attach" buttons) — they're both
                 // image content the model should see alongside the task.
                 let mut combined_images = frame_images;
-                combined_images.extend(attachment_images.iter().cloned());
-                let task_seq = if combined_images.is_empty() {
-                    conv.add_user(MessageProvenance::Task, task_text.clone())
+                combined_images.extend(native_attachment_images);
+                let task_msg = native_attachments.text_with_attachments_prelude(&task_text);
+                let task_seq = if combined_images.is_empty() && native_attachment_audio.is_empty() {
+                    conv.add_user(MessageProvenance::Task, task_msg)
                 } else {
-                    conv.add_user_with_images(
+                    conv.add_user_with_media(
                         MessageProvenance::Task,
-                        task_text.clone(),
+                        task_msg,
                         combined_images,
+                        native_attachment_audio,
                     )
                 };
-                // Presence-lane attachments are frame-registry grabs, which
-                // mint no upload refs — nothing renderable to persist.
                 slog(&session_log, |l| {
                     let _ = l.conversation_message_user(
                         task_seq,
                         MessageProvenance::Task,
                         &task_text,
                         None,
-                        &[],
+                        &native_attachments.refs,
                     );
                 });
 
@@ -3012,17 +3030,17 @@ pub(crate) async fn run_with_presence(
                 }
 
                 let mut combined_images = frame_images;
-                combined_images.extend(attachment_images.iter().cloned());
-                let task_seq = if combined_images.is_empty() {
-                    conv.add_user(
-                        MessageProvenance::FollowUp,
-                        format!("[New Task] {}", task_text),
-                    )
+                combined_images.extend(native_attachment_images);
+                let task_msg = native_attachments
+                    .text_with_attachments_prelude(&format!("[New Task] {}", task_text));
+                let task_seq = if combined_images.is_empty() && native_attachment_audio.is_empty() {
+                    conv.add_user(MessageProvenance::FollowUp, task_msg)
                 } else {
-                    conv.add_user_with_images(
+                    conv.add_user_with_media(
                         MessageProvenance::FollowUp,
-                        format!("[New Task] {}", task_text),
+                        task_msg,
                         combined_images,
+                        native_attachment_audio,
                     )
                 };
                 slog(&session_log, |l| {
@@ -3031,7 +3049,7 @@ pub(crate) async fn run_with_presence(
                         MessageProvenance::FollowUp,
                         &task_text,
                         None,
-                        &[],
+                        &native_attachments.refs,
                     );
                 });
             }
@@ -3234,6 +3252,7 @@ pub(crate) async fn run_direct_mode(
     // Try to resume from saved conversation if it exists in this session dir
     let conv_path = log_dir.join("conversation.jsonl");
     let attachment_images = attachments.conversation_images();
+    let attachment_audio = attachments.conversation_audio();
     let mut conversation = if conv_path.exists() {
         match Conversation::load_from_file(&conv_path, provider.context_window()) {
             Ok(mut conv) => {
@@ -3266,13 +3285,14 @@ pub(crate) async fn run_direct_mode(
                     "[Session resumed] Continue with: {}",
                     task
                 ));
-                let resume_seq = if attachment_images.is_empty() {
+                let resume_seq = if attachment_images.is_empty() && attachment_audio.is_empty() {
                     conv.add_user(MessageProvenance::ResumeTask, resume_msg)
                 } else {
-                    conv.add_user_with_images(
+                    conv.add_user_with_media(
                         MessageProvenance::ResumeTask,
                         resume_msg,
                         attachment_images.clone(),
+                        attachment_audio.clone(),
                     )
                 };
                 // Same dispatch as the fresh-task sites below: the refs for
@@ -3316,6 +3336,7 @@ pub(crate) async fn run_direct_mode(
                     &project,
                     &attachments.text_with_attachments_prelude(&task),
                     attachment_images.clone(),
+                    attachment_audio.clone(),
                 );
                 slog(&session_log, |l| {
                     let _ = l.conversation_message_user(
@@ -3336,6 +3357,7 @@ pub(crate) async fn run_direct_mode(
             &project,
             &attachments.text_with_attachments_prelude(&task),
             attachment_images.clone(),
+            attachment_audio.clone(),
         );
         // The canonical record carries the renderable upload refs delivered
         // with the task (external-lane parity with the `[user]` rows).
