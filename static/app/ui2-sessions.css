@@ -1137,7 +1137,8 @@ html.ui-v2 #tab-sessions .sessions-agent-select,
 html.ui-v2 #tab-sessions .sessions-agent-managed-context-select,
 html.ui-v2 #tab-sessions .sessions-agent-command-input,
 html.ui-v2 #tab-sessions .sessions-new-session-field > select,
-html.ui-v2 #tab-sessions .sessions-new-external-grid input,
+html.ui-v2 #tab-sessions .sessions-new-external-grid input:not([type=checkbox]),
+html.ui-v2 #tab-sessions .sessions-new-external-grid textarea,
 html.ui-v2 #tab-sessions .sessions-new-external-grid select {
   height: auto;
   min-height: 36px;
@@ -1220,6 +1221,11 @@ html.ui-v2 #tab-sessions .sessions-project-status.ok { color: var(--green); }
 html.ui-v2 #tab-sessions .sessions-project-status.warn { color: var(--amber); }
 html.ui-v2 #tab-sessions .sessions-project-status.error { color: var(--rose); }
 
+html.ui-v2 #tab-sessions .sessions-new-agent-picker {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  align-items: start;
+}
+
 /* Execution segmented (accent choice variant); the v1 select hides under
    the flag — it stays the wire-format source of truth. */
 html.ui-v2 #tab-sessions #new-session-execution-wrap { display: none; }
@@ -1280,8 +1286,31 @@ html.ui-v2 #tab-sessions .sessions-new-external-fold > summary {
 }
 html.ui-v2 #tab-sessions .sessions-new-external-fold > summary::before { color: var(--text-3); }
 html.ui-v2 #tab-sessions .sessions-new-external-fold > summary:hover { color: var(--text); }
-html.ui-v2 #tab-sessions .sessions-new-external-fold .ui-fold-hint { color: var(--text-3); }
-html.ui-v2 #tab-sessions .sessions-new-external-grid input,
+html.ui-v2 #tab-sessions .sessions-new-external-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
+html.ui-v2 #tab-sessions .sessions-new-external-grid [data-external-agent=agy] { grid-column: 1 / -1; }
+html.ui-v2 #tab-sessions .sessions-new-external-grid input[type=checkbox] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--iris);
+}
+html.ui-v2 #tab-sessions .sessions-new-external-grid textarea {
+  width: 100%;
+  resize: vertical;
+  box-sizing: border-box;
+}
+html.ui-v2 #tab-sessions .sessions-new-external-fold .sessions-agent-note:not(.warn) {
+  color: var(--text-2);
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.5;
+  font-size: 12px;
+}
+html.ui-v2 #tab-sessions .sessions-new-external-fold .sessions-agent-note:empty { display: none; }
+html.ui-v2 #tab-sessions .sessions-new-external-grid textarea,
+html.ui-v2 #tab-sessions .sessions-new-external-grid input:not([type=checkbox]),
 html.ui-v2 #tab-sessions .sessions-new-external-grid select { background: var(--surface); }
 /* Technical option vocabularies read as values → mono. */
 html.ui-v2 #tab-sessions .sessions-new-external-grid select,

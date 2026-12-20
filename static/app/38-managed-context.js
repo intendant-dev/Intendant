@@ -2358,6 +2358,7 @@ function retireExternalWrapperSessionWindow(wrapperId, backendId) {
     ended: wrapperWin.ended,
   });
   transferSessionWindowHistory(wrapperWin, backendWin, backendSid);
+  wrapperWin.logResizeObserver?.disconnect();
   wrapperWin.el.remove();
   sessionWindows.delete(wrapperSid);
   if (maximizedSessionWindowId === wrapperSid) maximizedSessionWindowId = backendSid;

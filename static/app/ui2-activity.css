@@ -1631,6 +1631,15 @@ html.ui-v2 #approval-panel .approval-command {
   margin: 11px 0 8px;
   overflow-wrap: anywhere;
 }
+html.ui-v2 #approval-panel .approval-command.is-diff {
+  max-height: min(40dvh, 420px);
+  word-break: normal;
+  tab-size: 2;
+}
+html.ui-v2 #approval-panel .approval-command.is-diff > span {
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
 html.ui-v2 #approval-panel .approval-category {
   display: inline-block;
   font-family: var(--mono);
@@ -1982,6 +1991,7 @@ html.ui-v2 #ui2-vitals-rail { display: none; }
     overflow: hidden;
   }
   html.ui-v2:not([data-ui2-layout="grid"]) #activity-log-pane { padding-right: 288px; }
+  html.ui-v2:not([data-ui2-layout="grid"]) #activity-log-pane #approval-panel.visible { right: 288px; }
 }
 html.ui-v2 .ui2-rail-row[hidden] { display: none; }
 html.ui-v2 .ui2-rail-head { padding: 12px 14px 10px; border-bottom: 1px solid var(--line); }

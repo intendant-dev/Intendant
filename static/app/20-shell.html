@@ -1066,10 +1066,10 @@
               </fieldset>
             </div>
             <div id="control-agy-section" class="control-hint" style="display:none">
-              Antigravity uses the local <code>agy</code> login. Change its model and terminal sandbox in Settings &rarr; Providers &amp; models. The changes apply on the next launch.
+              Antigravity uses the local <code>agy</code> login. Choose a model in New Session or set defaults in Settings &rarr; Models &amp; API keys. Changes apply at launch.
             </div>
             <div id="control-no-backend" class="control-disabled-overlay" style="display:none">
-              Choose an external agent in Settings &rarr; Providers &amp; models to see its controls.
+              Choose an external agent in Settings &rarr; Models &amp; API keys to see its controls.
             </div>
           </div>
         </div>
@@ -1867,10 +1867,9 @@
                   <button type="button" class="ui-btn sessions-unfueled-add-keys" onclick="focusSettingsApiKeys()">Add API keys</button>
                   <button type="button" class="ui-btn sessions-unfueled-signin" onclick="focusSettingsAgentSignin()">Agent accounts</button>
                 </div>
-                <details class="ui-fold sessions-new-external-fold" id="new-session-external-fold">
+                <details class="ui-fold sessions-new-external-fold hidden" id="new-session-external-fold">
                   <summary>External agent options</summary>
                   <div class="ui-fold-body">
-                    <p class="ui-fold-hint">Choose an external agent above to enable its options.</p>
                     <div class="sessions-new-agent-row sessions-new-external-grid">
                       <div class="sessions-new-session-field">
                         <label for="new-session-agent-command">Binary path</label>
@@ -1879,7 +1878,12 @@
                           <button type="button" id="new-session-agent-command-browse" class="sessions-project-browse" onclick="openAgentBinaryPicker()" disabled>Browse</button>
                         </div>
                       </div>
-                      <label class="sessions-new-session-field" for="new-session-codex-model-select">
+                      <label class="sessions-new-session-field" for="new-session-agy-model" data-external-agent="agy">
+                        Model for this session
+                        <input id="new-session-agy-model" class="sessions-agent-command-input" type="text" autocomplete="off" spellcheck="false" placeholder="Account default" aria-describedby="new-session-agy-help" disabled>
+                        <span class="sessions-agent-note" id="new-session-agy-help">Use an ID from <code>agy models</code> or leave blank for the default.</span>
+                      </label>
+                      <label class="sessions-new-session-field" for="new-session-codex-model-select" data-external-agent="codex">
                         Codex model
                         <select id="new-session-codex-model-select" onchange="onNewSessionCodexModelSelectChange()" disabled>
                           <option value="">Global setting</option>
@@ -1890,13 +1894,13 @@
                         Custom model id
                         <input id="new-session-codex-model" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. staged-model-id" disabled>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-codex-reasoning-effort">
+                      <label class="sessions-new-session-field" for="new-session-codex-reasoning-effort" data-external-agent="codex">
                         Reasoning effort
                         <select id="new-session-codex-reasoning-effort" disabled>
                           <option value="">Model / global default</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-claude-model-select">
+                      <label class="sessions-new-session-field" for="new-session-claude-model-select" data-external-agent="claude-code">
                         Claude model
                         <select id="new-session-claude-model-select" onchange="onNewSessionClaudeModelSelectChange()" disabled>
                           <option value="">Global setting</option>
@@ -1911,7 +1915,7 @@
                         Custom model id
                         <input id="new-session-claude-model" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. claude-haiku-4-5-20251001" disabled>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-claude-permission-mode">
+                      <label class="sessions-new-session-field" for="new-session-claude-permission-mode" data-external-agent="claude-code">
                         Permissions
                         <select id="new-session-claude-permission-mode" disabled>
                           <option value="">Global setting</option>
@@ -1923,7 +1927,7 @@
                           <option value="bypassPermissions">bypassPermissions</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-claude-effort">
+                      <label class="sessions-new-session-field" for="new-session-claude-effort" data-external-agent="claude-code">
                         Effort
                         <select id="new-session-claude-effort" disabled>
                           <option value="">Global setting</option>
@@ -1935,7 +1939,7 @@
                           <option value="ultracode">ultracode</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-model-select">
+                      <label class="sessions-new-session-field" for="new-session-kimi-model-select" data-external-agent="kimi">
                         Kimi model
                         <!-- Options are the daemon-learned Kimi catalog
                              (populateNewSessionKimiModelSelect); no
@@ -1949,7 +1953,7 @@
                         Custom model id
                         <input id="new-session-kimi-model" type="text" autocomplete="off" spellcheck="false" placeholder="model id from Kimi's catalog" disabled>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-thinking">
+                      <label class="sessions-new-session-field" for="new-session-kimi-thinking" data-external-agent="kimi">
                         Kimi thinking
                         <select id="new-session-kimi-thinking" disabled>
                           <option value="">Global setting</option>
@@ -1961,7 +1965,7 @@
                           <option value="max">max</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-permission-mode">
+                      <label class="sessions-new-session-field" for="new-session-kimi-permission-mode" data-external-agent="kimi">
                         Kimi permissions
                         <select id="new-session-kimi-permission-mode" disabled>
                           <option value="">Global setting</option>
@@ -1970,15 +1974,15 @@
                           <option value="yolo">yolo</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-plan-mode">
+                      <label class="sessions-new-session-field" for="new-session-kimi-plan-mode" data-external-agent="kimi">
                         Kimi plan mode
                         <input id="new-session-kimi-plan-mode" type="checkbox" disabled>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-swarm-mode">
+                      <label class="sessions-new-session-field" for="new-session-kimi-swarm-mode" data-external-agent="kimi">
                         Kimi swarm mode
                         <input id="new-session-kimi-swarm-mode" type="checkbox" disabled>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-tools-mode">
+                      <label class="sessions-new-session-field" for="new-session-kimi-tools-mode" data-external-agent="kimi">
                         Kimi active tools
                         <select id="new-session-kimi-tools-mode" onchange="onNewSessionKimiToolsModeChange()" disabled>
                           <option value="inherit">Global setting</option>
@@ -1986,15 +1990,15 @@
                           <option value="none">No optional tools</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-kimi-allowed-tools">
+                      <label class="sessions-new-session-field" for="new-session-kimi-allowed-tools" data-external-agent="kimi">
                         Exact tool names
                         <textarea id="new-session-kimi-allowed-tools" rows="2" autocomplete="off" spellcheck="false" placeholder="Read, Write" disabled></textarea>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-pi-model">
+                      <label class="sessions-new-session-field" for="new-session-pi-model" data-external-agent="pi">
                         Pi model
                         <input id="new-session-pi-model" type="text" autocomplete="off" spellcheck="false" placeholder="Global setting, or provider/model" disabled>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-pi-thinking">
+                      <label class="sessions-new-session-field" for="new-session-pi-thinking" data-external-agent="pi">
                         Pi thinking
                         <select id="new-session-pi-thinking" disabled>
                           <option value="">Global setting</option>
@@ -2007,7 +2011,7 @@
                           <option value="max">max</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-pi-tools-mode">
+                      <label class="sessions-new-session-field" for="new-session-pi-tools-mode" data-external-agent="pi">
                         Pi active tools
                         <select id="new-session-pi-tools-mode" onchange="onNewSessionPiToolsModeChange()" disabled>
                           <option value="inherit">Global setting</option>
@@ -2015,11 +2019,11 @@
                           <option value="none">No tools</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-pi-allowed-tools">
+                      <label class="sessions-new-session-field" for="new-session-pi-allowed-tools" data-external-agent="pi">
                         Exact Pi tool names
                         <textarea id="new-session-pi-allowed-tools" rows="2" autocomplete="off" spellcheck="false" placeholder="read, bash, edit, write" disabled></textarea>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-codex-sandbox">
+                      <label class="sessions-new-session-field" for="new-session-codex-sandbox" data-external-agent="codex">
                         Sandbox
                         <select id="new-session-codex-sandbox" disabled>
                           <option value="workspace-write">workspace-write</option>
@@ -2027,7 +2031,7 @@
                           <option value="read-only">read-only</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-codex-approval-policy">
+                      <label class="sessions-new-session-field" for="new-session-codex-approval-policy" data-external-agent="codex">
                         Approval
                         <select id="new-session-codex-approval-policy" disabled>
                           <option value="on-request">on-request</option>
@@ -2035,14 +2039,14 @@
                           <option value="untrusted">untrusted</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-codex-managed-context">
+                      <label class="sessions-new-session-field" for="new-session-codex-managed-context" data-external-agent="codex">
                         Managed context
                         <select id="new-session-codex-managed-context" class="sessions-agent-managed-context-select" disabled>
                           <option value="vanilla">vanilla</option>
                           <option value="managed">managed</option>
                         </select>
                       </label>
-                      <label class="sessions-new-session-field" for="new-session-codex-context-archive">
+                      <label class="sessions-new-session-field" for="new-session-codex-context-archive" data-external-agent="codex">
                         Context replay
                         <select id="new-session-codex-context-archive" class="sessions-agent-context-archive-select" disabled>
                           <option value="summary">summary</option>
@@ -2050,7 +2054,7 @@
                           <option value="off">off</option>
                         </select>
                       </label>
-                      <div class="sessions-new-session-field">
+                      <div class="sessions-new-session-field" data-external-agent="codex">
                         Service tier
                         <label class="sessions-new-fast-toggle disabled" id="new-session-codex-fast-wrap" title="Start the new Codex session with Fast service tier">
                           <input id="new-session-codex-fast" type="checkbox" disabled>

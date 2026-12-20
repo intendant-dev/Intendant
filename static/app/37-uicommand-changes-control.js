@@ -1336,6 +1336,7 @@ let newSessionKimiGlobalPermissionMode = 'manual';
 let newSessionKimiGlobalPlanMode = false;
 let newSessionKimiGlobalSwarmMode = false;
 let newSessionKimiGlobalAllowedTools = null;
+let newSessionAgyGlobalModel = '';
 let newSessionPiGlobalModel = '';
 let newSessionPiGlobalThinking = '';
 let newSessionPiGlobalAllowedTools = null;

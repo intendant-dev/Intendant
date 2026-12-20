@@ -1733,6 +1733,9 @@ pub struct AgentLaunchConfig {
     pub kimi_plan_mode: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kimi_swarm_mode: Option<bool>,
+    /// Antigravity ACP model for this launch. Omission inherits [agent.agy].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agy_model: Option<String>,
     /// Pi launch pins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi_model: Option<String>,
@@ -1785,6 +1788,7 @@ impl AgentLaunchConfig {
             kimi_allowed_tools,
             kimi_plan_mode,
             kimi_swarm_mode,
+            agy_model,
             pi_model,
             pi_thinking,
             pi_allowed_tools,
@@ -1809,6 +1813,7 @@ impl AgentLaunchConfig {
             && kimi_allowed_tools.is_none()
             && kimi_plan_mode.is_none()
             && kimi_swarm_mode.is_none()
+            && agy_model.is_none()
             && pi_model.is_none()
             && pi_thinking.is_none()
             && pi_allowed_tools.is_none()
@@ -2364,6 +2369,9 @@ pub enum ControlMsg {
         /// `ConfigureSessionAgent` so explicit empty and inherit survive JSON.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kimi_allowed_tools: Option<String>,
+        /// Optional Antigravity model ID from agy models, scoped to this session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agy_model: Option<String>,
         /// Optional one-shot Pi launch settings. `pi_allowed_tools` accepts
         /// `inherit`, `none`, or a comma/newline-separated exact tool list.
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -402,6 +402,7 @@ function setNewSessionAgentDefaults(settings) {
   newSessionKimiGlobalPlanMode = !!settings.kimi_plan_mode;
   newSessionKimiGlobalSwarmMode = !!settings.kimi_swarm_mode;
   newSessionKimiGlobalAllowedTools = kimiAllowedToolsFromSettings(settings);
+  newSessionAgyGlobalModel = String(settings.agy_model || '').trim();
   newSessionPiGlobalModel = String(settings.pi_model || '').trim();
   newSessionPiGlobalThinking = String(settings.pi_thinking || '').trim();
   newSessionPiGlobalAllowedTools = piAllowedToolsFromSettings(settings);
@@ -483,33 +484,48 @@ function renderNewSessionAgentControls(options = {}) {
   const selectedAgent = normalizeAgentId(select.value);
   const effectiveAgent = effectiveNewSessionAgentId();
   const hasExternalAgent = !!selectedAgent;
-  // The external-options fold follows the backend choice: open while an
-  // external agent is selected (or is the configured default), closed for
-  // the internal agent.
+  const isExternalEffective = !!normalizeAgentId(effectiveAgent);
+  // The external-options fold follows the backend choice: visible and open
+  // while an external agent is selected (or is the configured default),
+  // hidden for the internal agent. Only options for the effective external
+  // agent (plus the shared binary picker) are shown.
   const externalFold = document.getElementById('new-session-external-fold');
   if (externalFold) {
-    externalFold.open = hasExternalAgent ||
-      (!!effectiveAgent && effectiveAgent !== 'internal' && effectiveAgent !== 'intendant');
+    externalFold.classList.toggle('hidden', !isExternalEffective);
+    // Keep a manual collapse through availability and settings refreshes.
+    if (externalFold.dataset.agent !== effectiveAgent) {
+      externalFold.dataset.agent = effectiveAgent;
+      externalFold.open = isExternalEffective;
+      externalFold.querySelector('summary').textContent = isExternalEffective
+        ? prettyAgentName(effectiveAgent) + ' options' : 'External agent options';
+    }
+    externalFold.querySelectorAll('[data-external-agent]').forEach((el) => {
+      el.classList.toggle('hidden', el.dataset.externalAgent !== effectiveAgent);
+    });
   }
   // Execution shape (auto / orchestrate / direct) only applies to the
   // internal agent — external CLIs run their own loops.
   const executionSel = document.getElementById('new-session-execution');
   if (executionSel) {
-    const appliesToInternal =
-      !effectiveAgent || effectiveAgent === 'internal' || effectiveAgent === 'intendant';
-    executionSel.disabled = !appliesToInternal;
-    if (!appliesToInternal) executionSel.value = '';
-    document
-      .getElementById('new-session-execution-wrap')
-      ?.classList.toggle('disabled', !appliesToInternal);
+    executionSel.disabled = isExternalEffective;
+    if (isExternalEffective) executionSel.value = '';
+    document.getElementById('new-session-execution-wrap')?.classList.toggle('hidden', isExternalEffective);
   }
   commandInput.disabled = !hasExternalAgent;
   if (browseBtn) browseBtn.disabled = !hasExternalAgent;
-  commandInput.placeholder = hasExternalAgent
-    ? commandDefaultForNewSessionAgent(selectedAgent)
+  commandInput.placeholder = isExternalEffective
+    ? commandDefaultForNewSessionAgent(effectiveAgent)
     : 'Select an external agent';
+  commandInput.title = isExternalEffective && !hasExternalAgent
+    ? 'Select the agent directly to override its binary path.' : '';
   if (!hasExternalAgent || options.replaceCommand) {
     commandInput.value = '';
+  }
+  const agyModelInput = document.getElementById('new-session-agy-model');
+  if (agyModelInput) {
+    agyModelInput.disabled = effectiveAgent !== 'agy';
+    if (agyModelInput.disabled) agyModelInput.value = '';
+    agyModelInput.placeholder = newSessionAgyGlobalModel || 'Account default';
   }
   const claudeModelSel = document.getElementById('new-session-claude-model-select');
   const claudeModelInp = document.getElementById('new-session-claude-model');
@@ -835,7 +851,7 @@ function ui2SyncExecSeg() {
   if (!sel) return;
   const value = sel.value || '';
   const disabled = !!sel.disabled;
-  ui2ExecSegEl.classList.toggle('disabled', disabled);
+  ui2ExecSegEl.parentElement.classList.toggle('hidden', disabled);
   for (const btn of ui2ExecSegEl.querySelectorAll('button[data-exec]')) {
     const active = (btn.dataset.exec || '') === value;
     btn.classList.toggle('is-accent', active && !disabled);
@@ -844,9 +860,7 @@ function ui2SyncExecSeg() {
   }
   if (ui2ExecNoteEl) {
     const choice = UI2_EXEC_CHOICES.find(c => c.value === value) || UI2_EXEC_CHOICES[0];
-    ui2ExecNoteEl.textContent = disabled
-      ? 'Execution shape applies to the internal agent — external CLIs run their own loops.'
-      : choice.note;
+    ui2ExecNoteEl.textContent = choice.note;
   }
 }
 
@@ -1251,6 +1265,10 @@ async function startNewSession() {
       msg.kimi_allowed_tools = toolsMode;
     }
   }
+  if (effectiveNewSessionAgentId() === 'agy') {
+    const model = document.getElementById('new-session-agy-model')?.value.trim();
+    if (model) msg.agy_model = model;
+  }
   if (effectiveNewSessionAgentId() === 'pi') {
     const model = document.getElementById('new-session-pi-model')?.value.trim() || '';
     if (model) msg.pi_model = model;
@@ -1298,6 +1316,8 @@ async function startNewSession() {
   // The request is on the wire: remember the submitted launch options as
   // the next visit's prefill (applyNewSessionAgentPrefs).
   saveNewSessionAgentPrefs();
+  // The Antigravity pin belongs to this session only.
+  if (msg.agy_model) document.getElementById('new-session-agy-model').value = '';
 
   updateNewSessionSpawnNotice('pending', 'Spawning new session...');
   showControlToast('info', 'Spawning new session...');
