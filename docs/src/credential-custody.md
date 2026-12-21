@@ -84,8 +84,8 @@ agents (Codex, Claude Code, Kimi Code, Pi). Each entry carries a kind, a label,
 provider metadata, and
 optional per-daemon scoping rules (below).
 
-Antigravity CLI uses its own cached login. Intendant offers no vault lease
-or sign-in wizard for `agy`.
+Antigravity CLI manages its own cached login. Use **Settings → Agent accounts**
+for its Google sign-in flow. Antigravity does not support vault leases.
 
 Entries may also carry an **unseal policy** (`unseal_policy:
 "trusted"`; absent = anywhere): a trusted-only entry refuses use from
@@ -250,6 +250,31 @@ WebCrypto.
 secret itself (today it is generated randomly and rides the blob), and
 the org-root-key-backup tenant with its `envelopes[].kind = "sealed"`
 variant.
+
+## Copying an agent login
+
+Open the destination's trusted owner dashboard on the device that holds the
+login files. In **Settings → Agent accounts → Copy accounts from this device**,
+select one or more OAuth login files. You can add files from separate folders.
+Check the computer and agent names before confirming.
+
+The supported destinations are the default Codex `auth.json`, Claude Code
+`.credentials.json` on Linux and Windows, and Kimi Code `credentials/kimi-code.json`.
+For Keychain logins, Antigravity or custom homes, use the provider sign-in
+controls. The operation accepts one selected login per request and reports each
+result separately. It creates a new private file and never replaces an existing
+one. The dashboard selects only the supported OAuth fields. The receiver
+validates the selection again and records only metadata in the custody trail.
+
+Treat the copy as a persistent login. A refresh token can keep the account
+usable after you disconnect. Token rotation can require a new login on either
+machine. Removing a peer grant does not sign out a provider account. Use the
+provider's session controls to revoke it. For temporary access, see the lease
+options below.
+
+The destination requires a trusted owner with `credentials.manage`. A peer
+connection, hosted control lease or Connect account cannot import credentials.
+There is no export endpoint or automatic reading of a device's login stores.
 
 ## Authority transport: credential leases
 

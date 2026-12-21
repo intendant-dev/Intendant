@@ -23,6 +23,10 @@
     clearInterval(timer);
     if (invite) request({action:'cancel', id:invite.id}).catch(() => {});
     invite = null;
+    el('assist').open = false;
+    el('assist').hidden = true;
+    el('offer-status').textContent = '';
+    el('helper').replaceChildren();
     el('qr').width = 0;
     el('network').hidden = true;
     el('away').hidden = true;
@@ -60,6 +64,7 @@
         return;
       }
       invite = data;
+      listHelpers(serial);
       el('away').hidden = data.relay_available !== true;
       el('relay').checked = data.using_relay === true;
       el('help').textContent = data.using_relay
@@ -93,6 +98,33 @@
       if (serial === generation || !invite) el('ip').disabled = false;
     }
   }
+  async function listHelpers(serial) {
+    try {
+      const result = await daemonApi.request('api_peer_pairing_identities');
+      if (!result.ok || generation !== serial || !invite || confirming) return;
+      const peers = (result.body?.identities || []).filter(p => p.active && p.class === 'peer');
+      if (!peers.length) return;
+      el('helper').replaceChildren(...peers.map(p => new Option(
+        (p.label || 'Computer') + ' · ' + p.fingerprint.slice(0, 12), p.fingerprint)));
+      el('assist').hidden = false;
+      el('helper').disabled = false;
+      el('offer').disabled = false;
+    } catch { /* QR pairing is independent of helper availability. */ }
+  }
+  el('offer').onclick = async () => {
+    if (!invite || confirming || el('offer').disabled || !el('helper').value) return;
+    const serial = generation;
+    el('helper').disabled = true;
+    el('offer').disabled = true;
+    const fingerprint = el('helper').value;
+    try {
+      await request({ action:'share', id:invite.id, fingerprint });
+      if (generation === serial && invite) el('offer-status').textContent =
+        'On your phone, open Computers → Find through a computer. Confirm the digits here before the invitation expires.';
+    } catch {
+      if (generation === serial && invite) fail('Couldn’t verify sharing. Generate a new code.');
+    }
+  };
   el('open').onclick = () => {
     el('name').value = 'My phone';
     el('network').hidden = true;

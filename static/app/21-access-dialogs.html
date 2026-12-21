@@ -24,6 +24,13 @@
                 <label id="phone-pair-away" hidden><input type="checkbox" id="phone-pair-relay">
                   Use Connect to pair and control this computer from anywhere
                 </label>
+                <details id="phone-pair-assist" hidden>
+                  <summary>Pair through another computer</summary>
+                  <p>Share this invitation once with a computer your phone already controls. You still confirm the code here.</p>
+                  <label>Share through<select id="phone-pair-helper"></select></label>
+                  <button class="acc-btn" id="phone-pair-offer" type="button">Share invitation</button>
+                  <p role="status" id="phone-pair-offer-status"></p>
+                </details>
                 <p class="phone-warning">Only pair a phone you own. It can run commands, access files, approve actions and manage access.</p>
                 <footer>
                   <button id="phone-pair-cancel" type="button" class="acc-btn">Cancel</button>
@@ -49,10 +56,11 @@
         <div class="subtab-pane" id="access-pane-daemons">
           <div class="access-pane-body">
             <div class="acc-section-head">
-              <div class="acc-section-title">Daemons</div>
-              <div class="acc-section-sub">Machines this dashboard can operate. The route is how you reach one; your role there is decided by that daemon.</div>
+              <div class="acc-section-title">Computers</div>
+              <div class="acc-section-sub">Each connection works in one direction. Choose a computer to see what you can do there.</div>
               <div class="acc-section-actions">
-                <button type="button" class="acc-btn primary" id="access-link-daemon-btn">Link a daemon</button>
+                <button type="button" class="acc-btn primary" id="access-link-daemon-btn">Get access</button>
+                <button type="button" class="acc-btn" id="access-grant-computer">Grant access</button>
               </div>
             </div>
             <div id="access-target-overview" class="access-target-surface"></div>
@@ -130,100 +138,126 @@
         <div class="subtab-pane" id="access-pane-peers">
           <div class="access-pane-body">
             <div class="acc-section-head">
-              <div class="acc-section-title">Peer daemons</div>
-              <div class="acc-section-sub">Daemon-to-daemon federation over mutual TLS. A peer profile bounds what a remote daemon may do here — it never grants a human's browser anything.</div>
+              <div class="acc-section-title">Connect computers</div>
+              <div class="acc-section-sub">Choose who can use which computer. Each computer approves its own requests.</div>
             </div>
-            <div id="access-peer-summary" class="acc-hero-grid"></div>
 
             <div class="daemon-pairing-grid">
               <div class="daemon-pairing-panel daemon-add-wizard">
-                <div class="daemon-pairing-title">Link daemons</div>
-                <div class="daemon-pairing-mode-tabs" role="tablist" aria-label="Peer access mode">
-                  <button type="button" class="active" data-daemon-pairing-mode="request">Request Peer Access</button>
-                  <button type="button" data-daemon-pairing-mode="join">Join Invite</button>
-                  <button type="button" data-daemon-pairing-mode="invite">Grant Peer Invite</button>
-                  <button type="button" data-daemon-pairing-mode="manual">Manual Add</button>
+                <div class="daemon-pairing-mode-tabs" role="group" aria-label="Connection direction">
+                  <button type="button" class="active" aria-pressed="true" data-daemon-pairing-mode="request">Get access</button>
+                  <button type="button" aria-pressed="false" data-daemon-pairing-mode="invite">Grant access</button>
                 </div>
-
                 <div class="daemon-pairing-pane active" data-daemon-pairing-pane="request">
-                  <p class="acc-fold-hint">Ask another daemon to let this one in. The other side approves the request and picks the profile.</p>
-                  <div class="daemon-pairing-row">
-                    <input id="daemon-request-target-url" type="text" placeholder="target URL" autocomplete="off">
-                    <input id="daemon-request-label" type="text" placeholder="this daemon label" autocomplete="off">
+                  <p class="acc-fold-hint">Use another computer from here. It won’t gain access to this computer.</p>
+                  <div id="peer-helper" hidden>
+                    <label for="peer-helper-select">Find a computer through</label>
+                    <div class="daemon-pairing-row">
+                      <select id="peer-helper-select"></select>
+                      <button type="button" id="peer-helper-find">Find computers</button>
+                    </div>
+                    <div role="status" id="peer-helper-status"></div>
+                    <div id="peer-helper-results"></div>
                   </div>
-                  <div class="daemon-pairing-row">
-                    <select id="daemon-request-profile">
-                      <option value="read-only-display" title="Presence, stats, and display viewing. No input control. The default when no profile is stated.">Read-only display</option>
-                      <option value="peer-operator" title="Daemon-to-daemon display input, messages, tasks, and approvals. No settings or runtime control.">Peer operator</option>
-                      <option value="terminal-operator" title="Session reading plus interactive shell access.">Terminal operator</option>
-                      <option value="session-reader" title="Presence, stats, and session history. No shell, task, settings, or display input.">Session reader</option>
-                      <option value="shared-session-spectator" title="Presence, stats, and display viewing. No input control.">Spectator</option>
-                      <option value="task-runner" title="Presence, stats, messages, and task delegation.">Task runner</option>
-                      <option value="stats" title="Presence and usage statistics only.">Stats</option>
-                      <option value="presence-only" title="Basic presence only.">Presence only</option>
-                      <option value="peer-root" title="All daemon-to-daemon peer operations, including settings, sessions, files, shell, and runtime control.">Peer root</option>
-                    </select>
-                    <button id="daemon-request-btn" type="button">Request</button>
+                  <div id="peer-address-entry">
+                    <label for="daemon-request-target-url">Computer address</label>
+                    <div class="daemon-pairing-row">
+                      <input id="daemon-request-target-url" type="text" placeholder="Paste a shared address or https://…" autocomplete="off" spellcheck="false">
+                    </div>
                   </div>
-                  <div class="daemon-pairing-row">
-                    <input id="daemon-request-id" type="text" placeholder="request id" autocomplete="off">
-                    <button id="daemon-request-complete-btn" type="button">Check</button>
+                  <div id="peer-address-selection" hidden>
+                    <div class="daemon-pairing-actions">
+                      <strong id="peer-selected-name"></strong>
+                      <button type="button" id="peer-change-address">Change</button>
+                    </div>
+                    <details class="peer-pin">
+                      <summary>Certificate fingerprint</summary>
+                      <code id="peer-request-preview"></code>
+                    </details>
                   </div>
-                  <div id="daemon-request-code" class="daemon-pairing-secret"></div>
-                  <span id="daemon-request-status" class="daemon-pairing-status"></span>
-                </div>
-
-                <div class="daemon-pairing-pane" data-daemon-pairing-pane="join">
-                  <p class="acc-fold-hint">Paste an invite another daemon created for you. It contains everything needed to connect.</p>
-                  <textarea id="daemon-join-invite" class="daemon-pairing-textarea" rows="6" placeholder="Paste invite"></textarea>
+                  <label for="daemon-request-profile">Access to request</label>
                   <div class="daemon-pairing-row">
-                    <input id="daemon-join-label" type="text" placeholder="label override" autocomplete="off">
-                    <button id="daemon-join-btn" type="button">Join</button>
+                    <select id="daemon-request-profile" aria-label="Access requested"></select>
                   </div>
-                  <span id="daemon-join-status" class="daemon-pairing-status"></span>
-                </div>
-
-                <div class="daemon-pairing-pane" data-daemon-pairing-pane="invite">
-                  <p class="acc-fold-hint">Create an invite that lets another daemon connect to this one.</p>
-                  <div class="daemon-pairing-row">
-                    <input id="daemon-invite-card-url" type="text" placeholder="advertised URL" autocomplete="off">
-                    <input id="daemon-invite-label" type="text" placeholder="label" autocomplete="off">
-                  </div>
-                  <div class="daemon-pairing-row">
-                    <input id="daemon-invite-client-name" type="text" placeholder="client name" autocomplete="off">
-                    <button id="daemon-invite-create-btn" type="button">Create</button>
-                  </div>
-                  <textarea id="daemon-invite-output" class="daemon-pairing-textarea" rows="4" readonly placeholder="Invite appears here"></textarea>
+                  <p id="peer-profile-hint" class="acc-fold-hint"></p>
+                  <div id="daemon-request-code" class="daemon-pairing-secret" role="status"></div>
+                  <span id="daemon-request-status" class="daemon-pairing-status" role="status"></span>
                   <div class="daemon-pairing-actions">
-                    <button id="daemon-invite-copy-btn" type="button" disabled>Copy</button>
-                    <span id="daemon-invite-status" class="daemon-pairing-status"></span>
+                    <button id="daemon-request-btn" type="button">Request access</button>
+                    <button type="button" id="peer-request-stop" hidden>Stop checking</button>
                   </div>
-                  <div class="daemon-pairing-secret">Inbound grant: contains a client private key.</div>
+                  <details class="peer-extra">
+                    <summary>Request details</summary>
+                    <div class="daemon-pairing-row">
+                      <input id="daemon-request-label" type="text" aria-label="This computer’s name" placeholder="This computer’s name" autocomplete="off">
+                    </div>
+                    <div class="daemon-pairing-row">
+                      <input id="daemon-request-id" type="text" placeholder="Request ID" aria-label="Request ID" autocomplete="off">
+                      <button id="daemon-request-complete-btn" type="button">Check</button>
+                    </div>
+                  </details>
+                  <details class="peer-extra"><summary>Use a private invitation</summary>
+                    <p class="acc-fold-hint">Only use an invitation from the computer you want to access. Keep it private.</p>
+                    <textarea id="daemon-join-invite" class="daemon-pairing-textarea" rows="6" placeholder="Paste invitation" aria-label="Private invitation"></textarea>
+                    <div class="daemon-pairing-row">
+                      <input id="daemon-join-label" type="text" placeholder="label override" autocomplete="off">
+                      <button id="daemon-join-btn" type="button">Connect</button>
+                    </div>
+                    <span id="daemon-join-status" class="daemon-pairing-status"></span>
+                  </details>
+                  <details class="peer-extra"><summary>Use existing certificates</summary>
+                    <p class="acc-fold-hint">Add a daemon you already hold client certificates for.</p>
+                    <div class="daemon-add-row">
+                      <input id="daemon-add-url" type="text" placeholder="https://mac-work:8765" autocomplete="off">
+                      <input id="daemon-add-label" type="text" placeholder="label" autocomplete="off">
+                      <button id="daemon-add-btn" type="button">Add</button>
+                    </div>
+                    <div class="daemon-add-row daemon-add-row-via">
+                      <input id="daemon-add-via" type="text" placeholder="via URL(s)" autocomplete="off">
+                    </div>
+                    <div class="daemon-add-row daemon-add-row-via">
+                      <input id="daemon-add-browser-tcp-via" type="text" placeholder="browser TCP URL" autocomplete="off">
+                    </div>
+                    <label class="daemon-add-persist">
+                      <input id="daemon-add-persist" type="checkbox">
+                      <span>Save to intendant.toml</span>
+                    </label>
+                    <span id="daemons-status" class="daemons-status"></span>
+                  </details>
+                </div>
+                <div class="daemon-pairing-pane" data-daemon-pairing-pane="invite">
+                  <p class="acc-fold-hint">On the other computer, choose Get access and enter this computer’s address. Match the codes here before approving.</p>
+                  <div id="peer-my-address" hidden>
+                    <label for="peer-my-route">This computer’s address</label>
+                    <div class="daemon-pairing-row">
+                      <select id="peer-my-route"></select>
+                      <button type="button" id="peer-copy-route">Copy address</button>
+                    </div>
+                    <p class="acc-fold-hint">Sharing the address grants no access. Review the request on this computer.</p>
+                  </div>
+                  <p id="peer-address-unavailable" class="acc-fold-hint">If this computer has no reachable address, enable a direct mTLS connection before pairing.</p>
+                  <details class="peer-extra"><summary>Create a private invitation instead</summary>
+                    <p class="acc-fold-hint">An invitation contains a private key and grants read-only display access immediately. Send it only to the intended recipient.</p>
+                    <div class="daemon-pairing-row">
+                      <input id="daemon-invite-card-url" type="text" placeholder="Address of this computer (optional)" aria-label="Address of this computer" autocomplete="off">
+                      <input id="daemon-invite-label" type="text" placeholder="label" autocomplete="off">
+                    </div>
+                    <div class="daemon-pairing-row">
+                      <input id="daemon-invite-client-name" type="text" placeholder="Other computer’s name" aria-label="Other computer’s name" autocomplete="off">
+                      <button id="daemon-invite-create-btn" type="button">Create invitation</button>
+                    </div>
+                    <textarea id="daemon-invite-output" class="daemon-pairing-textarea" rows="4" readonly placeholder="Invite appears here"></textarea>
+                    <div class="daemon-pairing-actions">
+                      <button id="daemon-invite-copy-btn" type="button" disabled>Copy</button>
+                      <span id="daemon-invite-status" class="daemon-pairing-status"></span>
+                    </div>
+                  </details>
                 </div>
 
-                <div class="daemon-pairing-pane" data-daemon-pairing-pane="manual">
-                  <p class="acc-fold-hint">Add a daemon you already hold client certificates for.</p>
-                  <div class="daemon-add-row">
-                    <input id="daemon-add-url" type="text" placeholder="https://mac-work:8765" autocomplete="off">
-                    <input id="daemon-add-label" type="text" placeholder="label" autocomplete="off">
-                    <button id="daemon-add-btn" type="button">Add</button>
-                  </div>
-                  <div class="daemon-add-row daemon-add-row-via">
-                    <input id="daemon-add-via" type="text" placeholder="via URL(s)" autocomplete="off">
-                  </div>
-                  <div class="daemon-add-row daemon-add-row-via">
-                    <input id="daemon-add-browser-tcp-via" type="text" placeholder="browser TCP URL" autocomplete="off">
-                  </div>
-                  <label class="daemon-add-persist">
-                    <input id="daemon-add-persist" type="checkbox">
-                    <span>Save to intendant.toml</span>
-                  </label>
-                  <span id="daemons-status" class="daemons-status"></span>
-                </div>
               </div>
 
               <div class="daemon-pairing-panel">
-                <div class="daemon-pairing-title">Inbound Peer Access Requests</div>
+                <div class="daemon-pairing-title">Requests for this computer</div>
                 <div id="daemon-access-requests-list" class="daemons-list"></div>
                 <div class="daemon-pairing-actions">
                   <button id="daemon-access-requests-refresh-btn" type="button">Refresh</button>
@@ -232,8 +266,9 @@
               </div>
             </div>
 
+            <div id="access-peer-summary" class="acc-hero-grid"></div>
             <div class="daemon-pairing-panel daemon-relationships-panel">
-              <div class="daemon-pairing-title">Inbound Peer Grants</div>
+              <div class="daemon-pairing-title">Who can access this computer</div>
               <div id="daemon-peer-identities-list" class="daemons-list"></div>
               <div class="daemon-pairing-actions">
                 <button id="daemon-peer-identities-refresh-btn" type="button">Refresh</button>
@@ -365,6 +400,20 @@
                 <h3 class="ui-section-title" id="settings-accounts-heading">Agent accounts</h3>
                 <div class="ui-section-sub">Manage sign-in for agents on this computer. Finish one sign-in before starting another.</div>
               </div>
+              <details class="account-copy" id="account-copy" hidden>
+                <summary>Copy accounts from this device</summary>
+                <p>Choose login files on this device to use on <strong id="account-copy-destination"></strong>. Existing logins stay in place.</p>
+                <p>Only copy accounts to computers you trust. They can keep using the account after you disconnect. If a login is in Keychain or has no file, use Sign in below.</p>
+                <button type="button" class="acc-btn" id="account-copy-choose">Choose login files</button>
+                <input type="file" id="account-copy-files" accept=".json,application/json" multiple hidden>
+                <p class="account-file-hint">Codex <code>auth.json</code> · Claude <code>.credentials.json</code> · Kimi <code>kimi-code.json</code></p>
+                <div id="account-copy-review"></div>
+                <div class="account-copy-actions">
+                  <button type="button" class="acc-btn primary" id="account-copy-confirm" hidden>Copy accounts</button>
+                  <button type="button" class="acc-btn" id="account-copy-clear" hidden>Clear</button>
+                </div>
+                <div role="status" id="account-copy-result"></div>
+              </details>
               <div id="agent-signin-section"></div>
               <p class="settings-note ui2-crosslink">Using a provider key? <a href="#settings/providers">Manage API keys and models</a>.</p>
             </section>

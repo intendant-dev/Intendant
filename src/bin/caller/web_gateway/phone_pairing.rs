@@ -36,6 +36,10 @@ enum Action {
         #[serde(default)]
         allow_relay: bool,
     },
+    Share {
+        id: String,
+        fingerprint: String,
+    },
     Cancel {
         id: String,
     },
@@ -76,6 +80,10 @@ struct Approval {
 type PairSocket = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
 
 struct Invitation {
+    // Only the QR data may be handed to one explicitly selected, active
+    // peer. The owner confirmation id and code never travel over this hop.
+    offer: Option<String>,
+    offered_to: Option<String>,
     relay: Option<RelayRoute>,
     secret: [u8; 32],
     incoming: Option<oneshot::Sender<PairSocket>>,
@@ -85,6 +93,13 @@ struct Invitation {
 }
 
 impl Invitation {
+    fn take_offer(&mut self, fingerprint: &str) -> Option<String> {
+        if self.approval.is_closed() || self.offered_to.as_deref() != Some(fingerprint) {
+            return None;
+        }
+        self.offer.take()
+    }
+
     fn claim_relay(
         &mut self,
         name: &str,
@@ -165,6 +180,14 @@ impl PhonePairing {
         }
     }
 
+    pub(super) fn collect(&self, fingerprint: &str) -> Option<String> {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()?
+            .take_offer(fingerprint)
+    }
+
     fn take(&self, id: &str, actor: &iam::AccessPrincipal) -> Result<Invitation> {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         pending
@@ -179,6 +202,23 @@ impl PhonePairing {
         dir: PathBuf,
     ) -> Result<Value> {
         match action {
+            Action::Share { id, fingerprint } => {
+                if !super::phone_introductions::active_helper(&dir, &fingerprint) {
+                    return Err("Select an active computer.".into());
+                }
+                let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                let offer = pending
+                    .as_mut()
+                    .filter(|p| {
+                        p.id == id
+                            && p.actor == actor.id
+                            && !p.approval.is_closed()
+                            && p.offered_to.is_none()
+                    })
+                    .ok_or_else(expired)?;
+                offer.offered_to = Some(fingerprint);
+                Ok(json!({"offered":true}))
+            }
             Action::Cancel { id } => {
                 self.take(&id, actor)?;
                 Ok(json!({"cancelled":true}))
@@ -328,6 +368,8 @@ impl PhonePairing {
         // Replacing or cancelling drops the previous sender, closing the
         // listener even if a client is stalled in its handshake.
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(Invitation {
+            offer: Some(qr),
+            offered_to: None,
             id: id.clone(),
             secret,
             incoming: using_relay.then_some(incoming),
@@ -515,6 +557,8 @@ mod tests {
         let name = "d-0123456789abcdef0123.fleet.example.test";
         let (tx, _rx) = oneshot::channel();
         let mut invite = Invitation {
+            offer: None,
+            offered_to: None,
             relay: relay_route("relay.example.test:8443", name),
             id: "test".into(),
             secret: [3; 32],
@@ -544,11 +588,38 @@ mod tests {
         assert!(dir.path().read_dir().unwrap().next().is_none());
     }
 
+    #[test]
+    fn peer_can_relay_only_one_live_invitation_and_never_approve() {
+        let service = PhonePairing::new(None, None);
+        let (approval, mut receiver) = oneshot::channel();
+        *service.pending.lock().unwrap() = Some(Invitation {
+            offer: Some("public-qr-fixture".into()),
+            offered_to: None,
+            id: "owner-only".into(),
+            secret: [3; 32],
+            incoming: None,
+            relay: None,
+            actor: owner().id,
+            approval,
+        });
+        assert!(service.collect("mac").is_none());
+        service.pending.lock().unwrap().as_mut().unwrap().offered_to = Some("mac".into());
+        assert!(service.collect("different").is_none());
+        assert_eq!(service.collect("mac").as_deref(), Some("public-qr-fixture"));
+        assert!(service.collect("mac").is_none());
+        assert!(receiver.try_recv().is_err());
+        let peer = iam::AccessPrincipal::peer_daemon("mac", "helper", "peer-root", "test");
+        assert!(service.take("owner-only", &peer).is_err());
+        assert!(service.take("owner-only", &owner()).is_ok());
+    }
+
     #[tokio::test]
     async fn one_attempt_is_bound_to_the_approving_owner_and_id() {
         let service = PhonePairing::new(None, None);
         let (approval, mut receiver) = oneshot::channel();
         *service.pending.lock().unwrap() = Some(Invitation {
+            offer: Some("fixture".into()),
+            offered_to: None,
             id: "abc".into(),
             secret: [0; 32],
             incoming: None,
@@ -562,6 +633,113 @@ mod tests {
         drop(service.take("abc", &owner()).unwrap());
         assert!(receiver.try_recv().is_err());
         assert!(service.take("abc", &owner()).is_err());
+    }
+
+    #[tokio::test]
+    async fn introduced_phone_takes_its_own_pinned_connection_after_the_helper_goes_away() {
+        use super::super::{phone_introductions, PeerConnectionIdentity};
+        use crate::peer::{access_policy as policy, transport::pinning};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let addr: SocketAddr = "127.0.0.1:8765".parse().unwrap();
+        let names = certs::ServerNames::new(addr.ip(), [], ["localhost".to_string()]).unwrap();
+        certs::ensure_certs(root, &names, "test", false).unwrap();
+        let fp = "ab".repeat(32);
+        let helper =
+            policy::write_approved_identity(root, &fp, "mac", "read-only-display", None, None)
+                .unwrap();
+        let peer = PeerConnectionIdentity {
+            fingerprint: fp.clone(),
+            label: helper.label.clone(),
+            profile: helper.profile.clone(),
+            class: helper.class,
+            filesystem: helper.filesystem.clone(),
+            record: Some(helper),
+        };
+        let service = PhonePairing::new(Some(addr), None);
+        let response = service
+            .start(&owner(), root.into(), addr, vec![addr.ip()], None, false)
+            .await
+            .unwrap();
+        let id = response["id"].as_str().unwrap();
+        let collect = || phone_introductions::offer(&service, root, Some(&peer), true);
+        assert!(matches!(collect(), ApiResponse::Json { status: 404, .. }));
+        service
+            .run(
+                Action::Share {
+                    id: id.into(),
+                    fingerprint: fp.clone(),
+                },
+                &owner(),
+                root.into(),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            phone_introductions::offer(&service, root, Some(&peer), false),
+            ApiResponse::Json { status: 404, .. }
+        ));
+        let ApiResponse::Json {
+            status: 200,
+            body: JsonBody::Value(offer),
+            ..
+        } = collect()
+        else {
+            panic!("offer missing")
+        };
+        assert!(matches!(collect(), ApiResponse::Json { status: 404, .. }));
+        let qr: Value = serde_json::from_str(offer["invitation"].as_str().unwrap()).unwrap();
+        assert!(qr.get("id").is_none() && qr.get("code").is_none());
+        policy::revoke_identity(root, &fp).unwrap();
+        assert!(!phone_introductions::active_helper(root, &fp));
+
+        let verifier =
+            pinning::PinnedFingerprintVerifier::from_strings([qr["sha256"].as_str().unwrap()])
+                .unwrap();
+        let tls = tokio_rustls::TlsConnector::from(std::sync::Arc::new(
+            pinning::pinned_client_config(verifier),
+        ));
+        let tcp = tokio::net::TcpStream::connect((addr.ip(), qr["pair"].as_u64().unwrap() as u16))
+            .await
+            .unwrap();
+        let mut socket = tls
+            .connect("localhost".try_into().unwrap(), tcp)
+            .await
+            .unwrap();
+        socket
+            .write_all(&STANDARD.decode(qr["secret"].as_str().unwrap()).unwrap())
+            .await
+            .unwrap();
+        let mut digits = [0u8; 6];
+        socket.read_exact(&mut digits).await.unwrap();
+        let approving_owner = owner();
+        let approve = service.run(
+            Action::Confirm {
+                id: id.into(),
+                code: String::from_utf8(digits.to_vec()).unwrap(),
+                name: "test phone".into(),
+                allow_relay: false,
+            },
+            &approving_owner,
+            root.into(),
+        );
+        let receive = async {
+            let n = socket.read_u32().await.unwrap();
+            assert!(n < 128 * 1024);
+            let mut buf = vec![0; n as usize];
+            socket.read_exact(&mut buf).await.unwrap();
+            let bundle: Value = serde_json::from_slice(&buf).unwrap();
+            let leaf = bundle["fingerprint"].as_str().unwrap();
+            let principal = || {
+                iam::principal_for_browser_mtls_cert(&iam::load_state(root).unwrap(), leaf, "test")
+            };
+            assert!(principal().is_none());
+            socket.write_u8(1).await.unwrap();
+            assert_eq!(socket.read_u8().await.unwrap(), 1);
+            assert!(principal().unwrap().is_enrolled_root_mtls_user_client());
+        };
+        let (grant, ()) = tokio::join!(approve, receive);
+        assert!(grant.unwrap()["grant_id"].is_string());
     }
 
     #[test]

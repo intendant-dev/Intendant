@@ -877,8 +877,8 @@ function renderAccessFleetStrip() {
   const add = document.createElement('button');
   add.type = 'button';
   add.className = 'acc-fleet-add';
-  add.textContent = '+ Link a daemon';
-  add.addEventListener('click', () => routeTo('access', 'peers'));
+  add.textContent = '+ Get access';
+  add.addEventListener('click', () => openComputerPairing('request'));
   mount.appendChild(add);
 }
 
@@ -1665,22 +1665,22 @@ function renderAccessPeerSummary() {
   mount.appendChild(accessHeroCard({
     glyph: 'IN',
     glyphCls: 'daemon',
-    kicker: 'Inbound',
+    kicker: 'Access granted here',
     title: counts.inboundActive
-      ? accessPlural(counts.inboundActive, 'daemon may call in', 'daemons may call in')
-      : 'No inbound peer access',
-    lines: [accessHeroLine('Meaning', 'Approved peer identities that may call capabilities on this daemon, bounded by their profile.'),
+      ? accessPlural(counts.inboundActive, 'active connection', 'active connections')
+      : 'No access granted',
+    lines: [accessHeroLine('Control', 'Review or revoke individual permissions below.'),
       ...(counts.inboundRevoked ? [accessHeroLine('Revoked', `${counts.inboundRevoked} kept visible for audit`)] : [])],
   }));
   mount.appendChild(accessHeroCard({
     glyph: 'OUT',
     glyphCls: 'daemon',
-    kicker: 'Outbound',
+    kicker: 'Other computers',
     title: counts.outboundTotal
       ? `${counts.outboundActive}/${counts.outboundTotal} routes active`
-      : 'No outbound peer routes',
-    lines: [accessHeroLine('Meaning', 'Peer daemons this one can reach. Operate them from the Daemons pane.')],
-    actions: [{ label: 'Open Daemons', onClick: () => routeTo('access', 'daemons') }],
+      : 'No computers added',
+    lines: [accessHeroLine('Control', 'Each computer sets its own permissions.')],
+    actions: [{ label: 'Open computers', onClick: () => routeTo('access', 'daemons') }],
   }));
 }
 
@@ -2525,7 +2525,7 @@ function ui2AccessEnsurePageChrome() {
   title.textContent = 'Access';
   const sub = document.createElement('div');
   sub.className = 'ui2-acc-sub';
-  sub.textContent = 'Who can reach this daemon and its fleet — and on whose authority. Every daemon decides for itself.';
+  sub.textContent = 'Manage which computers you can use and who can use this one.';
   head.append(title, sub);
   subtabs.parentElement.insertBefore(head, subtabs);
 }
@@ -2533,6 +2533,7 @@ function ui2AccessEnsurePageChrome() {
 function renderAccessAdminSummaries() {
   if (!document.getElementById('tab-access')) return;
   ui2AccessEnsurePageChrome();
+  if (paneIsVisible('settings')) renderAccountCopy();
   // The vault + custody sections live on their own #vault pane
   // (re-parented at boot): give them the same tick-driven cadence there
   // that this fanout provides for the Access pane (lease countdowns,
@@ -2564,7 +2565,7 @@ function renderAccessAdminSummaries() {
     Boolean(status.eventsActive), dashboardControlLastError, dashboardControlLastErrorKind,
   ]);
   const daemonsFp = accessSectionFp(daemons.map(d =>
-    [d.host_id, d.label, d.connected !== false, d.profile || '', d.url || '']));
+    [d.host_id, d.label, d.connected !== false, d.grant, d.link, d.profile || '', d.url || '']));
   const peersFp = accessSectionFp(Array.from(
     peerDashboardControlConnectionsByHost,
     ([host, conn]) => [host, Boolean(conn?.canUseRpc?.())]

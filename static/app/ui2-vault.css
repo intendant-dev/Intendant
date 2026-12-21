@@ -1102,3 +1102,18 @@ html.ui-v2 #access-github-integration-section .vault-repo-item {
 html.ui-v2 #access-github-integration-section .vault-repo-item input {
   accent-color: var(--iris);
 }
+
+html.ui-v2 .account-copy {
+  margin: 16px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-card);
+  background: var(--surface-2); font: 13px/1.5 var(--sans); overflow-wrap: anywhere;
+}
+html.ui-v2 .account-copy [hidden], html.ui-v2 .account-copy[hidden] { display:none !important; }
+html.ui-v2 .account-copy summary { color: var(--text); font-weight: 650; cursor: pointer; }
+html.ui-v2 .account-copy p { color: var(--text-2); margin: 8px 0 14px; }
+html.ui-v2 .account-copy .account-file-hint { font-size:12px; color:var(--text-2); margin-bottom:0; }
+html.ui-v2 #account-copy-review { display:flex; flex-wrap:wrap; gap:6px; }
+html.ui-v2 #account-copy-review > div { border-radius:var(--r-ctl); background:var(--surface-3); padding:6px 10px; }
+html.ui-v2 .account-copy-actions { display:flex; gap:8px; flex-wrap:wrap; }
+html.ui-v2 .account-copy-actions button { margin-top: 12px; }
+html.ui-v2 :is(#account-copy-review,#account-copy-result):not(:empty) { margin-top:12px; white-space:pre-line; }
+html.ui-v2 .account-copy :focus-visible { outline:2px solid var(--iris-2); outline-offset:3px; }

@@ -1006,11 +1006,38 @@ succeed so the gateway can be fixed afterward, but Intendant warns while client
 certificate authentication is not armed.
 
 The dashboard's **Access** tab exposes peer relationship management:
-**Invitations** contains onboarding flows, **Peer Trust** shows inbound
-identities and outbound peer routes, and **Daemons** shows peer-routed targets
-alongside local/user-client targets. Targets are a dashboard navigation
-abstraction backed by `/api/dashboard/targets`; the security decision is still
-the peer profile on the daemon-to-daemon mTLS identity.
+**Computers** lists this computer, the computers it can access and remembered
+addresses separately. **Pairing** offers **Get access** and **Grant access**.
+Pair once per direction. Granting a laptop access to a cloud machine leaves
+the laptop's own access list unchanged. The destination checks the permission
+profile bound to each peer's mTLS identity.
+
+#### Peer-assisted pairing
+
+Suppose a Mac already connects to Cloud QA and you want a laptop to work
+independently of the Mac.
+
+1. On the laptop, open **Access → Computers → Get access**. If the laptop
+   has permission to inspect the Mac's peers, select the Mac, choose **Find
+   computers** and select Cloud QA. Otherwise use **Copy address** on
+   Cloud QA's row on the Mac and paste the address on the laptop.
+2. Check the destination and select the access you need. Choose **Request
+   access**. The laptop makes its own direct request with a new key.
+3. On Cloud QA, open **Access → Pairing → Grant access**, compare the codes,
+   and approve just the permissions the laptop needs. The laptop checks for
+   the decision automatically. It can still use this grant if the Mac goes
+   offline or loses its own access. Revoke the laptop separately.
+
+The address contains the destination's HTTPS origin and certificate fingerprint.
+Only accept an introduction from a computer you trust to identify the destination.
+An address carries no private key and no grant. The helper lists only live
+direct mTLS connections with a single pin. The requester must be able to reach
+that origin. An invalid address, redirect or changed certificate stops the
+request. Get a new address after a certificate change. Older daemons can
+still pair by direct URL or private invitation.
+
+Phone owners can also [request an introduction](./web-dashboard.md#phone-access).
+Owner credentials are always separate from peer permissions.
 
 #### Invite flow
 
@@ -1018,10 +1045,10 @@ Use an invite when the accepting daemon's operator can copy a secret directly to
 the connecting daemon:
 
 1. On the daemon that will accept inbound peer connections, open
-   **Access → Invitations → Grant Peer Invite** and click **Create**.
+   **Access → Pairing → Grant access → Create a private invitation instead** and choose **Create invitation**.
 2. Copy the generated `intendant-peer-v1...` invite.
 3. On the daemon that should connect to it, paste the invite into
-   **Access → Invitations → Join Invite**.
+   **Access → Pairing → Get access → Use a private invitation** and choose **Connect**.
 
 Joining from the dashboard writes or updates the local daemon's outbound
 `[[peer]]` entry in `intendant.toml`, stores the peer-issued client
@@ -1068,12 +1095,13 @@ through DNS, Tailscale, a tunnel, NAT, or a non-default port.
 
 #### Access-request flow
 
-Use an access request when a primary daemon wants to add another Intendant
+Use an access request when one computer wants to add another Intendant
 without first copying a private-key-bearing invite, or when the target daemon is
 headless and should be approved from its own CLI/logs.
 
 1. On the daemon that wants access, use
-   **Access → Invitations → Request Peer Access** in the dashboard or:
+   **Access → Pairing → Get access**. The destination can use **Grant access → Copy address**
+   to share a reachable address. The CLI equivalent is shown below.
 
    ```bash
    intendant peer request https://target.example:8765 --profile peer-operator
@@ -1083,7 +1111,7 @@ headless and should be approved from its own CLI/logs.
    public request to the target: requester label, public key, nonce, requested
    profile, and optional requester card URL.
 3. The target records a short-lived pending request and shows it in
-   **Access → Invitations → Inbound Peer Access Requests**,
+   **Access → Pairing → Requests for this computer**,
    `intendant peer requests`, and the daemon log.
 4. The target operator approves, denies, or approves with a downgraded profile:
 
@@ -1102,7 +1130,7 @@ headless and should be approved from its own CLI/logs.
 5. Approval signs the requester's public key with the target's access CA and
    exposes only the signed client certificate to the requester. The requester's
    private key never leaves the requester.
-6. The requester clicks **Check** or runs:
+6. The requester waits for the dashboard to confirm, uses **Request details → Check** after an interruption, or runs the following command.
 
    ```bash
    intendant peer complete <request-id>

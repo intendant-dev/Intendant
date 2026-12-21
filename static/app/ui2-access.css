@@ -1502,3 +1502,83 @@ html.ui-v2 #tab-access .access-model-table .access-empty {
 #phone-pair-status { text-align: center; color: var(--iris-2); font-variant-numeric: tabular-nums; }
 #phone-pair-form .phone-warning { color: var(--amber); font-size: 13px; }
 #phone-pair-form footer { display: flex; justify-content: end; gap: 8px; }
+
+/* Connection direction is a choice. Other ways to supply an address
+   belong to that choice rather than competing top-level modes. */
+html.ui-v2 .computer-group-heading {
+  margin: 10px 0 0; font: 650 13px/1.45 var(--sans); color: var(--text-2);
+}
+html.ui-v2 .daemon-add-wizard { min-width: 0; }
+html.ui-v2 .daemon-add-wizard .daemon-pairing-mode-tabs { width: 100%; }
+html.ui-v2 .daemon-add-wizard .daemon-pairing-mode-tabs button {
+  flex: 1 1 0; min-height: 38px; padding: 7px 6px; cursor: pointer;
+}
+html.ui-v2 .daemon-add-wizard .daemon-pairing-mode-tabs button.active {
+  color: var(--iris-2); background: rgba(var(--iris-rgb), .14);
+}
+html.ui-v2 .daemon-add-wizard label:not(.daemon-add-persist) {
+  font: 650 12px/1.4 var(--sans); color: var(--text-2);
+}
+html.ui-v2 .daemon-add-wizard .acc-fold-hint { margin: 0; line-height: 1.5; }
+html.ui-v2 .daemon-add-wizard :is(input,select) { min-width: 0; max-width: 100%; }
+html.ui-v2 .daemon-add-wizard :is(.daemon-pairing-actions,.daemon-pairing-row) { flex-wrap: wrap; }
+html.ui-v2 .daemon-add-wizard .peer-extra {
+  padding-top: 10px; border-top: 1px solid var(--line); color: var(--text-2);
+}
+html.ui-v2 .peer-extra summary { font: 600 13px/1.45 var(--sans); cursor: pointer; }
+html.ui-v2 .peer-extra > :not(summary) { margin-top: 10px; }
+html.ui-v2 .peer-extra .daemon-pairing-textarea { width: 100%; }
+html.ui-v2 #daemon-request-btn {
+  color: white; background: var(--iris-deep); padding-inline: 18px;
+}
+html.ui-v2 #daemon-request-btn:hover { background: var(--iris); }
+html.ui-v2 .daemon-add-wizard :is(button,input,summary,select):focus-visible {
+  outline: 2px solid var(--iris-2); outline-offset: 2px;
+}
+html.ui-v2 .daemon-add-wizard [hidden] { display:none !important; }
+html.ui-v2 #peer-helper, html.ui-v2 #peer-my-address {
+  display:grid; gap:8px; padding:12px; border:1px solid var(--line); border-radius:12px;
+}
+html.ui-v2 :is(#peer-helper-status,#peer-request-preview) {
+  font: 12px/1.5 var(--sans); color: var(--text-2); overflow-wrap:anywhere;
+}
+html.ui-v2 :is(#peer-helper-status,#peer-helper-results,#peer-request-preview,#daemon-request-status):empty { display:none; }
+html.ui-v2 #peer-helper-results { display:grid; gap:6px; }
+html.ui-v2 #peer-helper-results button { text-align:left; white-space:normal; overflow-wrap:anywhere; }
+html.ui-v2 #peer-request-preview { font-family:var(--mono); color:var(--iris-2); }
+html.ui-v2 #daemon-request-code { overflow-wrap:anywhere; letter-spacing:normal; line-height:1.5; }
+@media (max-width: 560px) {
+  html.ui-v2 .daemon-add-wizard :is(button,select,input,.peer-extra summary) { min-height: 42px; }
+  html.ui-v2 .daemon-add-wizard .peer-extra summary { padding-block: 10px; }
+}
+
+html.ui-v2 #phone-pair-assist { border-block: 1px solid var(--line); padding-block: 10px; }
+html.ui-v2 #phone-pair-assist summary { font-weight: 620; cursor: pointer; }
+html.ui-v2 #phone-pair-assist :is(label,button,p) { margin-top: 8px; }
+html.ui-v2 #phone-pair-form select { width: 100%; min-width: 0; }
+html.ui-v2 #phone-pair-qr { max-height: 30vh; width: auto; max-width: 100%; }
+html.ui-v2 #phone-pair-dialog { overflow-y: auto; max-height: 90dvh; }
+html.ui-v2 #access-target-overview .access-target-actions {
+  grid-column: 1 / -1; justify-content: flex-start; padding-top: 10px;
+  border-top: 1px solid var(--line); min-width:0;
+}
+html.ui-v2 #access-target-overview .access-target-actions .danger { margin-left:auto; }
+@media (min-width:1100px) {
+  html.ui-v2 #access-target-overview .access-target-row {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+html.ui-v2 #peer-address-entry .daemon-pairing-row { margin-top:6px; }
+html.ui-v2 #peer-address-selection {
+  background:var(--surface-2); border-radius:12px; padding:10px 12px; border:1px solid var(--line);
+}
+html.ui-v2 #peer-address-selection .daemon-pairing-actions { justify-content:space-between; }
+html.ui-v2 #peer-selected-name { overflow-wrap:anywhere; font:650 14px/1.45 var(--sans); }
+html.ui-v2 .peer-pin summary { cursor:pointer; font-size:12px; color:var(--text-2); padding-block:6px; }
+html.ui-v2 #daemon-request-code:not(:empty) {
+  color:var(--text-2); font:13px/1.4 var(--sans); border-color:var(--iris); text-align:center;
+}
+html.ui-v2 #daemon-request-code strong {
+  display:block; font:650 22px/1.4 var(--mono); letter-spacing:.08em; color:var(--iris-2);
+}

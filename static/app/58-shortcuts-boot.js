@@ -777,7 +777,8 @@ document.addEventListener('ui2:target-changed', (e) => {
   }
 });
 
-document.getElementById('access-link-daemon-btn')?.addEventListener('click', () => routeTo('access', 'peers'));
+document.getElementById('access-link-daemon-btn')?.addEventListener('click', () => openComputerPairing('request'));
+document.getElementById('access-grant-computer')?.addEventListener('click', () => openComputerPairing('invite'));
 
 // Join-with-an-org-grant: present the pasted document to this daemon. The
 // HTTP row is public by design (the document is the authorization); the

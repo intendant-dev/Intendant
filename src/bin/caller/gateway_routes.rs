@@ -222,6 +222,7 @@ pub(crate) const DIAGNOSTICS_BODY_CAP_BYTES: usize = 16 * 1024 * 1024;
 
 /// Body cap for the Claude sign-in ceremony start (`{"mode": …}` only).
 pub(crate) const CLAUDE_AUTH_START_BODY_CAP_BYTES: usize = 4 * 1024;
+pub(crate) const ACCOUNT_IMPORT_BODY_CAP_BYTES: usize = 32 * 1024;
 
 /// Body cap for the ceremony's pasted authorization code — a short token;
 /// anything bigger is not one.
@@ -350,6 +351,7 @@ pub(crate) enum RouteHandlerId {
     /// The installation's visible repositories (unseals; complete only).
     GithubRepositories,
     /// Claude sign-in ceremony: start `claude auth login` on a private PTY.
+    AgentAccountImport,
     ClaudeAuthStart,
     /// Ceremony state + validated sign-in URL + account info on success.
     ClaudeAuthStatus,
@@ -392,6 +394,8 @@ pub(crate) enum RouteHandlerId {
     HostedControlWsTicket,
     HostedControlManagement,
     PhonePairing,
+    PhoneIntroduction,
+    PhoneOffer,
     /// Shared by the user-client-grants / grants-update pair (one legacy
     /// arm served both paths).
     AccessIamGrants,
@@ -2061,6 +2065,15 @@ pub(crate) static ROUTES: &[Route] = &[
         RouteHandlerId::LocalDaemonTokens,
         "Loopback admission tokens for same-home daemon instances (owner handoff)",
     ),
+    op_route(
+        RouteMethod::Post,
+        PathPattern::Exact("/api/agent-accounts/import"),
+        PeerOperation::CredentialsManage,
+        BodyPolicy::Capped(ACCOUNT_IMPORT_BODY_CAP_BYTES),
+        RouteHandlerId::AgentAccountImport,
+        "Import a selected OAuth login on this computer (owner only, no replacement)",
+    )
+    .with_tunnel(tunnel_method("api_agent_account_import")),
     // ── Claude sign-in ceremony (claude_auth_ceremony.rs): the dashboard
     //    walks the owner through `claude auth login` on a daemon-private
     //    PTY. Gated on the credential-custody operation — the same class
@@ -2508,6 +2521,24 @@ pub(crate) static ROUTES: &[Route] = &[
         BodyPolicy::Default,
         RouteHandlerId::PhonePairing,
         "Start, cancel or confirm a direct owner phone pairing",
+    ),
+    // Native phone and authenticated federation only. The offer is
+    // independently bound to one live, owner-selected peer certificate.
+    op_route(
+        RouteMethod::Post,
+        PathPattern::Exact("/api/access/phone/introduction"),
+        PeerOperation::PeerUse,
+        BodyPolicy::Capped(1024),
+        RouteHandlerId::PhoneIntroduction,
+        "Collect an invitation through a connected computer (owner only)",
+    ),
+    op_route(
+        RouteMethod::Post,
+        PathPattern::Exact("/api/access/phone/offer"),
+        PeerOperation::PresenceRead,
+        BodyPolicy::None,
+        RouteHandlerId::PhoneOffer,
+        "Collect a one-time phone invitation (selected peer certificate only)",
     ),
     // ── Connect rendezvous administration. Status is inspect-grade but
     //    never carries the one-time claim code; revealing the code is its own

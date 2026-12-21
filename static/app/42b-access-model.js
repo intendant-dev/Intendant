@@ -1861,7 +1861,7 @@ function accessCreateTargetRow(target) {
   titleRow.className = 'access-target-title-row';
   accessAppendText(titleRow, 'access-target-title', accessTargetDisplayName(target, descriptor));
   if (descriptor.local) {
-    accessAppendText(titleRow, 'access-target-badge', 'this daemon', 'span');
+    accessAppendText(titleRow, 'access-target-badge', 'local', 'span');
   } else if (rememberedOnly) {
     accessAppendText(titleRow, 'access-target-badge', 'browser record', 'span');
   }
@@ -1871,9 +1871,11 @@ function accessCreateTargetRow(target) {
   subtitle.title = subtitle.textContent;
   main.prepend(dot, titleRow);
 
-  const authLabel = target.auth_label || descriptor.routeDetail || 'Trusted session';
-  const roleLabel = descriptor.accessRole || target.effective_role_label || 'Role';
-  const roleId = /peer/i.test(roleLabel) ? 'role:peer-profile' : (/root/i.test(roleLabel) ? 'role:root' : '');
+  const authLabel = descriptor.peer ? 'Through this computer' : target.auth_label || descriptor.routeDetail || 'Trusted session';
+  const profile = descriptor.peer?.grant?.profile;
+  const roleLabel = profile ? peerProfileMeta(profile).label
+    : descriptor.accessRole || target.effective_role_label || 'Role';
+  const roleId = profile || /peer/i.test(roleLabel) ? 'role:peer-profile' : (/root/i.test(roleLabel) ? 'role:root' : '');
   const accessCell = document.createElement('div');
   accessCell.className = 'access-target-cell';
   accessAppendText(accessCell, 'access-target-label', 'Your role');
@@ -1914,11 +1916,21 @@ function accessCreateTargetRow(target) {
   if (!descriptor.local && descriptor.peer && peerCanShareDisplay(descriptor.peer)) {
     actions.appendChild(accessCreateTargetButton('Display', () => accessOpenDisplay(hostId), { disabled }));
   }
-  actions.appendChild(accessCreateTargetButton(
-    descriptor.local ? 'Grant peer' : 'Manage',
-    () => accessManageTargetAccess(hostId),
-    { title: descriptor.local ? 'Open peer grant workflows' : 'Open peer access workflows' }
-  ));
+  if (descriptor.local) {
+    actions.appendChild(accessCreateTargetButton('Grant access', () => openComputerPairing('invite')));
+  } else if (descriptor.peer) {
+    const direct = descriptor.peer.link?.transport_class === 'direct' && !disabled;
+    if (direct) {
+      actions.appendChild(accessCreateTargetButton('Agent accounts', () => computerAddressAction(hostId, true),
+        { title: 'Open the other computer’s dashboard with your own identity' }));
+      actions.appendChild(accessCreateTargetButton('Copy address', () => computerAddressAction(hostId, false),
+        { title: 'Share the address and certificate so another computer can request access' }));
+    }
+    if (!disabled && descriptor.peer.grant?.operations?.includes('peer.inspect')) {
+      actions.appendChild(accessCreateTargetButton('Find computers', () => openComputerPairing('request', hostId),
+        { title: 'See which other computers you can ask for access' }));
+    }
+  }
   if (!descriptor.local) {
     actions.appendChild(accessCreateTargetButton(
       'Remove',
@@ -1942,6 +1954,7 @@ function renderAccessTargetsSurface() {
   const el = document.getElementById('access-target-overview');
   if (!el) return;
   el.innerHTML = '';
+  refreshComputerHelpers();
   const targets = accessTargetRecords();
   if (!targets.length) {
     const empty = document.createElement('div');
@@ -1950,8 +1963,14 @@ function renderAccessTargetsSurface() {
     el.appendChild(empty);
     return;
   }
-  for (const target of targets) {
-    el.appendChild(accessCreateTargetRow(target));
+  for (const [heading, group] of [
+    ['This computer', targets.filter(t => t.local)],
+    ['Computers I can access', targets.filter(t => !t.local && t.source !== 'browser_fleet')],
+    ['Remembered addresses', targets.filter(t => !t.local && t.source === 'browser_fleet')],
+  ]) {
+    if (!group.length) continue;
+    accessAppendText(el, 'computer-group-heading', heading, 'h3');
+    for (const target of group) el.appendChild(accessCreateTargetRow(target));
   }
   reapplyPeerDisplayPanes();
 }

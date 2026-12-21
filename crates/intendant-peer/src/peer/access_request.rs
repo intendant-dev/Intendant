@@ -433,6 +433,27 @@ pub fn create_pending_request(
             "peer access requests are disabled by configuration".into(),
         ));
     }
+    record_pending_request(
+        cert_dir,
+        request,
+        target_card_url,
+        source_hint,
+        config,
+        target_identity_public_key,
+        access::resolve_host_label,
+    )
+}
+
+// Keep the real host-label lookup lazy (and out of isolated fixture stores).
+fn record_pending_request(
+    cert_dir: &Path,
+    request: AccessRequestCreate,
+    target_card_url: String,
+    source_hint: Option<String>,
+    config: &PeerAccessRequestConfig,
+    target_identity_public_key: Option<String>,
+    target_label: impl FnOnce() -> String,
+) -> Result<AccessRequestCreated, CallerError> {
     validate_create_request(&request)?;
     // Caller-ID (docs/src/trust-tiers.md § Two lanes): the origin we
     // received the request on is the card URL's origin — the Host the
@@ -469,7 +490,7 @@ pub fn create_pending_request(
         CallerError::Config(format!("local server cert fingerprint is invalid: {e}"))
     })?;
 
-    let target_label = access::resolve_host_label();
+    let target_label = target_label();
     let request_id = request_id_for(&request, &server_cert_fingerprint);
     let code = verification_code_for(
         &request.public_key_pem,
@@ -697,7 +718,11 @@ pub async fn initiate_access_request(
     cert_dir: &Path,
     options: InitiateAccessRequestOptions,
 ) -> Result<OutgoingAccessRequest, CallerError> {
-    let endpoint = target_request_endpoint(&options.target_url)?;
+    let introduction = super::introduction::parse(options.target_url.trim())
+        .map_err(|message| CallerError::Config(message.into()))?;
+    let endpoint = target_request_endpoint(
+        introduction.map_or(options.target_url.as_str(), |(origin, _)| origin),
+    )?;
     let key = access::certs::generate_client_key_material()
         .map_err(|e| CallerError::Config(e.to_string()))?;
     let requester_label = options
@@ -757,7 +782,17 @@ pub async fn initiate_access_request(
             Err(e) => eprintln!("[peer-request] caller-id skipped (no daemon identity): {e}"),
         }
     }
-    let (client, captured_fingerprint) = bootstrap_capturing_http_client()?;
+    // For an introduction, authenticate the destination BEFORE sending even
+    // the public request. An expired pin never falls back to first contact.
+    let (client, captured_fingerprint) = if let Some((_, pin)) = introduction {
+        let fp = pinning::parse_fingerprint(pin).map_err(CallerError::Config)?;
+        (
+            bootstrap_pinned_http_client(pin)?,
+            std::sync::Arc::new(StdMutex::new(Some(fp))),
+        )
+    } else {
+        bootstrap_capturing_http_client()?
+    };
     let resp = client
         .post(&endpoint)
         .json(&request)
@@ -780,6 +815,7 @@ pub async fn initiate_access_request(
         )));
     }
     let created: AccessRequestCreated = serde_json::from_str(&text)?;
+    validate_request_id(&created.request_id)?;
     // Over TLS, bind the fingerprint the target reports to the cert it
     // actually presented (pinned on first contact). This is what makes
     // the permanent peer pin the requester stores below the transport
@@ -840,6 +876,11 @@ pub async fn poll_access_request(
         )));
     }
     let remote: AccessRequestStatusResponse = serde_json::from_str(&text)?;
+    if remote.request_id != outgoing.request_id || remote.code != outgoing.code {
+        return Err(CallerError::Config(
+            "The reply does not match the original access request.".into(),
+        ));
+    }
     if remote.status != AccessRequestStatus::Approved {
         return Ok(PollAccessRequestOutcome {
             status: remote.status,
@@ -1470,6 +1511,7 @@ fn bootstrap_capturing_http_client(
         .with_no_client_auth();
     let client = reqwest::Client::builder()
         .timeout(REQUEST_HTTP_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         .use_preconfigured_tls(config)
         .build()
         .map_err(|e| CallerError::Config(format!("build bootstrap HTTP client: {e}")))?;
@@ -1487,6 +1529,7 @@ fn bootstrap_pinned_http_client(
     let config = pinning::pinned_client_config(verifier);
     reqwest::Client::builder()
         .timeout(REQUEST_HTTP_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         .use_preconfigured_tls(config)
         .build()
         .map_err(|e| CallerError::Config(format!("build bootstrap HTTP client: {e}")))
@@ -1536,4 +1579,100 @@ fn endpoint_is_loopback(endpoint: &str) -> bool {
     host.parse::<std::net::IpAddr>()
         .map(|ip| ip.is_loopback())
         .unwrap_or(false)
+}
+#[cfg(test)]
+mod introduction_tests {
+    use super::*;
+    use crate::peer::access_policy as policy;
+
+    #[test]
+    fn an_introduction_becomes_an_independent_revocable_grant_only_after_approval() {
+        let target = tempfile::tempdir().unwrap();
+        let requester = tempfile::tempdir().unwrap();
+        let cert_dir = target.path();
+        let names = access::certs::ServerNames::new(
+            "192.0.2.1".parse().unwrap(),
+            [],
+            ["qa.example".into()],
+        )
+        .unwrap();
+        access::certs::ensure_certs(cert_dir, &names, "qa", false).unwrap();
+        let pin = access::certs::read_server_cert_fingerprint(cert_dir).unwrap();
+        let helper_fp = "ac".repeat(32);
+        policy::write_approved_identity(cert_dir, &helper_fp, "helper", "task-runner", None, None)
+            .unwrap();
+        let address = format!("intendant-address-v1:{pin}@https://qa.example");
+        let (origin, expected) = super::super::introduction::parse(&address)
+            .unwrap()
+            .unwrap();
+        let key = access::certs::generate_client_key_material().unwrap();
+        let request = AccessRequestCreate {
+            version: 1,
+            requester_label: "laptop".into(),
+            public_key_pem: key.public_key_pem,
+            nonce: uuid::Uuid::new_v4().to_string(),
+            requested_profile: Some("peer-operator".into()),
+            requester_card_url: None,
+            requester_daemon_id: None,
+            requester_daemon_sig: None,
+            requester_daemon_sig_ts: None,
+            dialed_origin: None,
+            requester_tier: None,
+            requested_class: None,
+        };
+        let pending = record_pending_request(
+            cert_dir,
+            request,
+            format!("{origin}{AGENT_CARD_PATH}"),
+            None,
+            &PeerAccessRequestConfig::default(),
+            None,
+            || "QA".into(),
+        )
+        .unwrap();
+        assert_eq!(pending.server_cert_fingerprint, expected);
+        assert!(request_status(cert_dir, &pending.request_id)
+            .unwrap()
+            .result
+            .is_none());
+        assert_eq!(policy::list_identities(cert_dir).unwrap().len(), 1);
+
+        // The destination can grant less than requested. The introducer's
+        // access can now disappear without invalidating the new identity.
+        approve_request(cert_dir, &pending.code, Some("task-runner")).unwrap();
+        policy::revoke_identity(cert_dir, &helper_fp).unwrap();
+        let approval = request_status(cert_dir, &pending.request_id)
+            .unwrap()
+            .result
+            .unwrap();
+        let mut project = Project::from_root(requester.path().to_path_buf()).unwrap();
+        let installed = install_approved_identity(
+            &mut project,
+            requester.path(),
+            &approval,
+            &key.key_pem,
+            None,
+        )
+        .unwrap();
+        let fp =
+            policy::fingerprint_pem(&std::fs::read_to_string(installed.client_cert_path).unwrap())
+                .unwrap();
+        assert_ne!(fp, helper_fp);
+        let record = policy::lookup_identity(cert_dir, &fp).unwrap().unwrap();
+        assert!(record.is_active(unix_timestamp()));
+        assert_eq!(record.profile, "task-runner");
+        assert!(!policy::profile_allows_operation(
+            &record.profile,
+            policy::PeerOperation::PeerUse
+        ));
+        assert!(policy::list_identities(requester.path())
+            .unwrap()
+            .is_empty());
+        assert_eq!(project.config.peers[0].pinned_fingerprints, [pin]);
+        policy::revoke_identity(cert_dir, &fp).unwrap();
+        assert!(!policy::lookup_identity(cert_dir, &fp)
+            .unwrap()
+            .unwrap()
+            .is_active(unix_timestamp()));
+    }
 }

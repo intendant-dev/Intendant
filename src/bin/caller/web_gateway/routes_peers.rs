@@ -340,6 +340,7 @@ pub(crate) async fn coordinator_route_api_response(
 #[derive(Serialize)]
 pub(crate) struct PeerListResponse {
     peers: Vec<crate::peer::PeerSnapshot>,
+    introductions: Vec<crate::peer::introduction::Introduction>,
 }
 
 #[derive(Deserialize, Default)]
@@ -401,8 +402,18 @@ pub(crate) struct PairingIdentityRevokeRequest {
 pub(crate) fn peers_list_response_body(registry: &crate::peer::PeerRegistry) -> String {
     let handles = registry.list();
     let peers: Vec<crate::peer::PeerSnapshot> = handles.iter().map(|h| h.snapshot()).collect();
-    serde_json::to_string(&PeerListResponse { peers })
-        .unwrap_or_else(|_| "{\"peers\":[]}".to_string())
+    let introductions = handles
+        .iter()
+        .zip(&peers)
+        .filter_map(|(handle, snapshot)| {
+            crate::peer::introduction::Introduction::from_connected(handle, snapshot)
+        })
+        .collect();
+    serde_json::to_string(&PeerListResponse {
+        peers,
+        introductions,
+    })
+    .unwrap_or_else(|_| "{\"peers\":[]}".to_string())
 }
 
 /// Handle a `POST /api/peers` body: parse, call `PeerRegistry::add_peer`,

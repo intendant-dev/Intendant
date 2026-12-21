@@ -224,6 +224,7 @@ const DAEMON_API_HTTP_MAP = Object.freeze({
   api_settings_save: { verb: 'POST', path: '/api/settings' },
   api_api_keys_save: { verb: 'POST', path: '/api/api-keys' },
   api_key_status: { verb: 'GET', path: '/api/api-key-status' },
+  api_agent_account_import: { verb: 'POST', path: '/api/agent-accounts/import' },
   api_claude_auth_start: { verb: 'POST', path: '/api/claude-auth/start' },
   api_claude_auth_status: { verb: 'GET', path: '/api/claude-auth/status' },
   api_claude_auth_code: { verb: 'POST', path: '/api/claude-auth/code' },

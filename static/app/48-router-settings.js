@@ -496,6 +496,7 @@ function switchAccessSubtab(name) {
   });
   renderAccessAdminSummaries();
   if (activeAccessSubtab === 'daemons') renderDaemonsList();
+  if (activeAccessSubtab === 'peers') refreshComputerHelpers();
   if (activeAccessSubtab === 'overview' || activeAccessSubtab === 'people') {
     refreshAccessEnrollments({ silent: true }).catch(() => {});
   }

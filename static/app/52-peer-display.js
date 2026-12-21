@@ -2492,12 +2492,12 @@ const PEER_PROFILE_OPTIONS = [
   {
     profile: 'read-only-display',
     label: 'Read-only display',
-    summary: 'Presence, stats, and display viewing. No input control. The default when no profile is stated.',
+    summary: 'View the display and status. Keyboard and pointer control stay off.',
   },
   {
     profile: 'peer-operator',
     label: 'Peer operator',
-    summary: 'Daemon-to-daemon display input, messages, tasks, and approvals. No settings or runtime control.',
+    summary: 'Control the display, send messages, run tasks and respond to approvals. Settings and other computers stay private.',
   },
   {
     profile: 'shared-session-spectator',
@@ -2542,7 +2542,7 @@ const PEER_PROFILE_OPTIONS = [
   {
     profile: 'peer-root',
     label: 'Peer root',
-    summary: 'All daemon-to-daemon peer operations, including settings, sessions, files, shell, and runtime control.',
+    summary: 'Includes shell, files, approvals, settings and the ability to use this computer’s connections to other computers. Account and access administration stay private.',
   },
 ];
 
@@ -2602,9 +2602,12 @@ function renderPeerProfileOptions(selected, requestClass) {
 }
 
 function setDaemonPairingMode(mode) {
-  const next = mode || 'request';
+  const next = mode === 'invite' ? 'invite' : 'request';
+  if (next === 'invite') loadPeerAccessRequests();
   document.querySelectorAll('[data-daemon-pairing-mode]').forEach(button => {
-    button.classList.toggle('active', button.getAttribute('data-daemon-pairing-mode') === next);
+    const selected = button.dataset.daemonPairingMode === next;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
   });
   document.querySelectorAll('[data-daemon-pairing-pane]').forEach(pane => {
     pane.classList.toggle('active', pane.getAttribute('data-daemon-pairing-pane') === next);
@@ -2708,95 +2711,6 @@ async function joinDaemonInvite() {
     }, 1200);
   } catch (e) {
     setDaemonPairingStatus('daemon-join-status', `Request failed: ${e.message}`, 'error');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-async function requestDaemonAccess() {
-  const targetInput = document.getElementById('daemon-request-target-url');
-  const labelInput = document.getElementById('daemon-request-label');
-  const profileInput = document.getElementById('daemon-request-profile');
-  const requestIdInput = document.getElementById('daemon-request-id');
-  const codeEl = document.getElementById('daemon-request-code');
-  const btn = document.getElementById('daemon-request-btn');
-  const targetUrl = targetInput ? targetInput.value.trim() : '';
-
-  if (!targetUrl) {
-    setDaemonPairingStatus('daemon-request-status', 'Target URL is required', 'error');
-    return;
-  }
-  if (!/^https?:\/\//.test(targetUrl)) {
-    setDaemonPairingStatus('daemon-request-status', 'URL must start with http:// or https://', 'error');
-    return;
-  }
-
-  const body = { target_url: targetUrl };
-  if (labelInput && labelInput.value.trim()) body.label = labelInput.value.trim();
-  if (profileInput && profileInput.value.trim()) body.profile = profileInput.value.trim();
-
-  if (btn) btn.disabled = true;
-  if (codeEl) codeEl.textContent = '';
-  setDaemonPairingStatus('daemon-request-status', 'Requesting...', '');
-  try {
-    const resp = await daemonApi.request('api_peer_pairing_request_access', body);
-    const result = resp.body || {};
-    if (!resp.ok) {
-      setDaemonPairingStatus('daemon-request-status', `Failed: ${result.error || resp.status}`, 'error');
-      return;
-    }
-    if (requestIdInput) requestIdInput.value = result.request_id || '';
-    if (codeEl) codeEl.textContent = result.code ? `Approval code ${result.code}` : '';
-    setDaemonPairingStatus('daemon-request-status', 'Waiting for target approval', 'ok');
-  } catch (e) {
-    setDaemonPairingStatus('daemon-request-status', `Request failed: ${e.message}`, 'error');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-async function completeDaemonAccessRequest() {
-  const requestIdInput = document.getElementById('daemon-request-id');
-  const labelInput = document.getElementById('daemon-request-label');
-  const btn = document.getElementById('daemon-request-complete-btn');
-  const requestId = requestIdInput ? requestIdInput.value.trim() : '';
-  if (!requestId) {
-    setDaemonPairingStatus('daemon-request-status', 'Request id is required', 'error');
-    return;
-  }
-
-  if (btn) btn.disabled = true;
-  setDaemonPairingStatus('daemon-request-status', 'Checking approval...', '');
-  const body = {
-    request_id: requestId,
-    ...(labelInput && labelInput.value.trim() ? { label: labelInput.value.trim() } : {}),
-  };
-  try {
-    const resp = await daemonApi.request('api_peer_pairing_request_access_poll', body);
-    const result = resp.body || {};
-    if (!resp.ok) {
-      setDaemonPairingStatus('daemon-request-status', `Failed: ${result.error || resp.status}`, 'error');
-      return;
-    }
-    const status = String(result.status || '').toLowerCase();
-    if (status === 'approved' && result.card_url) {
-      const action = result.updated_existing ? 'Updated outbound connection' : 'Saved outbound connection';
-      setDaemonPairingStatus('daemon-request-status', `${action}; connecting in background`, 'ok');
-      await refreshPeersFromApi();
-      window.setTimeout(() => {
-        refreshPeersFromApi().catch(() => {});
-      }, 1200);
-    } else if (status === 'pending') {
-      setDaemonPairingStatus('daemon-request-status', 'Still waiting for approval', '');
-    } else if (status === 'denied') {
-      setDaemonPairingStatus('daemon-request-status', 'Request denied on target daemon', 'error');
-    } else if (status === 'expired') {
-      setDaemonPairingStatus('daemon-request-status', 'Request expired', 'error');
-    } else {
-      setDaemonPairingStatus('daemon-request-status', `Status: ${status || 'unknown'}`, '');
-    }
-  } catch (e) {
-    setDaemonPairingStatus('daemon-request-status', `Request failed: ${e.message}`, 'error');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -3303,7 +3217,7 @@ async function initDaemons() {
       setDaemonPairingMode(button.getAttribute('data-daemon-pairing-mode') || 'request');
     });
   });
-  setDaemonPairingMode('request');
+  bindComputerPairing();
 
   const inviteCreateBtn = document.getElementById('daemon-invite-create-btn');
   if (inviteCreateBtn) inviteCreateBtn.addEventListener('click', createDaemonInvite);

@@ -140,6 +140,50 @@ pub async fn fetch_peer_session_detail(
     Ok(PeerApiReply { status, body })
 }
 
+/// Read exactly one pending QR over the existing peer's pinned mTLS
+/// route. Neither browser-supplied URLs nor redirects are accepted, and
+/// the response never enters the transcript or a transport diagnostic.
+pub async fn collect_phone_offer(
+    handle: &PeerHandle,
+    target: &super::introduction::Introduction,
+) -> Option<String> {
+    let live = super::introduction::Introduction::from_connected(handle, &handle.snapshot())?;
+    if live.address != target.address || live.peer_id != target.peer_id {
+        return None;
+    }
+    let (origin, pin) = super::introduction::parse(&live.address).ok()??;
+    let creds = handle.transport_credentials();
+    let policy = creds.effective_tls_policy();
+    if policy.pins.as_slice() != [super::transport::pinning::parse_fingerprint(pin).ok()?] {
+        return None;
+    }
+    let config = creds
+        .tls
+        .client_config_for_policy(&policy, Some(creds.client_identity.as_ref()?))
+        .ok()??;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(8))
+        .use_preconfigured_tls((*config).clone())
+        .build()
+        .ok()?;
+    let mut request = client
+        .post(format!("{origin}/api/access/phone/offer"))
+        .header(PEER_CLIENT_HEADER, PEER_CLIENT_HEADER_VALUE);
+    if let Some(token) = &creds.bearer_token {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().await.ok()?;
+    if response.status() != reqwest::StatusCode::OK {
+        return None;
+    }
+    let body = read_body_bounded(response, 2048).await.ok()?;
+    let envelope: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let qr = envelope.get("invitation")?.as_str()?;
+    let offer: serde_json::Value = serde_json::from_str(qr).ok()?;
+    (offer.get("sha256")?.as_str()? == pin && qr.len() <= 1024).then(|| qr.to_owned())
+}
+
 /// Read a response body with a hard byte ceiling — a misbehaving peer
 /// must not be able to balloon this daemon's memory through one fetch.
 async fn read_body_bounded(response: reqwest::Response, max: usize) -> Result<String, String> {

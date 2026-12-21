@@ -1851,6 +1851,18 @@ pub(crate) async fn serve_http_request(
                 )
                 .await;
             }
+            RouteHandlerId::AgentAccountImport => {
+                let response = if is_tls || peer_addr.ip().is_loopback() {
+                    import_agent_account(
+                        &http_access_context.principal,
+                        public_lease_ingress || request_authority_is_hosted(&http_access_context),
+                        &route_body,
+                    )
+                } else {
+                    ApiResponse::json_error(403, "Account import requires a secure connection.")
+                };
+                return write_api_response(stream, response, route.cors, None).await;
+            }
             RouteHandlerId::ClaudeAuthStart => {
                 return handle_claude_auth_start(
                     stream,
@@ -2291,6 +2303,27 @@ pub(crate) async fn serve_http_request(
                     fleet_cors_origin.as_deref(),
                 )
                 .await;
+            }
+            RouteHandlerId::PhoneOffer => {
+                let response = phone_introductions::offer(
+                    &phone_pairing,
+                    &cert_dir,
+                    peer_connection_identity.as_ref(),
+                    is_tls && !public_lease_ingress && !relay_phone,
+                );
+                return write_api_response(stream, response, route.cors, None).await;
+            }
+            RouteHandlerId::PhoneIntroduction => {
+                let response = phone_introductions::collect(
+                    peer_registry.as_ref(),
+                    &route_body,
+                    &http_access_context.principal,
+                    is_tls
+                        && (!public_lease_ingress || relay_phone)
+                        && !request_authority_is_hosted(&http_access_context),
+                )
+                .await;
+                return write_api_response(stream, response, route.cors, None).await;
             }
             RouteHandlerId::PhonePairing => {
                 let response = phone_pairing

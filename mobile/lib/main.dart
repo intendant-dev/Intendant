@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'introductions.dart';
 import 'pairing.dart';
 import 'remote.dart';
 import 'sessions.dart';
@@ -166,9 +167,21 @@ class _ComputersState extends State<Computers> {
     );
   }
 
-  Future<void> pair() async {
+  Future<void> findThroughComputer() async {
+    final invite = await Navigator.of(context).push<Invite>(
+      MaterialPageRoute(
+        builder: (_) => Introductions(helpers: remotes.values.toList()),
+      ),
+    );
+    if (invite != null && mounted) await pair(invite);
+  }
+
+  Future<void> pair([Invite? invite]) async {
     final computer = await Navigator.of(context).push<Computer>(
-      MaterialPageRoute(builder: (_) => const Scan(), fullscreenDialog: true),
+      MaterialPageRoute(
+        builder: (_) => Scan(invite: invite),
+        fullscreenDialog: true,
+      ),
     );
     await load();
     if (computer != null && mounted) await open(computer);
@@ -362,6 +375,12 @@ class _ComputersState extends State<Computers> {
                       ),
                     ),
                   if (hosts != null && error == null) ...[
+                    if (!empty)
+                      TextButton.icon(
+                        onPressed: findThroughComputer,
+                        icon: const Icon(Icons.devices_rounded),
+                        label: const Text('Find through a computer'),
+                      ),
                     FilledButton.icon(
                       onPressed: pair,
                       icon: const Icon(Icons.qr_code_scanner_rounded),
@@ -469,7 +488,8 @@ class _Step extends StatelessWidget {
 }
 
 class Scan extends StatefulWidget {
-  const Scan({super.key});
+  const Scan({super.key, this.invite});
+  final Invite? invite;
   @override
   State<Scan> createState() => _ScanState();
 }
@@ -478,15 +498,23 @@ class _ScanState extends State<Scan> {
   Pairing? pairing;
   String? digits, error;
   @override
+  void initState() {
+    super.initState();
+    if (widget.invite != null) unawaited(scan(null));
+  }
+
+  @override
   void dispose() {
     pairing?.close();
     super.dispose();
   }
 
-  Future<void> scan(String text) async {
+  Future<void> scan(String? text) async {
     if (pairing != null || error != null || !mounted) return;
     try {
-      final connection = Pairing(Invite.parse(text));
+      final connection = Pairing(
+        text == null ? widget.invite! : Invite.parse(text),
+      );
       setState(() => pairing = connection);
       final computer = await connection.connect(
         (code) {

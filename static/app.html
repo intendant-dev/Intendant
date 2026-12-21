@@ -16290,6 +16290,86 @@ html.ui-v2 #tab-access .access-model-table .access-empty {
 #phone-pair-status { text-align: center; color: var(--iris-2); font-variant-numeric: tabular-nums; }
 #phone-pair-form .phone-warning { color: var(--amber); font-size: 13px; }
 #phone-pair-form footer { display: flex; justify-content: end; gap: 8px; }
+
+/* Connection direction is a choice. Other ways to supply an address
+   belong to that choice rather than competing top-level modes. */
+html.ui-v2 .computer-group-heading {
+  margin: 10px 0 0; font: 650 13px/1.45 var(--sans); color: var(--text-2);
+}
+html.ui-v2 .daemon-add-wizard { min-width: 0; }
+html.ui-v2 .daemon-add-wizard .daemon-pairing-mode-tabs { width: 100%; }
+html.ui-v2 .daemon-add-wizard .daemon-pairing-mode-tabs button {
+  flex: 1 1 0; min-height: 38px; padding: 7px 6px; cursor: pointer;
+}
+html.ui-v2 .daemon-add-wizard .daemon-pairing-mode-tabs button.active {
+  color: var(--iris-2); background: rgba(var(--iris-rgb), .14);
+}
+html.ui-v2 .daemon-add-wizard label:not(.daemon-add-persist) {
+  font: 650 12px/1.4 var(--sans); color: var(--text-2);
+}
+html.ui-v2 .daemon-add-wizard .acc-fold-hint { margin: 0; line-height: 1.5; }
+html.ui-v2 .daemon-add-wizard :is(input,select) { min-width: 0; max-width: 100%; }
+html.ui-v2 .daemon-add-wizard :is(.daemon-pairing-actions,.daemon-pairing-row) { flex-wrap: wrap; }
+html.ui-v2 .daemon-add-wizard .peer-extra {
+  padding-top: 10px; border-top: 1px solid var(--line); color: var(--text-2);
+}
+html.ui-v2 .peer-extra summary { font: 600 13px/1.45 var(--sans); cursor: pointer; }
+html.ui-v2 .peer-extra > :not(summary) { margin-top: 10px; }
+html.ui-v2 .peer-extra .daemon-pairing-textarea { width: 100%; }
+html.ui-v2 #daemon-request-btn {
+  color: white; background: var(--iris-deep); padding-inline: 18px;
+}
+html.ui-v2 #daemon-request-btn:hover { background: var(--iris); }
+html.ui-v2 .daemon-add-wizard :is(button,input,summary,select):focus-visible {
+  outline: 2px solid var(--iris-2); outline-offset: 2px;
+}
+html.ui-v2 .daemon-add-wizard [hidden] { display:none !important; }
+html.ui-v2 #peer-helper, html.ui-v2 #peer-my-address {
+  display:grid; gap:8px; padding:12px; border:1px solid var(--line); border-radius:12px;
+}
+html.ui-v2 :is(#peer-helper-status,#peer-request-preview) {
+  font: 12px/1.5 var(--sans); color: var(--text-2); overflow-wrap:anywhere;
+}
+html.ui-v2 :is(#peer-helper-status,#peer-helper-results,#peer-request-preview,#daemon-request-status):empty { display:none; }
+html.ui-v2 #peer-helper-results { display:grid; gap:6px; }
+html.ui-v2 #peer-helper-results button { text-align:left; white-space:normal; overflow-wrap:anywhere; }
+html.ui-v2 #peer-request-preview { font-family:var(--mono); color:var(--iris-2); }
+html.ui-v2 #daemon-request-code { overflow-wrap:anywhere; letter-spacing:normal; line-height:1.5; }
+@media (max-width: 560px) {
+  html.ui-v2 .daemon-add-wizard :is(button,select,input,.peer-extra summary) { min-height: 42px; }
+  html.ui-v2 .daemon-add-wizard .peer-extra summary { padding-block: 10px; }
+}
+
+html.ui-v2 #phone-pair-assist { border-block: 1px solid var(--line); padding-block: 10px; }
+html.ui-v2 #phone-pair-assist summary { font-weight: 620; cursor: pointer; }
+html.ui-v2 #phone-pair-assist :is(label,button,p) { margin-top: 8px; }
+html.ui-v2 #phone-pair-form select { width: 100%; min-width: 0; }
+html.ui-v2 #phone-pair-qr { max-height: 30vh; width: auto; max-width: 100%; }
+html.ui-v2 #phone-pair-dialog { overflow-y: auto; max-height: 90dvh; }
+html.ui-v2 #access-target-overview .access-target-actions {
+  grid-column: 1 / -1; justify-content: flex-start; padding-top: 10px;
+  border-top: 1px solid var(--line); min-width:0;
+}
+html.ui-v2 #access-target-overview .access-target-actions .danger { margin-left:auto; }
+@media (min-width:1100px) {
+  html.ui-v2 #access-target-overview .access-target-row {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+html.ui-v2 #peer-address-entry .daemon-pairing-row { margin-top:6px; }
+html.ui-v2 #peer-address-selection {
+  background:var(--surface-2); border-radius:12px; padding:10px 12px; border:1px solid var(--line);
+}
+html.ui-v2 #peer-address-selection .daemon-pairing-actions { justify-content:space-between; }
+html.ui-v2 #peer-selected-name { overflow-wrap:anywhere; font:650 14px/1.45 var(--sans); }
+html.ui-v2 .peer-pin summary { cursor:pointer; font-size:12px; color:var(--text-2); padding-block:6px; }
+html.ui-v2 #daemon-request-code:not(:empty) {
+  color:var(--text-2); font:13px/1.4 var(--sans); border-color:var(--iris); text-align:center;
+}
+html.ui-v2 #daemon-request-code strong {
+  display:block; font:650 22px/1.4 var(--mono); letter-spacing:.08em; color:var(--iris-2);
+}
 /* ── static/app/ui2-terminal-files.css ── */
 /* ── ui-v2: Terminal + Files surfaces (design-overhaul P2) ─────────────
    Re-skin of the existing Terminal (xterm PTY) and Files (IDE workbench +
@@ -18707,6 +18787,21 @@ html.ui-v2 #access-github-integration-section .vault-repo-item {
 html.ui-v2 #access-github-integration-section .vault-repo-item input {
   accent-color: var(--iris);
 }
+
+html.ui-v2 .account-copy {
+  margin: 16px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-card);
+  background: var(--surface-2); font: 13px/1.5 var(--sans); overflow-wrap: anywhere;
+}
+html.ui-v2 .account-copy [hidden], html.ui-v2 .account-copy[hidden] { display:none !important; }
+html.ui-v2 .account-copy summary { color: var(--text); font-weight: 650; cursor: pointer; }
+html.ui-v2 .account-copy p { color: var(--text-2); margin: 8px 0 14px; }
+html.ui-v2 .account-copy .account-file-hint { font-size:12px; color:var(--text-2); margin-bottom:0; }
+html.ui-v2 #account-copy-review { display:flex; flex-wrap:wrap; gap:6px; }
+html.ui-v2 #account-copy-review > div { border-radius:var(--r-ctl); background:var(--surface-3); padding:6px 10px; }
+html.ui-v2 .account-copy-actions { display:flex; gap:8px; flex-wrap:wrap; }
+html.ui-v2 .account-copy-actions button { margin-top: 12px; }
+html.ui-v2 :is(#account-copy-review,#account-copy-result):not(:empty) { margin-top:12px; white-space:pre-line; }
+html.ui-v2 .account-copy :focus-visible { outline:2px solid var(--iris-2); outline-offset:3px; }
 /* ── static/app/ui2-sessions.css ── */
 /* ── ui-v2 Sessions surface re-skin (design-overhaul P2) ───────────────
    Everything here is scoped under `html.ui-v2` and restyles the EXISTING
@@ -35643,9 +35738,9 @@ html.ui-v2 .daemon-relay-note {
     <div id="tab-access" class="tab-pane">
       <div class="subtabs" id="access-subtabs">
         <button class="subtab-btn active" data-access-tab="overview">Overview</button>
-        <button class="subtab-btn" data-access-tab="daemons">Daemons</button>
+        <button class="subtab-btn" data-access-tab="daemons">Computers</button>
         <button class="subtab-btn" data-access-tab="people">People &amp; Devices</button>
-        <button class="subtab-btn" data-access-tab="peers">Peers</button>
+        <button class="subtab-btn" data-access-tab="peers">Pairing</button>
         <button class="subtab-btn" data-access-tab="diagnostics">Diagnostics</button>
         <button class="subtab-btn" data-access-tab="advanced">Advanced</button>
       </div>
@@ -35678,6 +35773,13 @@ html.ui-v2 .daemon-relay-note {
                 <label id="phone-pair-away" hidden><input type="checkbox" id="phone-pair-relay">
                   Use Connect to pair and control this computer from anywhere
                 </label>
+                <details id="phone-pair-assist" hidden>
+                  <summary>Pair through another computer</summary>
+                  <p>Share this invitation once with a computer your phone already controls. You still confirm the code here.</p>
+                  <label>Share through<select id="phone-pair-helper"></select></label>
+                  <button class="acc-btn" id="phone-pair-offer" type="button">Share invitation</button>
+                  <p role="status" id="phone-pair-offer-status"></p>
+                </details>
                 <p class="phone-warning">Only pair a phone you own. It can run commands, access files, approve actions and manage access.</p>
                 <footer>
                   <button id="phone-pair-cancel" type="button" class="acc-btn">Cancel</button>
@@ -35703,10 +35805,11 @@ html.ui-v2 .daemon-relay-note {
         <div class="subtab-pane" id="access-pane-daemons">
           <div class="access-pane-body">
             <div class="acc-section-head">
-              <div class="acc-section-title">Daemons</div>
-              <div class="acc-section-sub">Machines this dashboard can operate. The route is how you reach one; your role there is decided by that daemon.</div>
+              <div class="acc-section-title">Computers</div>
+              <div class="acc-section-sub">Each connection works in one direction. Choose a computer to see what you can do there.</div>
               <div class="acc-section-actions">
-                <button type="button" class="acc-btn primary" id="access-link-daemon-btn">Link a daemon</button>
+                <button type="button" class="acc-btn primary" id="access-link-daemon-btn">Get access</button>
+                <button type="button" class="acc-btn" id="access-grant-computer">Grant access</button>
               </div>
             </div>
             <div id="access-target-overview" class="access-target-surface"></div>
@@ -35784,100 +35887,126 @@ html.ui-v2 .daemon-relay-note {
         <div class="subtab-pane" id="access-pane-peers">
           <div class="access-pane-body">
             <div class="acc-section-head">
-              <div class="acc-section-title">Peer daemons</div>
-              <div class="acc-section-sub">Daemon-to-daemon federation over mutual TLS. A peer profile bounds what a remote daemon may do here — it never grants a human's browser anything.</div>
+              <div class="acc-section-title">Connect computers</div>
+              <div class="acc-section-sub">Choose who can use which computer. Each computer approves its own requests.</div>
             </div>
-            <div id="access-peer-summary" class="acc-hero-grid"></div>
 
             <div class="daemon-pairing-grid">
               <div class="daemon-pairing-panel daemon-add-wizard">
-                <div class="daemon-pairing-title">Link daemons</div>
-                <div class="daemon-pairing-mode-tabs" role="tablist" aria-label="Peer access mode">
-                  <button type="button" class="active" data-daemon-pairing-mode="request">Request Peer Access</button>
-                  <button type="button" data-daemon-pairing-mode="join">Join Invite</button>
-                  <button type="button" data-daemon-pairing-mode="invite">Grant Peer Invite</button>
-                  <button type="button" data-daemon-pairing-mode="manual">Manual Add</button>
+                <div class="daemon-pairing-mode-tabs" role="group" aria-label="Connection direction">
+                  <button type="button" class="active" aria-pressed="true" data-daemon-pairing-mode="request">Get access</button>
+                  <button type="button" aria-pressed="false" data-daemon-pairing-mode="invite">Grant access</button>
                 </div>
-
                 <div class="daemon-pairing-pane active" data-daemon-pairing-pane="request">
-                  <p class="acc-fold-hint">Ask another daemon to let this one in. The other side approves the request and picks the profile.</p>
-                  <div class="daemon-pairing-row">
-                    <input id="daemon-request-target-url" type="text" placeholder="target URL" autocomplete="off">
-                    <input id="daemon-request-label" type="text" placeholder="this daemon label" autocomplete="off">
+                  <p class="acc-fold-hint">Use another computer from here. It won’t gain access to this computer.</p>
+                  <div id="peer-helper" hidden>
+                    <label for="peer-helper-select">Find a computer through</label>
+                    <div class="daemon-pairing-row">
+                      <select id="peer-helper-select"></select>
+                      <button type="button" id="peer-helper-find">Find computers</button>
+                    </div>
+                    <div role="status" id="peer-helper-status"></div>
+                    <div id="peer-helper-results"></div>
                   </div>
-                  <div class="daemon-pairing-row">
-                    <select id="daemon-request-profile">
-                      <option value="read-only-display" title="Presence, stats, and display viewing. No input control. The default when no profile is stated.">Read-only display</option>
-                      <option value="peer-operator" title="Daemon-to-daemon display input, messages, tasks, and approvals. No settings or runtime control.">Peer operator</option>
-                      <option value="terminal-operator" title="Session reading plus interactive shell access.">Terminal operator</option>
-                      <option value="session-reader" title="Presence, stats, and session history. No shell, task, settings, or display input.">Session reader</option>
-                      <option value="shared-session-spectator" title="Presence, stats, and display viewing. No input control.">Spectator</option>
-                      <option value="task-runner" title="Presence, stats, messages, and task delegation.">Task runner</option>
-                      <option value="stats" title="Presence and usage statistics only.">Stats</option>
-                      <option value="presence-only" title="Basic presence only.">Presence only</option>
-                      <option value="peer-root" title="All daemon-to-daemon peer operations, including settings, sessions, files, shell, and runtime control.">Peer root</option>
-                    </select>
-                    <button id="daemon-request-btn" type="button">Request</button>
+                  <div id="peer-address-entry">
+                    <label for="daemon-request-target-url">Computer address</label>
+                    <div class="daemon-pairing-row">
+                      <input id="daemon-request-target-url" type="text" placeholder="Paste a shared address or https://…" autocomplete="off" spellcheck="false">
+                    </div>
                   </div>
-                  <div class="daemon-pairing-row">
-                    <input id="daemon-request-id" type="text" placeholder="request id" autocomplete="off">
-                    <button id="daemon-request-complete-btn" type="button">Check</button>
+                  <div id="peer-address-selection" hidden>
+                    <div class="daemon-pairing-actions">
+                      <strong id="peer-selected-name"></strong>
+                      <button type="button" id="peer-change-address">Change</button>
+                    </div>
+                    <details class="peer-pin">
+                      <summary>Certificate fingerprint</summary>
+                      <code id="peer-request-preview"></code>
+                    </details>
                   </div>
-                  <div id="daemon-request-code" class="daemon-pairing-secret"></div>
-                  <span id="daemon-request-status" class="daemon-pairing-status"></span>
-                </div>
-
-                <div class="daemon-pairing-pane" data-daemon-pairing-pane="join">
-                  <p class="acc-fold-hint">Paste an invite another daemon created for you. It contains everything needed to connect.</p>
-                  <textarea id="daemon-join-invite" class="daemon-pairing-textarea" rows="6" placeholder="Paste invite"></textarea>
+                  <label for="daemon-request-profile">Access to request</label>
                   <div class="daemon-pairing-row">
-                    <input id="daemon-join-label" type="text" placeholder="label override" autocomplete="off">
-                    <button id="daemon-join-btn" type="button">Join</button>
+                    <select id="daemon-request-profile" aria-label="Access requested"></select>
                   </div>
-                  <span id="daemon-join-status" class="daemon-pairing-status"></span>
-                </div>
-
-                <div class="daemon-pairing-pane" data-daemon-pairing-pane="invite">
-                  <p class="acc-fold-hint">Create an invite that lets another daemon connect to this one.</p>
-                  <div class="daemon-pairing-row">
-                    <input id="daemon-invite-card-url" type="text" placeholder="advertised URL" autocomplete="off">
-                    <input id="daemon-invite-label" type="text" placeholder="label" autocomplete="off">
-                  </div>
-                  <div class="daemon-pairing-row">
-                    <input id="daemon-invite-client-name" type="text" placeholder="client name" autocomplete="off">
-                    <button id="daemon-invite-create-btn" type="button">Create</button>
-                  </div>
-                  <textarea id="daemon-invite-output" class="daemon-pairing-textarea" rows="4" readonly placeholder="Invite appears here"></textarea>
+                  <p id="peer-profile-hint" class="acc-fold-hint"></p>
+                  <div id="daemon-request-code" class="daemon-pairing-secret" role="status"></div>
+                  <span id="daemon-request-status" class="daemon-pairing-status" role="status"></span>
                   <div class="daemon-pairing-actions">
-                    <button id="daemon-invite-copy-btn" type="button" disabled>Copy</button>
-                    <span id="daemon-invite-status" class="daemon-pairing-status"></span>
+                    <button id="daemon-request-btn" type="button">Request access</button>
+                    <button type="button" id="peer-request-stop" hidden>Stop checking</button>
                   </div>
-                  <div class="daemon-pairing-secret">Inbound grant: contains a client private key.</div>
+                  <details class="peer-extra">
+                    <summary>Request details</summary>
+                    <div class="daemon-pairing-row">
+                      <input id="daemon-request-label" type="text" aria-label="This computer’s name" placeholder="This computer’s name" autocomplete="off">
+                    </div>
+                    <div class="daemon-pairing-row">
+                      <input id="daemon-request-id" type="text" placeholder="Request ID" aria-label="Request ID" autocomplete="off">
+                      <button id="daemon-request-complete-btn" type="button">Check</button>
+                    </div>
+                  </details>
+                  <details class="peer-extra"><summary>Use a private invitation</summary>
+                    <p class="acc-fold-hint">Only use an invitation from the computer you want to access. Keep it private.</p>
+                    <textarea id="daemon-join-invite" class="daemon-pairing-textarea" rows="6" placeholder="Paste invitation" aria-label="Private invitation"></textarea>
+                    <div class="daemon-pairing-row">
+                      <input id="daemon-join-label" type="text" placeholder="label override" autocomplete="off">
+                      <button id="daemon-join-btn" type="button">Connect</button>
+                    </div>
+                    <span id="daemon-join-status" class="daemon-pairing-status"></span>
+                  </details>
+                  <details class="peer-extra"><summary>Use existing certificates</summary>
+                    <p class="acc-fold-hint">Add a daemon you already hold client certificates for.</p>
+                    <div class="daemon-add-row">
+                      <input id="daemon-add-url" type="text" placeholder="https://mac-work:8765" autocomplete="off">
+                      <input id="daemon-add-label" type="text" placeholder="label" autocomplete="off">
+                      <button id="daemon-add-btn" type="button">Add</button>
+                    </div>
+                    <div class="daemon-add-row daemon-add-row-via">
+                      <input id="daemon-add-via" type="text" placeholder="via URL(s)" autocomplete="off">
+                    </div>
+                    <div class="daemon-add-row daemon-add-row-via">
+                      <input id="daemon-add-browser-tcp-via" type="text" placeholder="browser TCP URL" autocomplete="off">
+                    </div>
+                    <label class="daemon-add-persist">
+                      <input id="daemon-add-persist" type="checkbox">
+                      <span>Save to intendant.toml</span>
+                    </label>
+                    <span id="daemons-status" class="daemons-status"></span>
+                  </details>
+                </div>
+                <div class="daemon-pairing-pane" data-daemon-pairing-pane="invite">
+                  <p class="acc-fold-hint">On the other computer, choose Get access and enter this computer’s address. Match the codes here before approving.</p>
+                  <div id="peer-my-address" hidden>
+                    <label for="peer-my-route">This computer’s address</label>
+                    <div class="daemon-pairing-row">
+                      <select id="peer-my-route"></select>
+                      <button type="button" id="peer-copy-route">Copy address</button>
+                    </div>
+                    <p class="acc-fold-hint">Sharing the address grants no access. Review the request on this computer.</p>
+                  </div>
+                  <p id="peer-address-unavailable" class="acc-fold-hint">If this computer has no reachable address, enable a direct mTLS connection before pairing.</p>
+                  <details class="peer-extra"><summary>Create a private invitation instead</summary>
+                    <p class="acc-fold-hint">An invitation contains a private key and grants read-only display access immediately. Send it only to the intended recipient.</p>
+                    <div class="daemon-pairing-row">
+                      <input id="daemon-invite-card-url" type="text" placeholder="Address of this computer (optional)" aria-label="Address of this computer" autocomplete="off">
+                      <input id="daemon-invite-label" type="text" placeholder="label" autocomplete="off">
+                    </div>
+                    <div class="daemon-pairing-row">
+                      <input id="daemon-invite-client-name" type="text" placeholder="Other computer’s name" aria-label="Other computer’s name" autocomplete="off">
+                      <button id="daemon-invite-create-btn" type="button">Create invitation</button>
+                    </div>
+                    <textarea id="daemon-invite-output" class="daemon-pairing-textarea" rows="4" readonly placeholder="Invite appears here"></textarea>
+                    <div class="daemon-pairing-actions">
+                      <button id="daemon-invite-copy-btn" type="button" disabled>Copy</button>
+                      <span id="daemon-invite-status" class="daemon-pairing-status"></span>
+                    </div>
+                  </details>
                 </div>
 
-                <div class="daemon-pairing-pane" data-daemon-pairing-pane="manual">
-                  <p class="acc-fold-hint">Add a daemon you already hold client certificates for.</p>
-                  <div class="daemon-add-row">
-                    <input id="daemon-add-url" type="text" placeholder="https://mac-work:8765" autocomplete="off">
-                    <input id="daemon-add-label" type="text" placeholder="label" autocomplete="off">
-                    <button id="daemon-add-btn" type="button">Add</button>
-                  </div>
-                  <div class="daemon-add-row daemon-add-row-via">
-                    <input id="daemon-add-via" type="text" placeholder="via URL(s)" autocomplete="off">
-                  </div>
-                  <div class="daemon-add-row daemon-add-row-via">
-                    <input id="daemon-add-browser-tcp-via" type="text" placeholder="browser TCP URL" autocomplete="off">
-                  </div>
-                  <label class="daemon-add-persist">
-                    <input id="daemon-add-persist" type="checkbox">
-                    <span>Save to intendant.toml</span>
-                  </label>
-                  <span id="daemons-status" class="daemons-status"></span>
-                </div>
               </div>
 
               <div class="daemon-pairing-panel">
-                <div class="daemon-pairing-title">Inbound Peer Access Requests</div>
+                <div class="daemon-pairing-title">Requests for this computer</div>
                 <div id="daemon-access-requests-list" class="daemons-list"></div>
                 <div class="daemon-pairing-actions">
                   <button id="daemon-access-requests-refresh-btn" type="button">Refresh</button>
@@ -35886,8 +36015,9 @@ html.ui-v2 .daemon-relay-note {
               </div>
             </div>
 
+            <div id="access-peer-summary" class="acc-hero-grid"></div>
             <div class="daemon-pairing-panel daemon-relationships-panel">
-              <div class="daemon-pairing-title">Inbound Peer Grants</div>
+              <div class="daemon-pairing-title">Who can access this computer</div>
               <div id="daemon-peer-identities-list" class="daemons-list"></div>
               <div class="daemon-pairing-actions">
                 <button id="daemon-peer-identities-refresh-btn" type="button">Refresh</button>
@@ -36019,6 +36149,20 @@ html.ui-v2 .daemon-relay-note {
                 <h3 class="ui-section-title" id="settings-accounts-heading">Agent accounts</h3>
                 <div class="ui-section-sub">Manage sign-in for agents on this computer. Finish one sign-in before starting another.</div>
               </div>
+              <details class="account-copy" id="account-copy" hidden>
+                <summary>Copy accounts from this device</summary>
+                <p>Choose login files on this device to use on <strong id="account-copy-destination"></strong>. Existing logins stay in place.</p>
+                <p>Only copy accounts to computers you trust. They can keep using the account after you disconnect. If a login is in Keychain or has no file, use Sign in below.</p>
+                <button type="button" class="acc-btn" id="account-copy-choose">Choose login files</button>
+                <input type="file" id="account-copy-files" accept=".json,application/json" multiple hidden>
+                <p class="account-file-hint">Codex <code>auth.json</code> · Claude <code>.credentials.json</code> · Kimi <code>kimi-code.json</code></p>
+                <div id="account-copy-review"></div>
+                <div class="account-copy-actions">
+                  <button type="button" class="acc-btn primary" id="account-copy-confirm" hidden>Copy accounts</button>
+                  <button type="button" class="acc-btn" id="account-copy-clear" hidden>Clear</button>
+                </div>
+                <div role="status" id="account-copy-result"></div>
+              </details>
               <div id="agent-signin-section"></div>
               <p class="settings-note ui2-crosslink">Using a provider key? <a href="#settings/providers">Manage API keys and models</a>.</p>
             </section>
@@ -40047,7 +40191,7 @@ import stationInit, { StationWeb } from '/wasm-station/station_web.js';
 // daemon upgrade, tabs left open would otherwise keep running old code
 // against the new daemon indefinitely (the "stale photograph" multi-tab
 // failure class).
-const INTENDANT_APP_BUILD = 'c14e2eba88ae8a15';
+const INTENDANT_APP_BUILD = '2ca8909318894092';
 
 let staleBuildNudged = false;
 function maybeNudgeStaleBuild(serverBuild) {
@@ -43169,6 +43313,7 @@ const DAEMON_API_HTTP_MAP = Object.freeze({
   api_settings_save: { verb: 'POST', path: '/api/settings' },
   api_api_keys_save: { verb: 'POST', path: '/api/api-keys' },
   api_key_status: { verb: 'GET', path: '/api/api-key-status' },
+  api_agent_account_import: { verb: 'POST', path: '/api/agent-accounts/import' },
   api_claude_auth_start: { verb: 'POST', path: '/api/claude-auth/start' },
   api_claude_auth_status: { verb: 'GET', path: '/api/claude-auth/status' },
   api_claude_auth_code: { verb: 'POST', path: '/api/claude-auth/code' },
@@ -46659,6 +46804,7 @@ function refreshAgentAccounts() {
 
 function renderAgentSigninSection() {
   const mount = document.getElementById('agent-signin-section');
+  renderAccountCopy();
   if (!mount) return;
   // Never clobber a code paste mid-typing.
   if (
@@ -48826,6 +48972,7 @@ function applyAgentCardIdentity(card) {
   // stay distinct and a renamed daemon keeps the same routing
   // stability.
   selfPeerId = card.id;
+  renderOwnComputerAddress(card);
   if (previousSelfPeerId && previousSelfPeerId !== selfPeerId) {
     const earlyUsage = hostStatsCache.get(previousSelfPeerId);
     if (earlyUsage && !hostStatsCache.has(selfPeerId)) {
@@ -49600,6 +49747,154 @@ window.qa = Object.assign(window.qa || {}, {
     busy: githubIntegrationState.busy,
   }),
 });
+/* ── static/app/32b-account-copy.js ── */
+// Destination-only import. Resolve neither filenames on the controller nor
+// source accounts in the background. Only selected OAuth fields cross the
+// browser boundary, even when the file contains unrelated MCP authorizations.
+function selectedAgentLogin(input) {
+  const fields = (value, keys) => Object.fromEntries(keys
+    .filter(key => typeof value?.[key] === 'string' || typeof value?.[key] === 'number')
+    .map(key => [key, value[key]]));
+  const present = value => typeof value === 'string' && value.trim();
+  if (present(input?.tokens?.access_token) && present(input.tokens.refresh_token)
+      && input.OPENAI_API_KEY == null && (!input.auth_mode || input.auth_mode === 'chatgpt')) {
+    const tokens = fields(input.tokens, ['access_token', 'refresh_token', 'account_id', 'id_token']);
+    return { provider: 'codex', login: { ...fields(input, ['last_refresh']), tokens } };
+  }
+  const claude = input?.claudeAiOauth;
+  if (present(claude?.accessToken) && present(claude.refreshToken)) {
+    const login = fields(claude, ['accessToken', 'refreshToken', 'expiresAt', 'rateLimitTier', 'subscriptionType']);
+    if (Array.isArray(claude.scopes) && claude.scopes.every(scope => typeof scope === 'string')) login.scopes = claude.scopes;
+    return { provider: 'claude', login: { claudeAiOauth: login } };
+  }
+  if (present(input?.access_token) && present(input.refresh_token) && Number.isFinite(input.expires_at)) {
+    return { provider: 'kimi', login: fields(input, ['access_token', 'refresh_token', 'expires_at', 'expires_in', 'token_type', 'scope']) };
+  }
+  return null;
+}
+
+function accountCopyOwner() {
+  if (dashboardConnectModeEnabled() || hostedControlActive()) return false;
+  if (!window.isSecureContext && !window.__intendantBackendTls) return false;
+  const local = directDashboardTargetForDisplay();
+  const principal = accessDashboardPrincipal();
+  const role = principal?.role_id || local?.effective_role;
+  return (role === 'role:root' || role === 'root') &&
+    daemonApi.availability('api_agent_account_import').ok;
+}
+
+function renderAccountCopy() {
+  const card = document.getElementById('account-copy');
+  if (!card) return;
+  const files = document.getElementById('account-copy-files');
+  const choose = document.getElementById('account-copy-choose');
+  const result = document.getElementById('account-copy-result');
+  const review = document.getElementById('account-copy-review');
+  const submit = document.getElementById('account-copy-confirm');
+  const clear = document.getElementById('account-copy-clear');
+  const destination = document.getElementById('account-copy-destination');
+  card.hidden = !accountCopyOwner();
+  destination.textContent = [selfHostLabel, location.host].filter(Boolean).join(' · ') || 'this computer';
+  if (card.hidden) card.open = false;
+  if (card.dataset.ready) return;
+  card.dataset.ready = '1';
+  // Keep file handles only while reviewing. Never put credentials into the
+  // DOM, storage, URL, application logs or a model-visible transcript.
+  let choices = [];
+  let version = 0;
+  let busy = false;
+  function reset() {
+    version++;
+    choices = [];
+    files.value = '';
+    submit.hidden = clear.hidden = true;
+    review.replaceChildren();
+    result.textContent = '';
+  }
+  async function read(file) {
+    if (!file || file.size > 30000 || !file.size) return null;
+    try {
+      const item = selectedAgentLogin(JSON.parse(await file.text()));
+      // Standalone tokens are not distinguishable from other providers.
+      if (item?.provider === 'kimi' && file.name !== 'kimi-code.json') return null;
+      return item;
+    } catch { return null; }
+  }
+  card.addEventListener('toggle', () => { if (!card.open && !busy) reset(); });
+  clear.addEventListener('click', reset);
+  choose.addEventListener('click', () => files.click());
+  files.addEventListener('change', async () => {
+    const selected = Array.from(files.files || []);
+    files.value = '';
+    if (!selected.length) return;
+    const current = ++version;
+    result.textContent = '';
+    const additions = [];
+    if (selected.length > 3) {
+      result.textContent = 'Choose up to three login files, one per agent.';
+      return;
+    }
+    for (const file of selected) {
+      const item = await read(file);
+      if (current !== version) return;
+      if (!item || additions.some(c => c.provider === item.provider)) {
+        result.textContent = 'Choose one supported OAuth login per agent. Your selection hasn’t changed.';
+        return;
+      }
+      additions.push({ provider: item.provider, file });
+    }
+    // A file picker usually can't select items from several folders at once.
+    choices = choices.filter(c => !additions.some(a => a.provider === c.provider)).concat(additions);
+    review.replaceChildren();
+    for (const choice of choices) {
+      const row = document.createElement('div');
+      row.textContent = AGENT_SIGNIN_PROVIDERS[choice.provider].label + ' · ' + choice.file.name;
+      review.appendChild(row);
+    }
+    submit.hidden = clear.hidden = !choices.length;
+  });
+  submit.addEventListener('click', async () => {
+    if (busy || !choices.length || !accountCopyOwner()) return;
+    const batch = [...choices];
+    const names = batch.map(c => AGENT_SIGNIN_PROVIDERS[c.provider].label).join(', ');
+    const current = version;
+    const accepted = await showDashboardConfirm({
+      title: 'Copy accounts to ' + destination.textContent + '?',
+      message: names + ' will be saved on this computer. Existing login files will be skipped.',
+      warning: 'These copies include refresh tokens. Revoking computer access won’t sign them out. Refreshing either copy can require you to sign in again.',
+      confirmLabel: 'Copy accounts',
+    });
+    if (current !== version || !accepted || busy || !accountCopyOwner()) return;
+    busy = true;
+    reset();
+    choose.disabled = files.disabled = true;
+    const report = [];
+    try {
+      for (const choice of batch) {
+        const name = AGENT_SIGNIN_PROVIDERS[choice.provider].label;
+        result.textContent = 'Copying ' + name + '…';
+        const item = await read(choice.file);
+        if (!accountCopyOwner() || item?.provider !== choice.provider) {
+          report.push(name + ' · Selection or access changed. Select the file again.');
+          continue;
+        }
+        try {
+          const response = await daemonApi.request('api_agent_account_import', item);
+          report.push(name + ' · ' + (response.ok && response.body?.saved ? 'Saved. Start a new session to use it.'
+            : response.body?.error || 'Couldn’t save the login. Check this computer’s account.'));
+        } catch {
+          report.push(name + ' · Couldn’t verify the result. Check sign-in before retrying.');
+        }
+      }
+      result.textContent = report.join('\n');
+      refreshExternalAgentAvailability({ refresh: true });
+      for (const {provider} of batch) agentSigninRefresh(provider, {force:true}).catch(() => {});
+    } finally {
+      busy = false;
+      choose.disabled = files.disabled = false;
+    }
+  });
+}
 /* ── static/app/33-station-core.js ── */
 // ── Station status metrics chip ──
 // Always-on `renderer · fps · displays` readout in #station-status-metrics.
@@ -80966,7 +81261,7 @@ function accessCreateTargetRow(target) {
   titleRow.className = 'access-target-title-row';
   accessAppendText(titleRow, 'access-target-title', accessTargetDisplayName(target, descriptor));
   if (descriptor.local) {
-    accessAppendText(titleRow, 'access-target-badge', 'this daemon', 'span');
+    accessAppendText(titleRow, 'access-target-badge', 'local', 'span');
   } else if (rememberedOnly) {
     accessAppendText(titleRow, 'access-target-badge', 'browser record', 'span');
   }
@@ -80976,9 +81271,11 @@ function accessCreateTargetRow(target) {
   subtitle.title = subtitle.textContent;
   main.prepend(dot, titleRow);
 
-  const authLabel = target.auth_label || descriptor.routeDetail || 'Trusted session';
-  const roleLabel = descriptor.accessRole || target.effective_role_label || 'Role';
-  const roleId = /peer/i.test(roleLabel) ? 'role:peer-profile' : (/root/i.test(roleLabel) ? 'role:root' : '');
+  const authLabel = descriptor.peer ? 'Through this computer' : target.auth_label || descriptor.routeDetail || 'Trusted session';
+  const profile = descriptor.peer?.grant?.profile;
+  const roleLabel = profile ? peerProfileMeta(profile).label
+    : descriptor.accessRole || target.effective_role_label || 'Role';
+  const roleId = profile || /peer/i.test(roleLabel) ? 'role:peer-profile' : (/root/i.test(roleLabel) ? 'role:root' : '');
   const accessCell = document.createElement('div');
   accessCell.className = 'access-target-cell';
   accessAppendText(accessCell, 'access-target-label', 'Your role');
@@ -81019,11 +81316,21 @@ function accessCreateTargetRow(target) {
   if (!descriptor.local && descriptor.peer && peerCanShareDisplay(descriptor.peer)) {
     actions.appendChild(accessCreateTargetButton('Display', () => accessOpenDisplay(hostId), { disabled }));
   }
-  actions.appendChild(accessCreateTargetButton(
-    descriptor.local ? 'Grant peer' : 'Manage',
-    () => accessManageTargetAccess(hostId),
-    { title: descriptor.local ? 'Open peer grant workflows' : 'Open peer access workflows' }
-  ));
+  if (descriptor.local) {
+    actions.appendChild(accessCreateTargetButton('Grant access', () => openComputerPairing('invite')));
+  } else if (descriptor.peer) {
+    const direct = descriptor.peer.link?.transport_class === 'direct' && !disabled;
+    if (direct) {
+      actions.appendChild(accessCreateTargetButton('Agent accounts', () => computerAddressAction(hostId, true),
+        { title: 'Open the other computer’s dashboard with your own identity' }));
+      actions.appendChild(accessCreateTargetButton('Copy address', () => computerAddressAction(hostId, false),
+        { title: 'Share the address and certificate so another computer can request access' }));
+    }
+    if (!disabled && descriptor.peer.grant?.operations?.includes('peer.inspect')) {
+      actions.appendChild(accessCreateTargetButton('Find computers', () => openComputerPairing('request', hostId),
+        { title: 'See which other computers you can ask for access' }));
+    }
+  }
   if (!descriptor.local) {
     actions.appendChild(accessCreateTargetButton(
       'Remove',
@@ -81047,6 +81354,7 @@ function renderAccessTargetsSurface() {
   const el = document.getElementById('access-target-overview');
   if (!el) return;
   el.innerHTML = '';
+  refreshComputerHelpers();
   const targets = accessTargetRecords();
   if (!targets.length) {
     const empty = document.createElement('div');
@@ -81055,8 +81363,14 @@ function renderAccessTargetsSurface() {
     el.appendChild(empty);
     return;
   }
-  for (const target of targets) {
-    el.appendChild(accessCreateTargetRow(target));
+  for (const [heading, group] of [
+    ['This computer', targets.filter(t => t.local)],
+    ['Computers I can access', targets.filter(t => !t.local && t.source !== 'browser_fleet')],
+    ['Remembered addresses', targets.filter(t => !t.local && t.source === 'browser_fleet')],
+  ]) {
+    if (!group.length) continue;
+    accessAppendText(el, 'computer-group-heading', heading, 'h3');
+    for (const target of group) el.appendChild(accessCreateTargetRow(target));
   }
   reapplyPeerDisplayPanes();
 }
@@ -83252,8 +83566,8 @@ function renderAccessFleetStrip() {
   const add = document.createElement('button');
   add.type = 'button';
   add.className = 'acc-fleet-add';
-  add.textContent = '+ Link a daemon';
-  add.addEventListener('click', () => routeTo('access', 'peers'));
+  add.textContent = '+ Get access';
+  add.addEventListener('click', () => openComputerPairing('request'));
   mount.appendChild(add);
 }
 
@@ -84040,22 +84354,22 @@ function renderAccessPeerSummary() {
   mount.appendChild(accessHeroCard({
     glyph: 'IN',
     glyphCls: 'daemon',
-    kicker: 'Inbound',
+    kicker: 'Access granted here',
     title: counts.inboundActive
-      ? accessPlural(counts.inboundActive, 'daemon may call in', 'daemons may call in')
-      : 'No inbound peer access',
-    lines: [accessHeroLine('Meaning', 'Approved peer identities that may call capabilities on this daemon, bounded by their profile.'),
+      ? accessPlural(counts.inboundActive, 'active connection', 'active connections')
+      : 'No access granted',
+    lines: [accessHeroLine('Control', 'Review or revoke individual permissions below.'),
       ...(counts.inboundRevoked ? [accessHeroLine('Revoked', `${counts.inboundRevoked} kept visible for audit`)] : [])],
   }));
   mount.appendChild(accessHeroCard({
     glyph: 'OUT',
     glyphCls: 'daemon',
-    kicker: 'Outbound',
+    kicker: 'Other computers',
     title: counts.outboundTotal
       ? `${counts.outboundActive}/${counts.outboundTotal} routes active`
-      : 'No outbound peer routes',
-    lines: [accessHeroLine('Meaning', 'Peer daemons this one can reach. Operate them from the Daemons pane.')],
-    actions: [{ label: 'Open Daemons', onClick: () => routeTo('access', 'daemons') }],
+      : 'No computers added',
+    lines: [accessHeroLine('Control', 'Each computer sets its own permissions.')],
+    actions: [{ label: 'Open computers', onClick: () => routeTo('access', 'daemons') }],
   }));
 }
 
@@ -84900,7 +85214,7 @@ function ui2AccessEnsurePageChrome() {
   title.textContent = 'Access';
   const sub = document.createElement('div');
   sub.className = 'ui2-acc-sub';
-  sub.textContent = 'Who can reach this daemon and its fleet — and on whose authority. Every daemon decides for itself.';
+  sub.textContent = 'Manage which computers you can use and who can use this one.';
   head.append(title, sub);
   subtabs.parentElement.insertBefore(head, subtabs);
 }
@@ -84908,6 +85222,7 @@ function ui2AccessEnsurePageChrome() {
 function renderAccessAdminSummaries() {
   if (!document.getElementById('tab-access')) return;
   ui2AccessEnsurePageChrome();
+  if (paneIsVisible('settings')) renderAccountCopy();
   // The vault + custody sections live on their own #vault pane
   // (re-parented at boot): give them the same tick-driven cadence there
   // that this fanout provides for the Access pane (lease countdowns,
@@ -84939,7 +85254,7 @@ function renderAccessAdminSummaries() {
     Boolean(status.eventsActive), dashboardControlLastError, dashboardControlLastErrorKind,
   ]);
   const daemonsFp = accessSectionFp(daemons.map(d =>
-    [d.host_id, d.label, d.connected !== false, d.profile || '', d.url || '']));
+    [d.host_id, d.label, d.connected !== false, d.grant, d.link, d.profile || '', d.url || '']));
   const peersFp = accessSectionFp(Array.from(
     peerDashboardControlConnectionsByHost,
     ([host, conn]) => [host, Boolean(conn?.canUseRpc?.())]
@@ -85147,6 +85462,10 @@ function setShellHost(hostId) {
     clearInterval(timer);
     if (invite) request({action:'cancel', id:invite.id}).catch(() => {});
     invite = null;
+    el('assist').open = false;
+    el('assist').hidden = true;
+    el('offer-status').textContent = '';
+    el('helper').replaceChildren();
     el('qr').width = 0;
     el('network').hidden = true;
     el('away').hidden = true;
@@ -85184,6 +85503,7 @@ function setShellHost(hostId) {
         return;
       }
       invite = data;
+      listHelpers(serial);
       el('away').hidden = data.relay_available !== true;
       el('relay').checked = data.using_relay === true;
       el('help').textContent = data.using_relay
@@ -85217,6 +85537,33 @@ function setShellHost(hostId) {
       if (serial === generation || !invite) el('ip').disabled = false;
     }
   }
+  async function listHelpers(serial) {
+    try {
+      const result = await daemonApi.request('api_peer_pairing_identities');
+      if (!result.ok || generation !== serial || !invite || confirming) return;
+      const peers = (result.body?.identities || []).filter(p => p.active && p.class === 'peer');
+      if (!peers.length) return;
+      el('helper').replaceChildren(...peers.map(p => new Option(
+        (p.label || 'Computer') + ' · ' + p.fingerprint.slice(0, 12), p.fingerprint)));
+      el('assist').hidden = false;
+      el('helper').disabled = false;
+      el('offer').disabled = false;
+    } catch { /* QR pairing is independent of helper availability. */ }
+  }
+  el('offer').onclick = async () => {
+    if (!invite || confirming || el('offer').disabled || !el('helper').value) return;
+    const serial = generation;
+    el('helper').disabled = true;
+    el('offer').disabled = true;
+    const fingerprint = el('helper').value;
+    try {
+      await request({ action:'share', id:invite.id, fingerprint });
+      if (generation === serial && invite) el('offer-status').textContent =
+        'On your phone, open Computers → Find through a computer. Confirm the digits here before the invitation expires.';
+    } catch {
+      if (generation === serial && invite) fail('Couldn’t verify sharing. Generate a new code.');
+    }
+  };
   el('open').onclick = () => {
     el('name').value = 'My phone';
     el('network').hidden = true;
@@ -85257,6 +85604,303 @@ function setShellHost(hostId) {
     }
   };
 })();
+/* ── static/app/43c-computers.js ── */
+// A saved route, an address from another computer and an accepted
+// invitation have different authority. Only the destination can grant access.
+function openComputerPairing(mode, helper = '') {
+  routeTo('access', 'peers');
+  setDaemonPairingMode(mode);
+  refreshComputerHelpers(helper);
+  if (helper && !pendingPairing && !pairingInFlight) {
+    document.getElementById('peer-change-address')?.click();
+    findComputerAddresses();
+  }
+  document.querySelector('[data-daemon-pairing-mode].active')?.focus();
+}
+
+function renderOwnComputerAddress(card) {
+  const select = document.getElementById('peer-my-route');
+  if (!select) return;
+  const pins = card.auth?.transport?.server_cert_fingerprints;
+  const fingerprint = Array.isArray(pins) && pins.length === 1 ? pins[0] : '';
+  const routes = new Map();
+  for (const spec of Array.isArray(card.transports) ? card.transports : []) {
+    if (spec?.type !== 'intendant-ws' || spec.relay) continue;
+    try {
+      const url = new URL(spec.url);
+      if (url.protocol !== 'wss:' || url.search || url.hash || url.username || url.password ||
+          !['/ws', '/'].includes(url.pathname) ||
+          /^(?:127\.|localhost\.?$|0\.0\.0\.0$|\[::1?\]$)/i.test(url.hostname)) continue;
+      url.protocol = 'https:';
+      const encoded = 'intendant-address-v1:' + fingerprint + '@' + url.origin;
+      routes.set(url.origin, parseComputerAddress(encoded) ? encoded : url.origin);
+    } catch { /* Ignore malformed advertisements. */ }
+  }
+  const previous = select.value;
+  select.replaceChildren(...Array.from(routes, ([origin, value]) => new Option(origin, value, false, previous === value)));
+  document.getElementById('peer-my-address').hidden = !routes.size;
+  document.getElementById('peer-address-unavailable').hidden = !!routes.size;
+}
+
+function refreshComputerHelpers(preferred = '') {
+  const select = document.getElementById('peer-helper-select');
+  if (!select) return;
+  const previous = preferred || select.value;
+  const options = daemons.filter(peer => peer.connected && peer.host_id &&
+    peer.grant?.operations?.includes('peer.inspect'));
+  select.replaceChildren(...options.map(peer => new Option(peer.label || peer.host_id, peer.host_id)));
+  if (options.some(peer => peer.host_id === previous)) select.value = previous;
+  document.getElementById('peer-helper').hidden = !options.length || !document.getElementById('peer-address-selection').hidden;
+  if (previous !== select.value) resetComputerResults();
+}
+
+let computerSearch = 0;
+function resetComputerResults() {
+  computerSearch++;
+  document.getElementById('peer-helper-results')?.replaceChildren();
+  document.getElementById('peer-helper-status').textContent = '';
+}
+
+// Only display a canonical destination. The actual pin is enforced by the
+// requester, even if the user pastes an address from a different computer.
+function parseComputerAddress(value) {
+  const parts = /^intendant-address-v1:([0-9a-f]{64})@(https:\/\/[^\s/?#@]{1,312})$/.exec(value);
+  if (!parts) return null;
+  try {
+    const url = new URL(parts[2]);
+    if (url.origin !== parts[2]) return null;
+    return { origin: url.origin, pin: parts[1] };
+  } catch { return null; }
+}
+
+function publicComputerAddresses(data) {
+  const entries = [];
+  if (!Array.isArray(data?.introductions) || !Array.isArray(data?.peers)) return entries;
+  const snapshots = new Map(data.peers.map(p => [p.id, p]));
+  for (const item of data.introductions) {
+    const peer = snapshots.get(item?.peer_id);
+    const destination = parseComputerAddress(item?.address);
+    if (!destination || peer?.connection_state?.state !== 'connected') continue;
+    entries.push({ ...destination, address: item.address, id: peer.id, label: peer.label || peer.id });
+  }
+  return entries;
+}
+
+function renderComputerAddress() {
+  const value = document.getElementById('daemon-request-target-url').value.trim();
+  const target = parseComputerAddress(value);
+  const preview = document.getElementById('peer-request-preview');
+  const selection = document.getElementById('peer-address-selection');
+  document.getElementById('peer-address-entry').hidden = !!target;
+  selection.hidden = !target;
+  document.getElementById('peer-selected-name').textContent = target?.origin || '';
+  preview.textContent = target?.pin || '';
+  if (target) document.getElementById('peer-helper').hidden = true;
+  const profile = document.getElementById('daemon-request-profile');
+  document.getElementById('peer-profile-hint').textContent = peerProfileMeta(profile.value).summary;
+}
+
+async function findComputerAddresses() {
+  const helper = document.getElementById('peer-helper-select');
+  const via = helper.value;
+  resetComputerResults();
+  if (!via) return;
+  const current = computerSearch;
+  const status = document.getElementById('peer-helper-status');
+  const list = document.getElementById('peer-helper-results');
+  status.textContent = 'Checking connected computers…';
+  try {
+    // Explicit peer target. Never retry against this dashboard on failure.
+    const response = await daemonApi.request('api_peers', {}, { target: via });
+    if (current !== computerSearch || via !== helper.value) return;
+    if (!response.ok) throw new Error();
+    const choices = publicComputerAddresses(response.body).filter(entry =>
+      entry.id !== selfPeerId && !daemons.some(p => p.host_id === entry.id));
+    status.textContent = choices.length
+      ? 'Select an address, then ask that computer for access.'
+      : 'No new direct connections found. You can also paste a shared address below.';
+    for (const item of choices) {
+      const pick = document.createElement('button');
+      pick.className = 'acc-btn';
+      pick.type = 'button';
+      pick.textContent = item.label + ' · ' + item.origin;
+      pick.addEventListener('click', () => {
+        const input = document.getElementById('daemon-request-target-url');
+        if (input.disabled) return;
+        input.value = item.address;
+        renderComputerAddress();
+        document.getElementById('daemon-request-profile').focus();
+      });
+      list.appendChild(pick);
+    }
+  } catch {
+    if (current === computerSearch) status.textContent =
+      'Couldn’t list these connections. Use Copy address on the other computer and paste it below.';
+  }
+}
+
+// Refresh on click. Never use a remembered URL, a card-supplied hint or
+// an intermediary's bearer token for an owner sign-in.
+async function computerAddressAction(id, accounts) {
+  try {
+    const response = await daemonApi.request('api_peers');
+    const entry = response.ok && publicComputerAddresses(response.body).find(p => p.id === id);
+    if (!entry) {
+      showControlToast('error', 'A direct connection with a pinned certificate is needed. Open the computer’s trusted dashboard.');
+      return;
+    }
+    if (accounts) {
+      const ok = await showDashboardConfirm({
+        title: 'Open agent accounts on ' + entry.label + '?',
+        message: entry.origin + '\nCertificate SHA-256\n' + entry.pin,
+        warning: 'Verify the address and certificate before signing in. You need your own access to this computer.',
+        confirmLabel: 'Open dashboard', danger: false,
+      });
+      if (ok) openExternalUrlOrExplain(entry.origin + '/app#settings/accounts');
+    } else {
+      await navigator.clipboard.writeText(entry.address);
+      showControlToast('success', 'Address copied. Paste it into Get access on the other computer. Approval is still required.');
+    }
+  } catch {
+    showControlToast('error', accounts ? 'Couldn’t open this computer’s dashboard.' : 'Couldn’t copy the address. Check the connection and clipboard permission.');
+  }
+}
+
+let pendingPairing = null;
+let pairingInFlight = false;
+function setPairingBusy(busy) {
+  pairingInFlight = busy;
+  for (const id of ['peer-change-address', 'daemon-request-target-url', 'daemon-request-profile', 'daemon-request-label',
+    'daemon-request-id', 'daemon-request-btn', 'daemon-request-complete-btn']) {
+    document.getElementById(id).disabled = busy || Boolean(pendingPairing);
+  }
+  const stop = document.getElementById('peer-request-stop');
+  stop.hidden = !pendingPairing;
+  stop.disabled = busy;
+}
+
+function finishPairingCheck(message, kind) {
+  clearTimeout(pendingPairing?.timer);
+  pendingPairing = null;
+  setPairingBusy(false);
+  document.getElementById('daemon-request-code').textContent = '';
+  setDaemonPairingStatus('daemon-request-status', message, kind);
+}
+
+function schedulePairingCheck() {
+  const current = pendingPairing;
+  if (!current) return;
+  if (Date.now() >= current.until) {
+    finishPairingCheck('Checking ended. Use Request details to check again.', 'warn');
+    return;
+  }
+  current.timer = window.setTimeout(() => {
+    if (pendingPairing !== current) return;
+    if (document.hidden) schedulePairingCheck();
+    else completeDaemonAccessRequest();
+  }, 3500);
+}
+
+async function requestDaemonAccess() {
+  if (pairingInFlight || pendingPairing) return;
+  const target = document.getElementById('daemon-request-target-url').value.trim();
+  const profile = document.getElementById('daemon-request-profile').value;
+  const label = document.getElementById('daemon-request-label').value.trim();
+  const destination = parseComputerAddress(target);
+  if (!destination && !/^https?:\/\//.test(target)) {
+    finishPairingCheck('Paste a shared computer address or an HTTPS URL.', 'error');
+    return;
+  }
+  const body = { target_url: target, profile };
+  if (label) body.label = label;
+  setPairingBusy(true);
+  setDaemonPairingStatus('daemon-request-status', 'Sending request…');
+  try {
+    const response = await daemonApi.request('api_peer_pairing_request_access', body);
+    const result = response.body || {};
+    if (!response.ok || !result.request_id || !result.code) throw new Error(result.error || 'Request failed');
+    document.getElementById('daemon-request-id').value = result.request_id;
+    const prompt = document.getElementById('daemon-request-code');
+    prompt.textContent = 'Match this code on the other computer';
+    const digits = document.createElement('strong');
+    digits.textContent = result.code;
+    prompt.appendChild(digits);
+    prompt.scrollIntoView({ block: 'nearest' });
+    pendingPairing = {
+      id: result.request_id,
+      until: Date.now() + 10 * 60 * 1000,
+    };
+    setDaemonPairingStatus('daemon-request-status', 'Waiting for approval. Checking automatically…', 'ok');
+    schedulePairingCheck();
+  } catch (error) {
+    finishPairingCheck('Couldn’t request access. ' + error.message, 'error');
+  } finally {
+    setPairingBusy(false);
+  }
+}
+
+async function completeDaemonAccessRequest() {
+  if (pairingInFlight) return;
+  const requestId = pendingPairing?.id || document.getElementById('daemon-request-id').value.trim();
+  if (!requestId) return finishPairingCheck('Enter a request ID to check approval.', 'error');
+  setPairingBusy(true);
+  try {
+    // Polling may install the identity. No retry on an ambiguous outcome.
+    const resp = await daemonApi.request('api_peer_pairing_request_access_poll', { request_id: requestId });
+    const result = resp.body || {};
+    if (!resp.ok) throw new Error(result.error || 'Check the connection.');
+    if (result.status === 'approved' && result.card_url) {
+      finishPairingCheck('Access granted. The connection is saved on this computer.', 'ok');
+      document.getElementById('daemon-request-id').value = '';
+      await refreshPeersFromApi();
+      window.setTimeout(refreshPeersFromApi, 1200);
+    } else if (result.status === 'pending') {
+      setDaemonPairingStatus('daemon-request-status', 'Waiting for the other computer to approve.', 'ok');
+      schedulePairingCheck();
+    } else {
+      finishPairingCheck(result.status === 'denied' ? 'The other computer declined the request.' :
+        result.status === 'expired' ? 'The request expired. Send a new one.' : 'Couldn’t confirm approval.', 'error');
+    }
+  } catch (error) {
+    finishPairingCheck('Checking stopped. ' + error.message + ' Check again in Request details.', 'error');
+  } finally {
+    setPairingBusy(false);
+  }
+}
+
+function bindComputerPairing() {
+  const profiles = document.getElementById('daemon-request-profile');
+  profiles.innerHTML = renderPeerProfileOptions('read-only-display', 'peer');
+  const on = (id, event, fn) => document.getElementById(id)?.addEventListener(event, fn);
+  on('peer-copy-route', 'click', async () => {
+    const route = document.getElementById('peer-my-route');
+    if (!route.value) return;
+    try {
+      await navigator.clipboard.writeText(route.value);
+      showControlToast('success', 'Address copied. Paste it into Get access on the other computer.');
+    } catch {
+      showControlToast('error', 'Allow clipboard access or enter the displayed address manually.');
+    }
+  });
+  on('peer-helper-select', 'change', resetComputerResults);
+  on('peer-helper-find', 'click', findComputerAddresses);
+  on('peer-request-stop', 'click', () => finishPairingCheck('Checking stopped. The request remains open until the other computer decides or it expires.', 'warn'));
+  on('peer-change-address', 'click', () => {
+    const input = document.getElementById('daemon-request-target-url');
+    input.value = '';
+    document.querySelector('#peer-address-selection details').open = false;
+    renderComputerAddress();
+    refreshComputerHelpers();
+    input.focus();
+  });
+  on('daemon-request-target-url', 'input', () => {
+    renderComputerAddress();
+    if (document.getElementById('peer-address-entry').hidden) document.getElementById('daemon-request-profile').focus();
+  });
+  on('daemon-request-profile', 'change', renderComputerAddress);
+  renderComputerAddress();
+  refreshComputerHelpers();
+}
 /* ── static/app/44-shell-frames.js ── */
 // ── Standalone shell output handler ──
 // Called when the server sends {"t":"terminal_output", "data":"<base64>"}
@@ -112684,6 +113328,7 @@ function switchAccessSubtab(name) {
   });
   renderAccessAdminSummaries();
   if (activeAccessSubtab === 'daemons') renderDaemonsList();
+  if (activeAccessSubtab === 'peers') refreshComputerHelpers();
   if (activeAccessSubtab === 'overview' || activeAccessSubtab === 'people') {
     refreshAccessEnrollments({ silent: true }).catch(() => {});
   }
@@ -122577,12 +123222,12 @@ const PEER_PROFILE_OPTIONS = [
   {
     profile: 'read-only-display',
     label: 'Read-only display',
-    summary: 'Presence, stats, and display viewing. No input control. The default when no profile is stated.',
+    summary: 'View the display and status. Keyboard and pointer control stay off.',
   },
   {
     profile: 'peer-operator',
     label: 'Peer operator',
-    summary: 'Daemon-to-daemon display input, messages, tasks, and approvals. No settings or runtime control.',
+    summary: 'Control the display, send messages, run tasks and respond to approvals. Settings and other computers stay private.',
   },
   {
     profile: 'shared-session-spectator',
@@ -122627,7 +123272,7 @@ const PEER_PROFILE_OPTIONS = [
   {
     profile: 'peer-root',
     label: 'Peer root',
-    summary: 'All daemon-to-daemon peer operations, including settings, sessions, files, shell, and runtime control.',
+    summary: 'Includes shell, files, approvals, settings and the ability to use this computer’s connections to other computers. Account and access administration stay private.',
   },
 ];
 
@@ -122687,9 +123332,12 @@ function renderPeerProfileOptions(selected, requestClass) {
 }
 
 function setDaemonPairingMode(mode) {
-  const next = mode || 'request';
+  const next = mode === 'invite' ? 'invite' : 'request';
+  if (next === 'invite') loadPeerAccessRequests();
   document.querySelectorAll('[data-daemon-pairing-mode]').forEach(button => {
-    button.classList.toggle('active', button.getAttribute('data-daemon-pairing-mode') === next);
+    const selected = button.dataset.daemonPairingMode === next;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
   });
   document.querySelectorAll('[data-daemon-pairing-pane]').forEach(pane => {
     pane.classList.toggle('active', pane.getAttribute('data-daemon-pairing-pane') === next);
@@ -122793,95 +123441,6 @@ async function joinDaemonInvite() {
     }, 1200);
   } catch (e) {
     setDaemonPairingStatus('daemon-join-status', `Request failed: ${e.message}`, 'error');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-async function requestDaemonAccess() {
-  const targetInput = document.getElementById('daemon-request-target-url');
-  const labelInput = document.getElementById('daemon-request-label');
-  const profileInput = document.getElementById('daemon-request-profile');
-  const requestIdInput = document.getElementById('daemon-request-id');
-  const codeEl = document.getElementById('daemon-request-code');
-  const btn = document.getElementById('daemon-request-btn');
-  const targetUrl = targetInput ? targetInput.value.trim() : '';
-
-  if (!targetUrl) {
-    setDaemonPairingStatus('daemon-request-status', 'Target URL is required', 'error');
-    return;
-  }
-  if (!/^https?:\/\//.test(targetUrl)) {
-    setDaemonPairingStatus('daemon-request-status', 'URL must start with http:// or https://', 'error');
-    return;
-  }
-
-  const body = { target_url: targetUrl };
-  if (labelInput && labelInput.value.trim()) body.label = labelInput.value.trim();
-  if (profileInput && profileInput.value.trim()) body.profile = profileInput.value.trim();
-
-  if (btn) btn.disabled = true;
-  if (codeEl) codeEl.textContent = '';
-  setDaemonPairingStatus('daemon-request-status', 'Requesting...', '');
-  try {
-    const resp = await daemonApi.request('api_peer_pairing_request_access', body);
-    const result = resp.body || {};
-    if (!resp.ok) {
-      setDaemonPairingStatus('daemon-request-status', `Failed: ${result.error || resp.status}`, 'error');
-      return;
-    }
-    if (requestIdInput) requestIdInput.value = result.request_id || '';
-    if (codeEl) codeEl.textContent = result.code ? `Approval code ${result.code}` : '';
-    setDaemonPairingStatus('daemon-request-status', 'Waiting for target approval', 'ok');
-  } catch (e) {
-    setDaemonPairingStatus('daemon-request-status', `Request failed: ${e.message}`, 'error');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-async function completeDaemonAccessRequest() {
-  const requestIdInput = document.getElementById('daemon-request-id');
-  const labelInput = document.getElementById('daemon-request-label');
-  const btn = document.getElementById('daemon-request-complete-btn');
-  const requestId = requestIdInput ? requestIdInput.value.trim() : '';
-  if (!requestId) {
-    setDaemonPairingStatus('daemon-request-status', 'Request id is required', 'error');
-    return;
-  }
-
-  if (btn) btn.disabled = true;
-  setDaemonPairingStatus('daemon-request-status', 'Checking approval...', '');
-  const body = {
-    request_id: requestId,
-    ...(labelInput && labelInput.value.trim() ? { label: labelInput.value.trim() } : {}),
-  };
-  try {
-    const resp = await daemonApi.request('api_peer_pairing_request_access_poll', body);
-    const result = resp.body || {};
-    if (!resp.ok) {
-      setDaemonPairingStatus('daemon-request-status', `Failed: ${result.error || resp.status}`, 'error');
-      return;
-    }
-    const status = String(result.status || '').toLowerCase();
-    if (status === 'approved' && result.card_url) {
-      const action = result.updated_existing ? 'Updated outbound connection' : 'Saved outbound connection';
-      setDaemonPairingStatus('daemon-request-status', `${action}; connecting in background`, 'ok');
-      await refreshPeersFromApi();
-      window.setTimeout(() => {
-        refreshPeersFromApi().catch(() => {});
-      }, 1200);
-    } else if (status === 'pending') {
-      setDaemonPairingStatus('daemon-request-status', 'Still waiting for approval', '');
-    } else if (status === 'denied') {
-      setDaemonPairingStatus('daemon-request-status', 'Request denied on target daemon', 'error');
-    } else if (status === 'expired') {
-      setDaemonPairingStatus('daemon-request-status', 'Request expired', 'error');
-    } else {
-      setDaemonPairingStatus('daemon-request-status', `Status: ${status || 'unknown'}`, '');
-    }
-  } catch (e) {
-    setDaemonPairingStatus('daemon-request-status', `Request failed: ${e.message}`, 'error');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -123388,7 +123947,7 @@ async function initDaemons() {
       setDaemonPairingMode(button.getAttribute('data-daemon-pairing-mode') || 'request');
     });
   });
-  setDaemonPairingMode('request');
+  bindComputerPairing();
 
   const inviteCreateBtn = document.getElementById('daemon-invite-create-btn');
   if (inviteCreateBtn) inviteCreateBtn.addEventListener('click', createDaemonInvite);
@@ -145018,7 +145577,8 @@ document.addEventListener('ui2:target-changed', (e) => {
   }
 });
 
-document.getElementById('access-link-daemon-btn')?.addEventListener('click', () => routeTo('access', 'peers'));
+document.getElementById('access-link-daemon-btn')?.addEventListener('click', () => openComputerPairing('request'));
+document.getElementById('access-grant-computer')?.addEventListener('click', () => openComputerPairing('invite'));
 
 // Join-with-an-org-grant: present the pasted document to this daemon. The
 // HTTP row is public by design (the document is the authorization); the

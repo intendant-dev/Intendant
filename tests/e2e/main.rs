@@ -58,6 +58,10 @@ impl TestRig {
             .env("HOME", self.home.path())
             .env("USERPROFILE", self.home.path())
             .env("INTENDANT_HOME", self.home.path().join(".intendant"))
+            .env_remove("CODEX_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("KIMI_CODE_HOME")
+            .env_remove("PI_CODING_AGENT_DIR")
             .env_remove("OPENAI_API_KEY")
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("GEMINI_API_KEY")
@@ -475,4 +479,49 @@ while read -r line; do :; done
         .as_str()
         .unwrap()
         .contains("check this task"));
+}
+
+/// Only a deliberate owner import can create the login. No account or
+/// provider call is needed, and the CLI home belongs to this fixture.
+#[tokio::test]
+async fn owner_can_import_a_login_once_without_disclosing_it() {
+    let anonymous = reqwest::Client::new();
+    let daemon = spawn_daemon(&anonymous, &serde_json::json!({"profiles":[]})).await;
+    let owner = daemon.authed_client();
+    let origin = format!("http://127.0.0.1:{}", daemon.port);
+    let endpoint = format!("{origin}/api/agent-accounts/import");
+    let token = "synthetic-qa-login-only";
+    let body = serde_json::json!({"provider":"codex","login":{"tokens":{
+        "access_token":token, "refresh_token":"fake-refresh"
+    }}});
+    let file = daemon.rig.home.path().join(".codex/auth.json");
+    let refused = anonymous.post(&endpoint).json(&body).send().await.unwrap();
+    assert_eq!(refused.status(), 401);
+    assert!(!file.exists());
+
+    for expected in [200, 409] {
+        let response = owner
+            .post(&endpoint)
+            .header("origin", &origin)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        assert!(!text.contains(token));
+        assert_eq!(status, expected, "{text}");
+    }
+    assert!(std::fs::read_to_string(file).unwrap().contains(token));
+    assert!(!daemon.log_tail().contains(token));
+    let response = owner
+        .post(format!("{origin}/api/access/phone/offer"))
+        .header("origin", &origin)
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        !response.status().is_success(),
+        "owner HTTP session cannot pose as a helper certificate"
+    );
 }

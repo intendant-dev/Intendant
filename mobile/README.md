@@ -4,6 +4,16 @@ Open **Access** in Intendant on your computer. Under **Phone app**, turn on Conn
 
 Each phone gets a separate owner identity. Only pair devices you control. Revoke a lost device under **Access → People & Devices** on the computer. Forgetting a computer in the phone app deletes the local credential. It leaves the computer's grant intact.
 
+### Pair through another computer
+
+If you already control a Mac that connects directly to a second computer,
+open **Access → Pair phone → Pair through another computer** on the second
+computer. Choose the Mac and share the invitation. On your phone, tap
+**Computers → Find through a computer**, choose the Mac, then select the
+second computer. Confirm the six digits there. Any paired computer with a
+direct pinned connection can serve as the helper. The invitation works once
+and expires after two minutes. Each computer can revoke the phone separately.
+
 ## What runs where
 
 With one paired computer, the app opens its Home screen automatically. Tap the computer icon to switch or manage machines. The computer runs agents and checks permissions. The phone manages its own navigation, session state and connection to each computer.

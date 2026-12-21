@@ -514,6 +514,7 @@ fn control_features() -> &'static [&'static str] {
 /// server running). `true` for methods with no such dependency.
 fn control_method_runtime_ready(runtime: &ControlRuntime, method: &str) -> bool {
     match method {
+        "api_agent_account_import" => runtime.grant.has_owner_dashboard_authority(),
         "api_peers"
         | "api_peer_eligible"
         | "api_peer_add"

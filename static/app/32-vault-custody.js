@@ -2446,6 +2446,7 @@ function refreshAgentAccounts() {
 
 function renderAgentSigninSection() {
   const mount = document.getElementById('agent-signin-section');
+  renderAccountCopy();
   if (!mount) return;
   // Never clobber a code paste mid-typing.
   if (
@@ -4613,6 +4614,7 @@ function applyAgentCardIdentity(card) {
   // stay distinct and a renamed daemon keeps the same routing
   // stability.
   selfPeerId = card.id;
+  renderOwnComputerAddress(card);
   if (previousSelfPeerId && previousSelfPeerId !== selfPeerId) {
     const earlyUsage = hostStatsCache.get(previousSelfPeerId);
     if (earlyUsage && !hostStatsCache.has(selfPeerId)) {

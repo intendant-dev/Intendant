@@ -1,0 +1,144 @@
+// Exercise the shipped dashboard and its normal HTTP adapter with an
+// ephemeral browser and synthetic accounts. No daemon, credentials or WAN.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const root = path.join(__dirname, '..', 'static');
+const origin = 'http://127.0.0.1:18765';
+const pin = 'ab'.repeat(32);
+const address = 'intendant-address-v1:' + pin + '@https://qa.example:8765';
+const connected = { state: 'connected' };
+const mockPeer = {id:'intendant:mac', label:'Mac', connection_state:connected,
+  link: {transport_class:'direct', url:'wss://mac.example/ws'},
+  ws_url:'wss://mac.example/ws', grant:{profile:'peer-root',operations:['peer.inspect']}};
+
+async function run() {
+  const executablePath = process.env.CHROME_PATH ||
+    (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined);
+  const browser = await chromium.launch({executablePath, headless:true});
+  try {
+    const context = await browser.newContext({ viewport: {width:1280,height:870}, serviceWorkers:'block' });
+    const page = await context.newPage();
+    page.setDefaultTimeout(9000);
+    const errors = [], imports = [], requests = [], polls = [];
+    page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
+    const html = fs.readFileSync(path.join(root,'app.html'),'utf8');
+    const screenshot = async name => {
+      if (process.env.INTENDANT_QA_DIR) await page.screenshot({path:path.join(process.env.INTENDANT_QA_DIR,name+'.png')});
+    };
+    // Only the tunnel to the intermediary and the local IAM fixture
+    // are supplied by the test. Keep all form actions and JSON requests real.
+    const fixture = [
+      'window.fixtureOwner = () => {',
+      '  dashboardAccessOverview = {principals:[{local:true,kind:"root_session",grant_id:"grant:root:dashboard",role_id:"role:root"}]};',
+      '  renderAccountCopy();',
+      '};',
+      'peerDashboardControlConnectionForHost = async id => ({canUseRpc:()=>true, request:async method=>{',
+      '  if (id!=="intendant:mac" || method!=="api_peers") throw Error("Wrong destination");',
+      '  return '+JSON.stringify({introductions:[{peer_id:'qa',address}],peers:[{id:'qa',label:'Cloud QA',connection_state:connected}]})+';',
+      '}});',
+    ].join('\n');
+    await page.routeWebSocket('**/*', () => {});
+    await page.route('**/*', async route=>{
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      const name = url.pathname;
+      if (name === '/api/hosted-control/bootstrap') return route.fulfill({status:404,body:''});
+      if (name === '/app') return route.fulfill({contentType:'text/html',
+        body:html.replace(/(<\/script>)(?![\s\S]*<\/script>)/, () => '\n'+fixture+'\n</script>')});
+      if (/^\/wasm-(web|station)\/[a-z0-9_.]+$/.test(name)) {
+        return route.fulfill({path:path.join(root,name)});
+      }
+      const reply = json => route.fulfill({json});
+      if (name === '/.well-known/agent-card.json') return reply({
+        id:'intendant:laptop',label:'Laptop',
+        transports:[{type:'intendant-ws',url:'wss://laptop.example/ws'},
+          {type:'intendant-ws',url:'wss://relay.example/ws',relay:true}],
+        auth:{transport:{scheme:'pinned-mutual-tls',server_cert_fingerprints:[pin]}}
+      });
+      if (name === '/api/peers') return reply({peers:[mockPeer], introductions:[]});
+      if (name === '/api/peers/pairing/request-access') {
+        requests.push(request.postDataJSON());
+        return reply({request_id:'fixture-one',code:'112233'});
+      }
+      if (name === '/api/peers/pairing/request-access/poll') {
+        polls.push(request.postDataJSON());
+        return reply({status:'approved',card_url:'https://qa.example:8765'});
+      }
+      if (name === '/api/agent-accounts/import') {
+        imports.push(request.postDataJSON());
+        return reply({saved:true});
+      }
+      if (name === '/api/external-agents') return reply({agents:[]});
+      if (name === '/api/access/overview') return reply({principals:[{local:true,kind:'root_session',grant_id:'grant:root:dashboard',role_id:'role:root'}]});
+      if (name === '/api/sessions') return reply({sessions:[]});
+      return reply({});
+    });
+    await page.goto(origin + '/app#access/peers');
+    const byId = id => page.locator('#' + id);
+    await page.waitForSelector('html[data-intendant-module-alive="1"]', {state:'attached'});
+    await screenshot('pairing');
+    const direction = page.locator('[data-daemon-pairing-mode]');
+    assert.deepEqual(await direction.allTextContents(),['Get access','Grant access']);
+    await direction.last().click();
+    assert.equal(await byId('daemon-request-target-url').isVisible(),false);
+    assert.equal(await byId('daemon-invite-output').isVisible(),false);
+    await byId('peer-my-route').waitFor();
+    assert.equal(await byId('peer-my-route').inputValue(), 'intendant-address-v1:' + pin + '@https://laptop.example');
+    assert.equal(await byId('peer-my-route').locator('option').count(), 1);
+    await direction.first().click();
+    await byId('peer-helper-find').click();
+    await byId('peer-helper-results').getByRole('button',{name:/Cloud QA/}).click();
+    assert.equal(await byId('daemon-request-target-url').inputValue(),address);
+    assert.equal(requests.length,0);
+    await byId('daemon-request-btn').click();
+    await byId('daemon-request-code').getByText(/112233/).waitFor();
+    assert.equal(requests[0].target_url,address);
+    assert.equal(requests[0].profile,'read-only-display');
+    await screenshot('pending');
+    await byId('daemon-request-status').getByText(/Access granted/).waitFor();
+    assert.deepEqual(polls,[{request_id:'fixture-one'}]);
+    for (const width of [390,320]) {
+      await page.setViewportSize({width,height:780});
+      await screenshot('pairing-'+width);
+      const pane=byId('access-pane-peers');
+      assert.ok(await pane.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Pairing overflows at '+width);
+    }
+    await page.setViewportSize({width:1280,height:870});
+    await page.locator('[data-access-tab="daemons"]').click();
+    await screenshot('computers');
+    await byId('access-grant-computer').click();
+    assert.equal(await direction.last().getAttribute('aria-pressed'),'true');
+    await page.evaluate(()=>{location.hash='settings/accounts';});
+    await byId('settings-accounts-heading').waitFor();
+    await page.evaluate(()=>window.fixtureOwner());
+    await byId('account-copy').locator('summary').click();
+    const file = (name,obj) => ({name,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(obj))});
+    await byId('account-copy-files').setInputFiles(file('bad.json',{OPENAI_API_KEY:'fixture'}));
+    await byId('account-copy-result').getByText(/one supported OAuth login/).waitFor();
+    await byId('account-copy-files').setInputFiles(
+      file('auth.json',{tokens:{access_token:'example',refresh_token:'mock'},unrelated:'excluded'}));
+    await byId('account-copy-review').getByText(/Codex/).waitFor();
+    await byId('account-copy-files').setInputFiles(
+      file('.credentials.json',{claudeAiOauth:{accessToken:'example',refreshToken:'mock'},mcpOAuth:{fixture:'excluded'}}));
+    await byId('account-copy-review').getByText(/Claude/).waitFor();
+    await byId('account-copy-confirm').click();
+    await byId('dashboard-confirm-cancel').click();
+    assert.equal(imports.length,0);
+    await screenshot('accounts');
+    await byId('account-copy-confirm').click();
+    await byId('dashboard-confirm-accept').click();
+    await byId('account-copy-result').getByText(/Saved/).waitFor();
+    assert.deepEqual(imports.map(r=>r.provider),['codex','claude']);
+    assert.ok(!JSON.stringify(imports).includes('excluded'));
+    assert.deepEqual(errors,[]);
+    console.log('Pairing, introductions, automatic approval checks, responsive widths and account consent passed.');
+  } finally {
+    await browser.close();
+  }
+}
+run().catch(error=>{console.error(error);process.exitCode=1;});

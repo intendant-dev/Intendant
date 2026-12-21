@@ -341,6 +341,17 @@ pub(crate) async fn control_request_frame(
             crate::web_gateway::api_key_status_api_response(),
             "api key status",
         ),
+        "api_agent_account_import" => frame_api_response(
+            id,
+            crate::web_gateway::import_agent_account(
+                &runtime.grant.access_principal(),
+                runtime.grant.is_hosted_lease()
+                    || !runtime.grant.has_owner_dashboard_authority()
+                    || runtime.grant.custody_origin_class() == "hosted",
+                &params_body_text(params.as_ref()),
+            ),
+            "agent account import",
+        ),
         "api_claude_auth_start" => {
             api_claude_auth_start_response(id, params.as_ref(), &runtime).await
         }

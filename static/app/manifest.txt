@@ -63,6 +63,7 @@ ui2-activity.js
 # 32-vault-custody.js and run through 55-files-ide.js).
 32-daemon-api.js
 32-vault-custody.js
+32b-account-copy.js
 33-station-core.js
 34-station-panes.js
 35-station-diff-viewer.js
@@ -77,6 +78,7 @@ ui2-activity.js
 42b-access-model.js
 43-access-panes.js
 43b-phone-pair.js
+43c-computers.js
 44-shell-frames.js
 # 45-display-viewer-core.js must stay BEFORE 45-displays-webrtc.js and
 # 52-peer-display.js: both viewer classes' static initializers and policy

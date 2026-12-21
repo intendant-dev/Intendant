@@ -1111,7 +1111,7 @@ Unified administration for how dashboards and daemons reach each other:
   principal, the route you arrived on, your role and what it allows), a daemon
   card with fleet/people/peer counts, a fleet-at-a-glance strip, and a
   three-step explainer of the access model.
-- **Daemons** lists targets, not raw transports: each row shows a clean display
+- **Computers** groups local, connected and remembered computers. Each row shows a display
   name (never a bare IP or key when a better name exists), a route chip, your
   role badge there, capability chips, and Stats/Files/Shell/Display actions for
   local, mTLS, or peer-operable targets. Connect-only directory records never
@@ -1136,10 +1136,10 @@ Unified administration for how dashboards and daemons reach each other:
   and every user/client principal with its grants. Grants can be activated,
   drafted, or revoked inline; draft and revoked records stay visible for
   review.
-- **Peers** owns the daemon-to-daemon domain: inbound/outbound summaries, the
-  Link-daemons wizard (Request Peer Access, Join Invite, Grant Peer Invite,
-  Manual Add), inbound peer access requests, approved/revoked inbound peer
-  identities, and every peer-profile grant in both directions.
+- **Pairing** lets you **Get access** to another computer or **Grant access**
+  to this one. Review incoming requests and revoke permissions here. A
+  [peer introduction](./peer-federation.md#peer-assisted-pairing) can supply
+  the address and certificate pin. The destination still approves the request.
 - **Diagnostics** owns route health, including hosted Connect directory/link
   status, local/mTLS, trusted local WebRTC control, event delivery, byte streams, uploads, and
   self-tests. The oversight bar's access dot links here, and its prefix names
@@ -1449,6 +1449,19 @@ revoke that phone without affecting the others. A registered
 initial scan and later use on separate networks. Local pairing is available
 when the phone can reach the host directly. Pairing grants full owner access.
 
+If your phone already controls a computer with a direct, pinned connection
+to the destination, open **Pair phone → Pair through another computer** on
+the destination. Select a trusted helper by name and certificate fingerprint
+and choose **Share invitation**. On your phone open **Computers → Find through
+a computer**, choose the helper, then select the destination. Enter the six
+digits on the destination and choose **Allow full control**.
+
+Only the selected active peer certificate may collect the invitation, once,
+during the original two-minute window. The helper sees the same secret as a
+QR scanner. The phone checks the destination pin and connects independently.
+Only the destination's direct owner can confirm. If interrupted, generate a
+new invitation. Revoking the helper does not revoke a phone you have paired.
+
 ### Vault
 
 **Vault** holds sealed credentials, temporary leases and the custody trail.
@@ -1489,7 +1502,10 @@ explicit close.
 ### Settings
 
 **Agent accounts** (`#settings/accounts`) lets you sign in to Claude Code,
-Codex and Kimi Code on this computer. A signed-out session links directly
+Codex, Antigravity and Kimi Code on this computer. From **Access → Computers**,
+**Agent accounts** on a direct peer opens that computer's dashboard. Check
+the origin and certificate independently. You need your own owner access there
+to [copy an account](./credential-custody.md#copying-an-agent-login). A signed-out session links directly
 to its agent. Use **Models & API keys** for provider keys and default agent
 settings. **Computer use** has its own section for display and input options.
 Sign-in and API key changes each have their own controls.
@@ -2289,6 +2305,7 @@ response omits the header.
 | GET | `/api/integrations/github/installations` | CredentialsManage | own origin | none | The App's installations (App-JWT discovery; works while the install is pending) |
 | GET | `/api/integrations/github/repositories` | CredentialsManage | own origin | none | Repositories the installation can see (installation token; feeds the repo picker) |
 | GET | `/api/local-daemons/tokens` | CredentialsManage | own origin | none | Loopback admission tokens for same-home daemon instances (owner handoff) |
+| POST | `/api/agent-accounts/import` | CredentialsManage | own origin | ≤ 32 KiB | Import a selected OAuth login on this computer (owner only, no replacement) |
 | POST | `/api/claude-auth/start` | CredentialsManage | own origin | ≤ 4 KiB | Start the Claude sign-in ceremony (`claude auth login` on a daemon-private PTY) |
 | GET | `/api/claude-auth/status` | CredentialsManage | own origin | none | Claude sign-in ceremony state (validated sign-in URL; account info on success) |
 | POST | `/api/claude-auth/code` | CredentialsManage | own origin | ≤ 2 KiB | Submit the pasted authorization code to the Claude sign-in ceremony |
@@ -2335,6 +2352,8 @@ response omits the header.
 | GET | `/api/access/hosted-control` | AccessManage | own origin | none | Hosted-control policy, lease, signed-app anchor, certificate-guard, custom-domain certificate, and passkey state |
 | POST | `/api/access/hosted-control[/…]` | AccessManage | own origin | bounded | Decide requests, revoke leases, change policy, mark hosted-eligible sessions, act on certificate evidence, or manage custom-domain passkeys |
 | POST | `/api/access/phone` | AccessManage | own origin | bounded | Start, cancel or confirm a direct owner phone pairing |
+| POST | `/api/access/phone/introduction` | PeerUse | own origin | ≤ 1 KiB | Collect an invitation through a connected computer (owner only) |
+| POST | `/api/access/phone/offer` | PresenceRead | own origin | none | Collect a one-time phone invitation (selected peer certificate only) |
 | GET | `/api/access/connect/status` | AccessInspect | fleet allowlist | none | Connect rendezvous status (discovery-link state and provenance; no claim code) |
 | GET | `/api/access/connect/claim-code` | AccessManage | fleet allowlist | none | Reveal the current one-time twelve-word claim code (unlinked daemons only) |
 | POST | `/api/access/connect/config` | AccessManage | fleet allowlist | bounded | Enable/disable the Connect client (persists to intendant.toml, applies live) |
