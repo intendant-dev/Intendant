@@ -1286,7 +1286,7 @@ pub(crate) fn mcp_http_access_context(
                 return Ok(HttpAccessContext {
                     principal: crate::access::iam::AccessPrincipal::mcp_token_holder(transport),
                     iam_state: None,
-                    peer_filesystem: None,
+                    peer_record: None,
                 });
             };
             mcp_agent_session_context(cert_dir, &session_id, transport, false)
@@ -1331,7 +1331,7 @@ pub(crate) fn mcp_http_access_context(
                     return Ok(HttpAccessContext {
                         principal,
                         iam_state: Some(state),
-                        peer_filesystem: None,
+                        peer_record: None,
                     });
                 }
                 // A lapsed local_process grant binds and is denied by the
@@ -1342,7 +1342,7 @@ pub(crate) fn mcp_http_access_context(
                     return Ok(HttpAccessContext {
                         principal,
                         iam_state: Some(state),
-                        peer_filesystem: None,
+                        peer_record: None,
                     });
                 }
                 if crate::access::iam::agent_session_scoping_present(&state) {
@@ -1361,7 +1361,7 @@ pub(crate) fn mcp_http_access_context(
                     transport,
                 ),
                 iam_state: None,
-                peer_filesystem: None,
+                peer_record: None,
             })
         }
     }
@@ -1388,7 +1388,7 @@ pub(crate) fn mcp_agent_session_context(
             return Ok(HttpAccessContext {
                 principal,
                 iam_state: Some(state),
-                peer_filesystem: None,
+                peer_record: None,
             });
         }
         if let Some(principal) = crate::access::iam::principal_for_agent_session_any_status(
@@ -1397,7 +1397,7 @@ pub(crate) fn mcp_agent_session_context(
             return Ok(HttpAccessContext {
                 principal,
                 iam_state: Some(state),
-                peer_filesystem: None,
+                peer_record: None,
             });
         }
     }
@@ -1408,6 +1408,6 @@ pub(crate) fn mcp_agent_session_context(
             authenticated,
         ),
         iam_state: None,
-        peer_filesystem: None,
+        peer_record: None,
     })
 }

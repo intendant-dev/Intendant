@@ -181,7 +181,6 @@ mod tests {
             fingerprint: fingerprint.clone(),
             label: "qa".into(),
             profile: record.profile.clone(),
-            filesystem: record.filesystem.clone(),
             identity_record: Some(record),
             iam_cert_dir: Some(dir.into()),
             attributed: None,

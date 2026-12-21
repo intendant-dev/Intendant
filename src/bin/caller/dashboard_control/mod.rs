@@ -596,7 +596,6 @@ pub enum DashboardControlGrant {
         fingerprint: String,
         label: String,
         profile: String,
-        filesystem: crate::peer::access_policy::FilesystemAccessPolicy,
         /// Exact active peer-identity record that authenticated the opening,
         /// plus its daemon-owned directory for live revocation checks.
         identity_record: Option<crate::peer::access_policy::PeerIdentityRecord>,
@@ -917,11 +916,11 @@ impl DashboardControlGrant {
                 // grant into unrestricted filesystem access.
                 Err(_) => Some(crate::peer::access_policy::FilesystemAccessPolicy::default()),
             },
-            Self::Peer { filesystem, .. } => Some(if self.opening_authority_is_current() {
-                filesystem.clone()
-            } else {
-                crate::peer::access_policy::FilesystemAccessPolicy::default()
-            }),
+            Self::Peer {
+                identity_record: Some(record),
+                ..
+            } if self.opening_authority_is_current() => record.filesystem_scope().cloned(),
+            Self::Peer { .. } => Some(Default::default()),
         }
     }
 
@@ -993,6 +992,11 @@ impl DashboardControlGrant {
         };
         if is_root {
             crate::terminal::TerminalActor::Root
+        } else if matches!(self, Self::Peer { .. }) {
+            crate::terminal::TerminalActor::Peer {
+                id: principal.id,
+                scope: self.filesystem(),
+            }
         } else {
             crate::terminal::TerminalActor::Principal(principal.id)
         }

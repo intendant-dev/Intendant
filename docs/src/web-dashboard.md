@@ -1079,7 +1079,7 @@ API family as everything else and are therefore IAM-scoped end to end:
   requests, `api_fs_read` byte streams, `api_fs_write` upload frames, and
   `api_fs_rename`/`api_fs_delete` requests.
   Enforcement happens on the receiving daemon against its own peer profile
-  (`file-operator` vs `file-reader`) and per-peer filesystem roots; the
+  (`file-operator` vs `file-reader`) and any folder limits on the peer grant; the
   browser only picks where a request is sent, never whether it is allowed.
 - Saves are conflict-checked: full reads return the content's sha256
   (`X-Content-Sha256` header on HTTP, `sha256` in the byte-stream result),
@@ -1139,8 +1139,9 @@ Unified administration for how dashboards and daemons reach each other:
 - **Pairing** lets you **Get access** to another computer or **Grant access**
   to this one. New [personal pairings](./peer-federation.md#personal-pairings)
   select **Full control** in one direction. Choose a narrower profile for guests.
-  Review the shared folder on the destination before approving. You can leave
-  it empty to keep the file APIs off. Review and revoke grants here. A
+  Full control runs terminals and opens files with the daemon OS account’s
+  permissions, including access to credentials stored on disk. Only restricted
+  file and terminal profiles ask for shared folders. Review and revoke grants here. A
   [peer introduction](./peer-federation.md#peer-assisted-pairing) can supply
   the address and certificate pin. The destination still approves the request.
 - **Diagnostics** owns route health, including hosted Connect directory/link

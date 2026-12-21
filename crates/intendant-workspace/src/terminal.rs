@@ -119,13 +119,19 @@ pub enum TerminalEvent {
 pub enum TerminalActor {
     Root,
     Principal(String),
+    /// Dashboard peers can reconnect with a narrower grant. Their
+    /// principal stays the same, but an existing shell's sandbox does not.
+    Peer {
+        id: String,
+        scope: Option<crate::access::access_policy::FilesystemAccessPolicy>,
+    },
 }
 
 impl TerminalActor {
     fn owner_tag(&self) -> Option<String> {
         match self {
             Self::Root => None,
-            Self::Principal(id) => Some(id.clone()),
+            Self::Principal(id) | Self::Peer { id, .. } => Some(id.clone()),
         }
     }
 }
@@ -1572,6 +1578,13 @@ impl PtySession {
             TerminalActor::Principal(id) => {
                 self.shared() || self.owner.as_deref() == Some(id.as_str())
             }
+            TerminalActor::Peer { id, scope } => {
+                if self.owner.as_ref() == Some(id) {
+                    self.spawn_scope() == scope.as_ref()
+                } else {
+                    self.shared()
+                }
+            }
         }
     }
 
@@ -1582,6 +1595,9 @@ impl PtySession {
         match actor {
             TerminalActor::Root => true,
             TerminalActor::Principal(id) => self.owner.as_deref() == Some(id.as_str()),
+            TerminalActor::Peer { id, scope } => {
+                self.owner.as_ref() == Some(id) && self.spawn_scope() == scope.as_ref()
+            }
         }
     }
 }

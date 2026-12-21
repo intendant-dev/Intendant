@@ -531,22 +531,17 @@ async fn owner_can_import_a_login_once_without_disclosing_it() {
     );
 }
 
-/// Exercise the actual /ws upgrade, bootstrap, task receipt, filtered
-/// broadcasts and live revocation using private fixture certs on loopback.
-#[tokio::test]
-async fn peer_operator_can_delegate_without_the_dashboard_observer_permissions() {
-    use futures_util::{SinkExt, StreamExt};
+async fn paired_daemon(
+    profile: &str,
+) -> (
+    DaemonRig,
+    PathBuf,
+    String,
+    intendant_peer::peer::transport::tls_client::ClientIdentityPaths,
+    [u8; 32],
+) {
     use intendant_access::access::{access_policy as policy, certs, state};
-    use intendant_peer::peer::transport::{
-        intendant::{PEER_CLIENT_HEADER, PEER_CLIENT_HEADER_VALUE},
-        pinning, tls_client,
-    };
-    use tokio_tungstenite::{
-        connect_async_tls_with_config,
-        tungstenite::{client::IntoClientRequest, Message},
-        Connector,
-    };
-
+    use intendant_peer::peer::transport::{pinning, tls_client};
     let rig = TestRig::new();
     let dir = rig.home.path().join(".intendant/access-certs");
     std::fs::create_dir_all(&dir).unwrap();
@@ -557,8 +552,7 @@ async fn peer_operator_can_delegate_without_the_dashboard_observer_permissions()
     state::write_host_label(&dir, "cloud-qa").unwrap();
     let client = certs::issue_client_identity(&dir, "mac").unwrap();
     let fingerprint = policy::fingerprint_pem(&client.cert_pem).unwrap();
-    policy::write_approved_identity(&dir, &fingerprint, "mac", "peer-operator", None, None)
-        .unwrap();
+    policy::write_approved_identity(&dir, &fingerprint, "mac", profile, None, None).unwrap();
     let identity = tls_client::ClientIdentityPaths {
         cert_path: dir.join("mac.crt"),
         key_path: dir.join("mac.key"),
@@ -571,6 +565,26 @@ async fn peer_operator_can_delegate_without_the_dashboard_observer_permissions()
     ]}]}),"--mtls").await;
     let pin =
         pinning::parse_fingerprint(&certs::read_server_cert_fingerprint(&dir).unwrap()).unwrap();
+    (daemon, dir, fingerprint, identity, pin)
+}
+
+/// Exercise the actual /ws upgrade, bootstrap, task receipt, filtered
+/// broadcasts and live revocation using private fixture certs on loopback.
+#[tokio::test]
+async fn peer_operator_can_delegate_without_the_dashboard_observer_permissions() {
+    use futures_util::{SinkExt, StreamExt};
+    use intendant_access::access::access_policy as policy;
+    use intendant_peer::peer::transport::{
+        intendant::{PEER_CLIENT_HEADER, PEER_CLIENT_HEADER_VALUE},
+        tls_client,
+    };
+    use tokio_tungstenite::{
+        connect_async_tls_with_config,
+        tungstenite::{client::IntoClientRequest, Message},
+        Connector,
+    };
+
+    let (daemon, dir, fingerprint, identity, pin) = paired_daemon("peer-operator").await;
     let config = tls_client::rustls_client_config(&[pin], Some(&identity), false)
         .unwrap()
         .unwrap();
@@ -630,4 +644,90 @@ async fn peer_operator_can_delegate_without_the_dashboard_observer_permissions()
     })
     .await
     .expect("revocation must close the existing socket");
+}
+
+/// Reproduces the Linux Cloud QA failure with a real, independently
+/// authenticated peer. A spawn ack alone is insufficient: prove the PTY
+/// executes a command, and that the file API sees the same OS-account home.
+#[tokio::test]
+async fn full_control_peer_terminal_runs_without_folders_and_stops_on_downgrade() {
+    use intendant_access::access::access_policy as policy;
+    use intendant_peer::peer::transport::{
+        intendant::{PEER_CLIENT_HEADER, PEER_CLIENT_HEADER_VALUE},
+        tls_client,
+    };
+    use serde_json::{json, Value};
+    let (daemon, dir, fingerprint, identity, pin) = paired_daemon("peer-root").await;
+    let client =
+        tls_client::reqwest_client(Duration::from_secs(20), &[pin], Some(&identity)).unwrap();
+    let origin = format!("https://127.0.0.1:{}", daemon.port);
+    let rpc = |name: &str, args: Value| {
+        let req=client.post(format!("{origin}/mcp")).header(PEER_CLIENT_HEADER,PEER_CLIENT_HEADER_VALUE)
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}}));
+        async move {
+            let reply: Value = req.send().await.unwrap().json().await.unwrap();
+            let text = reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or_else(|| panic!("missing tool result: {reply}"));
+            serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!({"error":text}))
+        }
+    };
+    let open = rpc("terminal_open", json!({"shared":false})).await;
+    assert_eq!(open["created"], true, "{open}");
+    let id = open["terminal_id"].as_str().unwrap();
+    let marker = daemon.rig.home.path().join("peer-terminal-proof.txt");
+    #[cfg(unix)]
+    let command = r#"printf '%s\n' "peer-$((6*7))" > "$HOME/peer-terminal-proof.txt""#;
+    #[cfg(windows)]
+    let command =
+        r#"[IO.File]::WriteAllText("$env:USERPROFILE\peer-terminal-proof.txt", "peer-$(6*7)")"#;
+    let written = rpc(
+        "terminal_write",
+        json!({"terminal_id":id,"input":command,"enter":true}),
+    )
+    .await;
+    assert_eq!(written["ok"], true, "{written}");
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !std::fs::read_to_string(&marker).is_ok_and(|v| v.trim() == "peer-42") {
+            let state = rpc("terminal_read", json!({"terminal_id":id})).await;
+            assert_eq!(state["alive"], true, "{state}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the terminal never wrote to the account home");
+    let read = || {
+        client
+            .get(format!("{origin}/api/fs/read"))
+            .query(&[("path", &marker)])
+            .header(PEER_CLIENT_HEADER, PEER_CLIENT_HEADER_VALUE)
+            .send()
+    };
+    let file = read().await.unwrap();
+    assert_eq!(file.status(), 200);
+    assert_eq!(file.text().await.unwrap().trim(), "peer-42");
+    policy::set_identity_profile(&dir, &fingerprint, "terminal-operator").unwrap();
+    let stale = rpc(
+        "terminal_write",
+        json!({"terminal_id":id,"input":"echo stale"}),
+    )
+    .await;
+    assert!(
+        stale["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("scope changed")),
+        "{stale}"
+    );
+    assert_eq!(
+        rpc("terminal_close", json!({"terminal_id":id})).await["closed"],
+        true
+    );
+    policy::set_identity_profile_and_folders(
+        &dir,
+        &fingerprint,
+        "file-reader",
+        Some(&[daemon.rig.project.path().into()]),
+    )
+    .unwrap();
+    assert_eq!(read().await.unwrap().status(), 403);
 }

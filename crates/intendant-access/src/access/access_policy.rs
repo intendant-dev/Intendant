@@ -227,7 +227,45 @@ pub struct PeerIdentityRecord {
     pub issued_via: Option<String>,
 }
 
+// Version 1 predates whole-account access. A software update alone must
+// never convert a previously folder-limited shell into an unrestricted one.
+// A fresh grant or an explicit local profile selection records the new meaning.
+const FULL_CONTROL_VERSION: u8 = 2;
+
 impl PeerIdentityRecord {
+    fn local_full_profile(&self) -> bool {
+        self.class.is_peer()
+            && self.source.is_none()
+            && self.org_grant_id.is_none()
+            && self.issued_via.is_none()
+            && profile_class(&self.profile) == ProfileClass::AdminPeer
+    }
+
+    fn apply_local_profile(&mut self) {
+        if self.local_full_profile() {
+            self.version = FULL_CONTROL_VERSION;
+            self.filesystem = FilesystemAccessPolicy::default();
+        } else {
+            self.version = 1;
+        }
+    }
+
+    /// Resolve the file and shell boundary after operation authorization.
+    /// None means the daemon OS account. An empty policy still means
+    /// confined with no shared directories. Only a current local grant can
+    /// select whole-account access, never a client-supplied profile string.
+    pub fn filesystem_scope(&self) -> Option<&FilesystemAccessPolicy> {
+        if self.version == FULL_CONTROL_VERSION
+            && self.local_full_profile()
+            && self.filesystem.is_empty()
+            && self.is_active(unix_timestamp())
+        {
+            None
+        } else {
+            Some(&self.filesystem)
+        }
+    }
+
     /// Approved and unexpired — the only state that authenticates.
     pub fn is_active(&self, now_unix: i64) -> bool {
         matches!(self.status, PeerIdentityStatus::Approved)
@@ -1251,8 +1289,8 @@ pub fn write_approved_identity_expiring(
     )
 }
 
-/// Only the granting owner selects folders. Never copy these from
-/// a calling daemon's request or infer a whole disk from a profile.
+/// Only the granting owner selects folders for restricted peers.
+/// The public pairing request never supplies paths.
 fn owner_folders(
     cert_dir: &Path,
     profile: &str,
@@ -1262,13 +1300,21 @@ fn owner_folders(
     if paths.is_empty() {
         return Ok(scope);
     }
-    if paths.len() > 32 || !profile_allows_operation(profile, PeerOperation::FilesystemRead) {
+    if profile_class(profile) == ProfileClass::AdminPeer {
+        return Err(CallerError::Config(
+            "Full control already includes the entire OS account. Choose a restricted profile to share folders.".into(),
+        ));
+    }
+    let terminal = profile_class(profile) == ProfileClass::TerminalOperator;
+    if paths.len() > 32
+        || !(terminal || profile_allows_operation(profile, PeerOperation::FilesystemRead))
+    {
         return Err(CallerError::Config(
             "Choose a file-capable profile and at most 32 shared folders.".into(),
         ));
     }
     let certs = cert_dir.canonicalize()?;
-    let roots = if profile_allows_operation(profile, PeerOperation::FilesystemWrite) {
+    let roots = if terminal || profile_allows_operation(profile, PeerOperation::FilesystemWrite) {
         &mut scope.write_roots
     } else {
         &mut scope.read_roots
@@ -1354,7 +1400,7 @@ fn write_approved_identity_record(
     with_identity_store_lock(cert_dir, || {
         let fingerprint = normalize_fingerprint(fingerprint)?;
         let profile = normalize_profile(profile)?;
-        let record = PeerIdentityRecord {
+        let mut record = PeerIdentityRecord {
             version: 1,
             fingerprint,
             label: label.trim().to_string(),
@@ -1371,6 +1417,7 @@ fn write_approved_identity_record(
             org_grant_id: None,
             issued_via: None,
         };
+        record.apply_local_profile();
         write_identity_record(cert_dir, &record)?;
         Ok(record)
     })
@@ -1550,6 +1597,13 @@ pub fn set_identity_profile_and_folders(
             record.filesystem = owner_folders(cert_dir, &profile, folders)?;
         }
         let previous_profile = std::mem::replace(&mut record.profile, profile);
+        if folders.is_some() && record.local_full_profile() {
+            return Err(CallerError::Config(
+                "Full control has no folder list. Choose a restricted profile to limit access."
+                    .into(),
+            ));
+        }
+        record.apply_local_profile();
         write_identity_record(cert_dir, &record)?;
         Ok(ProfileChange {
             record,
@@ -2531,7 +2585,7 @@ mod tests {
             PathBuf::from("relative"),
             root.path().join("absent"),
         ] {
-            assert!(set(PERSONAL_PROFILE, &[denied]).is_err());
+            assert!(set("file-operator", &[denied]).is_err());
         }
         assert_eq!(
             lookup_identity(&certs, &peer).unwrap().unwrap().profile,
@@ -2539,7 +2593,7 @@ mod tests {
         );
         assert!(set("peer-operator", std::slice::from_ref(&project)).is_err());
         let access = set(
-            PERSONAL_PROFILE,
+            "file-operator",
             &[project.clone(), source.clone(), project.clone()],
         )
         .unwrap()
@@ -2556,7 +2610,7 @@ mod tests {
         }
         assert!(filesystem_access_allowed(&access, FilesystemAccessKind::Read, &certs).is_err());
         assert_eq!(
-            set_identity_profile(&certs, &peer, PERSONAL_PROFILE)
+            set_identity_profile(&certs, &peer, "file-operator")
                 .unwrap()
                 .record
                 .filesystem,
@@ -2568,13 +2622,71 @@ mod tests {
             .filesystem;
         assert!(filesystem_access_allowed(&read, FilesystemAccessKind::Read, &project).is_ok());
         assert!(filesystem_access_allowed(&read, FilesystemAccessKind::Write, &project).is_err());
-        assert!(set(PERSONAL_PROFILE, &[])
+        assert!(set("file-operator", &[])
             .unwrap()
             .record
             .filesystem
             .is_empty());
         revoke_identity(&certs, &peer).unwrap();
-        assert!(set(PERSONAL_PROFILE, &[project]).is_err());
+        assert!(set("file-operator", &[project]).is_err());
+    }
+
+    #[test]
+    fn only_new_or_reconfirmed_personal_grants_use_the_os_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let certs = dir.path();
+        let peer = "bc".repeat(32);
+        let full = write_approved_identity(certs, &peer, "personal", PERSONAL_PROFILE, None, None)
+            .unwrap();
+        assert!(full.filesystem_scope().is_none());
+        assert!(set_identity_profile_and_folders(
+            certs,
+            &peer,
+            PERSONAL_PROFILE,
+            Some(&[certs.to_owned()])
+        )
+        .is_err());
+        // A pre-upgrade approval must not silently confer new privileges.
+        let mut legacy = full.clone();
+        legacy.version = 1;
+        assert!(legacy.filesystem_scope().is_some());
+        legacy.filesystem.write_roots.push(certs.join("old"));
+        write_identity_record(certs, &legacy).unwrap();
+        let upgraded = set_identity_profile(certs, &peer, PERSONAL_PROFILE)
+            .unwrap()
+            .record;
+        assert!(upgraded.filesystem_scope().is_none());
+        assert!(upgraded.filesystem.is_empty());
+        let restricted = set_identity_profile(certs, &peer, "terminal-operator")
+            .unwrap()
+            .record;
+        assert!(restricted.filesystem_scope().unwrap().is_empty());
+        let folder = tempfile::tempdir().unwrap();
+        let restricted = set_identity_profile_and_folders(
+            certs,
+            &peer,
+            "terminal-operator",
+            Some(&[folder.path().to_owned()]),
+        )
+        .unwrap()
+        .record;
+        assert_eq!(restricted.filesystem_scope().unwrap().write_roots.len(), 1);
+        assert!(!profile_allows_operation(
+            &restricted.profile,
+            PeerOperation::FilesystemRead
+        ));
+        let mut agent = full.clone();
+        agent.class = IdentityClass::Agent;
+        assert!(agent.filesystem_scope().is_some());
+        let mut org = full.clone();
+        org.source = Some("org:example".into());
+        assert!(org.filesystem_scope().is_some());
+        let mut expired = full.clone();
+        expired.expires_at_unix = Some(0);
+        assert!(expired.filesystem_scope().is_some());
+        let mut revoked = full;
+        revoked.status = PeerIdentityStatus::Revoked;
+        assert!(revoked.filesystem_scope().is_some());
     }
 
     #[test]

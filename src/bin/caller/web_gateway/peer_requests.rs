@@ -134,6 +134,7 @@ pub(crate) fn identity_summary_json(
         "class": record.class,
         "status": record.status,
         "active": record.is_active(now_unix),
+        "full_control": record.filesystem_scope().is_none(),
         "shared_folder_count": record.filesystem.read_roots.len() + record.filesystem.write_roots.len(),
         "card_url": record.card_url,
         "request_id": record.request_id,

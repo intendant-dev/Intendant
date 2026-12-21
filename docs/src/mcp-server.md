@@ -500,13 +500,12 @@ authorities here). Output is polled with a monotonic cursor over the
 marker — and the exit status is retained so a poller that missed the
 death still learns it. Visibility is the registry's own model: root
 surfaces see every session, scoped principals see their own and shared
-ones. A shell spawned for a scoped principal is OS-sandboxed to the
-grant's filesystem scope and — independently, even when the grant
-carries no scope — never inherits the daemon's process environment (the
-daemon env holds provider API keys; the child env is cleared and
-rebuilt secret-free, and the shell starts profile-less so rc files
-can't repopulate it — a shell with no known profile-suppression mode is
-substituted by profile-less bash). The sandbox is fixed at spawn, so a caller-owned
+ones. A restricted peer’s shell is OS-sandboxed to the grant’s folders.
+A locally approved [full-control peer](./peer-federation.md#personal-pairings)
+gets the daemon OS account’s filesystem permissions without a folder sandbox.
+Both use a cleared environment and profile-less startup. Full-control shells
+can still read files accessible to the OS account, including saved credentials.
+The sandbox is fixed at spawn, so a caller-owned
 session whose grant scope has since changed is refused as stale by
 open-attach, reads, writes, and resizes — close it and reopen to get a
 shell under the current scope. None of these ride the scoped profiles; they appear on

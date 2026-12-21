@@ -1038,54 +1038,73 @@ and the computer's identity before selecting **Allow full control**. A private
 invitation already contains a working client key, so the dashboard asks for
 confirmation before creating a full-control invitation.
 
-Full control lets that computer run tasks, approve actions, operate the shell,
-use shared folders, change settings and use other peer connections available
-on the destination. Access administration, provider credentials and private
-user displays retain their separate owner checks. A shell is powerful in its
-own right. Grant full control only to a computer you trust with the destination.
+**Full control** lets the paired computer run commands and use files with
+the permissions of the destination daemon’s OS account. It also includes
+tasks, approvals, settings and use of the destination’s other peer connections.
+This is powerful access. A shell can read or change anything that account
+can, including stored credentials and configuration. Only grant it to a
+computer you trust with the entire account.
 
-For example, to control a cloud computer from a Mac, run this on the Mac.
+Full control needs no shared folder or per-terminal sandbox. It works on
+Linux kernels without Landlock. It does not elevate the daemon’s OS account
+or remove an enclosing cloud sandbox. The terminal still uses a clean
+environment and starts without shell profiles. The peer keeps its own
+identity and terminal ownership. Owner-only administration, credential
+management and private display controls retain their application checks.
+The native agent runtime keeps its separate sandbox.
+
+To control a cloud computer from a Mac, run this on the Mac.
 
 ```bash
 intendant peer request https://cloud.example:8765 --personal
 ```
 
-Approve the matching request on the cloud computer. You can narrow the profile
-at approval. The following example shares one existing project for reading
-and writing.
+Compare the code and identity, then approve the matching request on the
+cloud computer. You can choose a narrower profile here.
 
 ```bash
-intendant peer approve ABCD-1234 --folder /workspace/project
+intendant peer approve ABCD-1234
 ```
 
 Complete the request on the Mac. The cloud computer receives no access to it.
 A CLI `request` or `invite` without `--personal` keeps the generic read-only
-fallback. An explicit `--profile` takes precedence. Older grants, agent
-enrollments and unrecognized callers do not acquire personal permissions.
+fallback. An explicit `--profile` takes precedence.
 
-#### Shared folders
-
-The file APIs require both a file-capable profile and an explicit folder.
-The destination dashboard offers its project folder for full control when one
-is available. Check or change the path before granting. Clear the field to
-keep file access off. A projectless daemon needs a folder supplied by the
-owner. An incoming access request cannot choose a path on your computer.
-
-On the destination, use `intendant peer identities` to review the current
-paths. Pass `--folder` to `invite`, `approve` or `set-profile`. Repeating the
-flag specifies the complete replacement list. The following commands change
-the shares of an existing personal pairing and then clear them.
+**Upgrading an existing pairing.** Earlier `peer-root` grants retain their
+folder restrictions until the destination owner confirms full control again.
+On the destination, match the fingerprint in `intendant peer identities` and
+run the following command for that peer only.
 
 ```bash
-intendant peer set-profile <fingerprint> --profile peer-root --folder /workspace/app --folder /workspace/tests
-intendant peer set-profile <fingerprint> --profile peer-root --clear-folders
+intendant peer set-profile <fingerprint> --profile peer-root
 ```
 
-Without either flag a profile change preserves the previous paths. Folders
-must be absolute, existing directories. The daemon resolves each path and
-rejects filesystem roots and folders that contain or lie within the access
-certificate store. The file-reader profile gets read-only roots. File
-operators and full-control peers get writable roots that also permit reads.
+This clears the old folder list. The peer reconnects under the new grant.
+Open a fresh terminal after a change. An existing terminal cannot change
+its sandbox while running. Organization grants and enrolled agent clients
+do not acquire whole-account access through this profile.
+
+#### Shared folders for restricted peers
+
+A restricted file or terminal profile uses the folders the destination
+owner selects. A file reader can read the selected folders. A file operator
+can also write to them. A terminal operator can use them inside a sandboxed
+shell. If the OS cannot enforce that sandbox, the shell refuses to run.
+An empty folder list never grants unrestricted access.
+
+Use `--folder` on the destination with `invite`, `approve` or `set-profile`.
+Repeating the flag specifies the complete replacement list. The following
+commands change the folders for a file operator and then clear them.
+
+```bash
+intendant peer set-profile <fingerprint> --profile file-operator --folder /workspace/app --folder /workspace/tests
+intendant peer set-profile <fingerprint> --profile file-operator --clear-folders
+```
+
+Paths must be absolute, existing directories. The daemon resolves each path
+and rejects filesystem roots and folders that contain or lie within the
+access certificate store. A request cannot choose a path on the destination.
+Combining full control with a folder restriction is rejected.
 
 #### Peer-assisted pairing
 

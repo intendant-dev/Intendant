@@ -17,8 +17,7 @@ pub(crate) struct PeerConnectionIdentity {
     /// admission scope — so an agent credential can never ride a
     /// peer-shaped code path by omission, and vice versa.
     pub(crate) class: crate::peer::access_policy::IdentityClass,
-    pub(crate) filesystem: crate::peer::access_policy::FilesystemAccessPolicy,
-    pub(crate) record: Option<crate::peer::access_policy::PeerIdentityRecord>,
+    pub(crate) record: crate::peer::access_policy::PeerIdentityRecord,
 }
 
 /// Build the canonical dashboard target list.
@@ -2921,7 +2920,7 @@ pub(crate) fn authority_free_http_access_context(is_tls: bool) -> HttpAccessCont
             "http"
         }),
         iam_state: None,
-        peer_filesystem: None,
+        peer_record: None,
     }
 }
 
@@ -2958,12 +2957,7 @@ pub(crate) fn http_access_context(
         return Ok(HttpAccessContext {
             principal: peer_identity_access_principal(identity, "peer-http"),
             iam_state: None,
-            // The peer's filesystem policy must travel with the
-            // authority: peer principals have no local grant, and
-            // dropping it here would read the peer as an unrestricted
-            // owner surface at every fs-scoped consumer (scoped shell
-            // spawns above all).
-            peer_filesystem: Some(identity.filesystem.clone()),
+            peer_record: Some(identity.record.clone()),
         });
     }
     let transport = if is_tls { "https" } else { "http" };
@@ -2973,7 +2967,7 @@ pub(crate) fn http_access_context(
         return Ok(HttpAccessContext {
             principal,
             iam_state: Some(state),
-            peer_filesystem: None,
+            peer_record: None,
         });
     }
     if tls_client_cert_present {
@@ -2981,7 +2975,7 @@ pub(crate) fn http_access_context(
         return Ok(HttpAccessContext {
             principal: browser_mtls_principal_for_state(&state, None, transport),
             iam_state: Some(state),
-            peer_filesystem: None,
+            peer_record: None,
         });
     }
     // The certless fallback is the trusted-local owner lane. Its
@@ -2998,7 +2992,7 @@ pub(crate) fn http_access_context(
             transport,
         ),
         iam_state: None,
-        peer_filesystem: None,
+        peer_record: None,
     })
 }
 
@@ -3047,8 +3041,7 @@ pub(crate) fn dashboard_control_grant_for_client(
             fingerprint: identity.fingerprint.clone(),
             label: identity.label.clone(),
             profile: identity.profile.clone(),
-            filesystem: identity.filesystem.clone(),
-            identity_record: identity.record.clone(),
+            identity_record: Some(identity.record.clone()),
             iam_cert_dir: Some(cert_dir.to_path_buf()),
             // The mTLS entrance carries no signed-offer fields today;
             // attribution rides the relayed-signaling path.
@@ -3170,7 +3163,10 @@ pub(crate) fn authorize_http_filesystem_access(
         Err(e) => return denied(e),
     };
 
-    match crate::peer::access_policy::filesystem_access_allowed(&identity.filesystem, kind, &path) {
+    let allowed = identity.record.filesystem_scope().map_or(Ok(()), |policy| {
+        crate::peer::access_policy::filesystem_access_allowed(policy, kind, &path)
+    });
+    match allowed {
         Ok(()) => {
             audit_peer_filesystem_access(bus, identity, op, raw_path, true, "allowed");
             Ok(())
@@ -3286,8 +3282,7 @@ pub(crate) fn resolve_peer_connection_identity_from_cert_dir(
                 label: record.label.clone(),
                 profile: record.profile.clone(),
                 class: record.class,
-                filesystem: record.filesystem.clone(),
-                record: Some(record),
+                record,
             }))
         }
         Some(record) => Err((

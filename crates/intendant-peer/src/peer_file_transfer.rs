@@ -7,8 +7,7 @@
 use crate::error::CallerError;
 use crate::event::AppEvent;
 use crate::peer::access_policy::{
-    filesystem_access_canonical_subject, FilesystemAccessKind, FilesystemAccessPolicy,
-    PeerOperation,
+    filesystem_access_canonical_subject, FilesystemAccessKind, PeerOperation,
 };
 use bytes::BytesMut;
 use rtc::peer_connection::configuration::setting_engine::SettingEngine;
@@ -77,7 +76,6 @@ pub struct PeerFileTransferAuthorization {
     pub fingerprint: String,
     pub label: String,
     pub profile: String,
-    pub filesystem: FilesystemAccessPolicy,
     /// Exact peer identity that authenticated the opening and its
     /// daemon-owned store. Production sessions must carry both; `(None,
     /// None)` is reserved for hermetic unit fixtures.
@@ -1394,11 +1392,19 @@ fn authorize_path(
     )
     .ensure_allowed()?;
     let path = crate::transfer_store::expand_dashboard_fs_path(raw_path)?;
-    filesystem_access_canonical_subject(
-        &authorization.authorization.filesystem,
-        FilesystemAccessKind::Read,
-        &path,
-    )
+    let record = authorization
+        .authorization
+        .identity_record
+        .as_ref()
+        .ok_or_else(|| "missing peer identity record".to_owned())?;
+    match record.filesystem_scope() {
+        Some(scope) => {
+            filesystem_access_canonical_subject(scope, FilesystemAccessKind::Read, &path)
+        }
+        None => path
+            .canonicalize()
+            .map_err(|e| format!("resolve {}: {e}", path.display())),
+    }
 }
 
 /// Authorize one canonical path, open it once, then prove the opened handle

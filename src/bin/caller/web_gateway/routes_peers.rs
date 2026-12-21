@@ -1423,8 +1423,7 @@ pub(crate) async fn handle_peer_file_transfer_signal(
                 fingerprint: identity.fingerprint,
                 label: identity.label,
                 profile: identity.profile,
-                filesystem: identity.filesystem,
-                identity_record: identity.record,
+                identity_record: Some(identity.record),
                 iam_cert_dir: Some(crate::access::backend::select_backend().cert_dir()),
             };
             match registry
@@ -1742,8 +1741,7 @@ pub(crate) async fn handle_peer_dashboard_control_signal(
                 fingerprint: identity.fingerprint,
                 label: identity.label,
                 profile: identity.profile,
-                filesystem: identity.filesystem,
-                identity_record: identity.record,
+                identity_record: Some(identity.record),
                 iam_cert_dir: Some(cert_dir),
                 attributed,
             };
@@ -1840,8 +1838,7 @@ pub(crate) async fn handle_peer_dashboard_control_signal(
                 fingerprint: identity.fingerprint,
                 label: identity.label,
                 profile: identity.profile,
-                filesystem: identity.filesystem,
-                identity_record: identity.record,
+                identity_record: Some(identity.record),
                 iam_cert_dir: Some(crate::access::backend::select_backend().cert_dir()),
                 attributed: None,
             };
@@ -1902,8 +1899,7 @@ pub(crate) async fn handle_peer_dashboard_control_signal(
                 fingerprint: identity.fingerprint,
                 label: identity.label,
                 profile: identity.profile,
-                filesystem: identity.filesystem,
-                identity_record: identity.record,
+                identity_record: Some(identity.record),
                 iam_cert_dir: Some(crate::access::backend::select_backend().cert_dir()),
                 attributed: None,
             };

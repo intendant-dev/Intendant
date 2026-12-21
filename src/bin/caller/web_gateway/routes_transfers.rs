@@ -769,7 +769,12 @@ pub(crate) fn authorize_http_transfer_access(
         } => (store, handle, access),
     };
     if let Some(identity) = identity {
-        let check = check_scoped_transfer_job(store, &identity.filesystem, handle, job_access);
+        let Some(scope) = identity.record.filesystem_scope() else {
+            access.decision(op).ensure_allowed()?;
+            audit_peer_filesystem_access(bus, identity, op, handle, true, "allowed");
+            return Ok(());
+        };
+        let check = check_scoped_transfer_job(store, scope, handle, job_access);
         // Audit the job's resolved real path when the handle resolved
         // to one (even on an out-of-scope denial); the raw handle is
         // the best identity an unresolvable denial has.
@@ -823,7 +828,7 @@ fn http_transfer_fs_scope<'a>(
     identity: Option<&'a PeerConnectionIdentity>,
 ) -> Option<&'a crate::peer::access_policy::FilesystemAccessPolicy> {
     if let Some(identity) = identity {
-        return Some(&identity.filesystem);
+        return identity.record.filesystem_scope();
     }
     access
         .iam_state

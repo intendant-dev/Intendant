@@ -2528,8 +2528,9 @@ const PEER_PROFILE_OPTIONS = [
   },
   {
     profile: 'terminal-operator',
+    files: 'write',
     label: 'Terminal operator',
-    summary: 'Presence, stats, session inspection, and shared shells (view, type, spawn).',
+    summary: 'View sessions and use a terminal confined to shared folders. Requires OS sandbox support.',
   },
   {
     profile: 'stats',
@@ -2543,9 +2544,8 @@ const PEER_PROFILE_OPTIONS = [
   },
   {
     profile: 'peer-root',
-    files: 'write',
     label: 'Full control',
-    summary: 'Includes shell, shared folders, approvals, settings and use of other paired computers. Only the owner can manage accounts and access.',
+    summary: 'Runs commands and accesses files as this computer’s OS account, including saved credentials. Also allows approvals, settings and use of other paired computers.',
   },
 ];
 
@@ -2640,13 +2640,13 @@ async function createDaemonInvite() {
   if (clientNameInput && clientNameInput.value.trim()) body.client_name = clientNameInput.value.trim();
 
   const picker = document.getElementById('daemon-invite-profile');
-  body.folders = peerGrantFolders(picker);
+  if (profile !== PERSONAL_PEER_PROFILE) body.folders = peerGrantFolders(picker);
   btn.disabled = picker.disabled = true;
   try {
     if (profile === PERSONAL_PEER_PROFILE && !(await showDashboardConfirm({
       title: 'Give full control of this computer?',
       message: 'Anyone holding the invitation can control this computer. Only use this for a computer you own.',
-      warning: peerProfileMeta(profile).summary + (body.folders.length ? ' Shared folder: ' + body.folders[0] : ' No file folders selected.'),
+      warning: peerProfileMeta(profile).summary,
       confirmLabel: 'Create full-control invitation',
     }))) return;
     output.value = '';
@@ -2880,7 +2880,9 @@ async function decidePeerAccessRequest(requestId, op) {
       const profileSelect = document.querySelector(`[data-access-request-profile="${CSS.escape(requestId)}"]`);
       if (profileSelect && profileSelect.value) {
         body.profile = profileSelect.value;
-        if (profileSelect.dataset.accessRequestClass === 'peer') body.folders = peerGrantFolders(profileSelect);
+        if (profileSelect.dataset.accessRequestClass === 'peer' && body.profile !== PERSONAL_PEER_PROFILE) {
+          body.folders = peerGrantFolders(profileSelect);
+        }
       }
     }
     // Access-request decisions are mutations (transport F5): verb-derived
@@ -2950,7 +2952,8 @@ function renderPeerIdentities(identities) {
     const card = identity.card_url ? escapeHtml(identity.card_url) : '';
     const active = status === 'approved';
     const laneLabel = isAgent ? 'Agent profile' : 'Peer profile';
-    const folders = !isAgent && role.files && Number.isInteger(identity.shared_folder_count)
+    const legacy = !isAgent && active && role.profile === PERSONAL_PEER_PROFILE && identity.full_control === false;
+    const folders = !isAgent && (legacy || role.files) && Number.isInteger(identity.shared_folder_count)
       ? ' · ' + (identity.shared_folder_count ? accessPlural(identity.shared_folder_count, 'shared folder') : 'No shared folders')
       : '';
     return `
@@ -2960,8 +2963,8 @@ function renderPeerIdentities(identities) {
           <span class="daemon-identity-status ${escapeHtml(status)}">${escapeHtml(status)}</span>
         </div>
         ${isAgent ? '<div class="daemon-access-request-meta" title="An enrolled agent client: a machine principal that drives this daemon over MCP at the granted profile. Not a federated peer daemon.">agent client (MCP lane)</div>' : ''}
-        <div class="daemon-identity-role" title="${laneLabel} ${escapeHtml(identity.profile || 'presence-only')}">${laneLabel} ${escapeHtml(role.label)}${folders}</div>
-        <div class="daemon-identity-profile">${escapeHtml(role.summary)}${request ? ` - ${request}` : ''}</div>
+        <div class="daemon-identity-role" title="${laneLabel} ${escapeHtml(identity.profile || 'presence-only')}">${laneLabel} ${legacy ? 'Restricted files and shell' : escapeHtml(role.label)}${folders}</div>
+        <div class="daemon-identity-profile">${legacy ? 'This grant retains its existing folder limits. To grant full control, confirm peer-root again on the destination.' : escapeHtml(role.summary)}${request ? ` - ${request}` : ''}</div>
         ${card ? `<div class="daemon-identity-profile">${card}</div>` : ''}
         <div class="daemon-identity-fingerprint" title="${escapeHtml(fingerprint)}">${escapeHtml(fingerprint)}</div>
         <div class="daemon-identity-actions">

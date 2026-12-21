@@ -281,24 +281,11 @@ function peerGrantFolderPicker(select) {
     const access = peerProfileMeta(select.value).files;
     row.hidden = !access;
     field.disabled = !access;
+    if (!access) field.value = '';
     caption.textContent = access === 'read' ? 'Folder to share for viewing' : 'Folder to share for reading and writing';
   };
   select.addEventListener('change', refresh);
   refresh();
-  // A private, rooted project can be offered on the issuer's screen.
-  // Never change the selection after the owner begins interacting.
-  const initial = select.value;
-  let untouched = true;
-  const touched = () => { untouched = false; };
-  field.addEventListener('input', touched);
-  field.addEventListener('focus', touched);
-  select.addEventListener('change', touched);
-  if (initial === PERSONAL_PEER_PROFILE) {
-    daemonApi.request('api_project_root').then(response => {
-      const path = response.body?.project_root;
-      if (untouched && row.isConnected && response.ok && typeof path === 'string' && path) field.value = path;
-    }).catch(() => {});
-  }
   return row;
 }
 

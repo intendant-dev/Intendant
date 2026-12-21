@@ -273,31 +273,17 @@ pub(crate) struct RequestAuthority {
     /// without deep-cloning principals/grants/audit history per request
     /// or per context clone (e.g. into `spawn_blocking`).
     pub(crate) iam_state: Option<std::sync::Arc<crate::access::iam::LocalIamState>>,
-    /// The authenticated peer connection's filesystem policy — present
-    /// exactly when this authority was minted from a
-    /// `PeerConnectionIdentity`. Peer principals have no local grant, so
-    /// their filesystem scope travels with the connection identity
-    /// instead of the IAM snapshot; without this, `fs_scope` would read
-    /// a peer as unrestricted (the dashboard tunnel's `Peer` grant arm
-    /// is the parity: a peer is always `Some(policy)`, never owner-class
-    /// `None`).
-    pub(crate) peer_filesystem: Option<crate::peer::access_policy::FilesystemAccessPolicy>,
+    /// The authenticated peer record is the source of filesystem
+    /// authority for peers and enrolled agent clients, including MCP.
+    pub(crate) peer_record: Option<crate::peer::access_policy::PeerIdentityRecord>,
 }
 
 impl RequestAuthority {
-    /// The filesystem scope on the acting principal's active grant, for
-    /// sandboxing scoped shell spawns. `None` = no scope (unrestricted —
-    /// owner surfaces and scope-less grants, matching the dashboard
-    /// tunnel's `DashboardControlGrant::filesystem` semantics). A
-    /// grant-bearing principal without a readable IAM snapshot fails
-    /// closed to the EMPTY policy, never to unrestricted; a
-    /// peer-authenticated request always carries its identity's policy.
+    /// None means whole-account access. A missing or stale grant must
+    /// never become whole-account access because its policy is absent.
     pub(crate) fn fs_scope(&self) -> Option<crate::peer::access_policy::FilesystemAccessPolicy> {
-        // A peer's scope rides its connection identity — peers have no
-        // local grant, and a peer is never an unrestricted owner
-        // surface (dashboard-tunnel `Peer` arm parity).
-        if let Some(peer_fs) = &self.peer_filesystem {
-            return Some(peer_fs.clone());
+        if let Some(record) = &self.peer_record {
+            return record.filesystem_scope().cloned();
         }
         match &self.iam_state {
             Some(state) => {

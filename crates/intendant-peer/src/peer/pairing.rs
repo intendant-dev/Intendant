@@ -402,9 +402,9 @@ fn print_help() {
     println!("    --port <N>           Port for the default Agent Card URL (default 8765)");
     println!("    --label <NAME>       Display label for this peer in the joining daemon");
     println!("    --client-name <NAME> Common name hint for the issued client certificate");
-    println!("    --folder PATH        Share an absolute folder on invite, approve or set-profile. Repeat for multiple folders. Replaces the shared list.");
+    println!("    --folder PATH        Restricted profiles only. Share an absolute folder on invite, approve or set-profile. Repeat to replace the folder list.");
     println!("    --clear-folders      Remove all shared folders on set-profile.");
-    println!("    --personal           Full one-way control for your own computers (peer-root). An explicit --profile overrides this.");
+    println!("    --personal           Full one-way control as the daemon OS account (peer-root), including files and shell. An explicit --profile overrides this.");
     println!("    --profile <NAME>     Peer access level for requests, invitations, approvals or changes. Unspecified non-personal pairings default to read-only-display.");
     println!("    --requester-card-url <URL>  Optional Agent Card URL for the requesting daemon");
     println!();
@@ -659,6 +659,11 @@ fn cmd_identities() -> Result<(), CallerError> {
                 .map(|url| format!("  card_url={url}"))
                 .unwrap_or_default(),
         );
+        if identity.filesystem_scope().is_none() {
+            println!("  files and shell: full OS account");
+        } else if identity.profile == crate::peer::access_policy::PERSONAL_PROFILE {
+            println!("  files and shell: restricted");
+        }
         for (mode, roots) in [
             ("read", identity.filesystem.read_roots),
             ("write", identity.filesystem.write_roots),
@@ -695,7 +700,9 @@ fn cmd_set_profile(args: PeerArgs) -> Result<(), CallerError> {
         change.previous_profile,
         change.record.profile
     );
-    if args.folders.is_some() {
+    if change.record.filesystem_scope().is_none() {
+        println!(":: full control uses this daemon’s OS account for files and shell");
+    } else if args.folders.is_some() {
         println!(
             ":: shared folders updated ({} read-only, {} writable)",
             change.record.filesystem.read_roots.len(),
@@ -1112,10 +1119,11 @@ mod personal_tests {
         assert!(parse("approve ABCD-1234 --personal").is_err());
         assert!(parse("request https://qa.example --folder /tmp").is_err());
         assert!(
-            parse("set-profile abcd --profile peer-root --folder /tmp --clear-folders").is_err()
+            parse("set-profile abcd --profile file-operator --folder /tmp --clear-folders")
+                .is_err()
         );
         assert_eq!(
-            parse("set-profile abcd --profile peer-root --folder a --folder b")
+            parse("set-profile abcd --profile file-operator --folder a --folder b")
                 .unwrap()
                 .folders
                 .unwrap()

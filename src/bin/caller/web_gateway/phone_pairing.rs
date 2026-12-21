@@ -653,8 +653,7 @@ mod tests {
             label: helper.label.clone(),
             profile: helper.profile.clone(),
             class: helper.class,
-            filesystem: helper.filesystem.clone(),
-            record: Some(helper),
+            record: helper,
         };
         let service = PhonePairing::new(Some(addr), None);
         let response = service
