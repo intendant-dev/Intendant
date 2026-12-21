@@ -237,7 +237,12 @@
                   </div>
                   <p id="peer-address-unavailable" class="acc-fold-hint">If this computer has no reachable address, enable a direct mTLS connection before pairing.</p>
                   <details class="peer-extra"><summary>Create a private invitation instead</summary>
-                    <p class="acc-fold-hint">An invitation contains a private key and grants read-only display access immediately. Send it only to the intended recipient.</p>
+                    <label for="daemon-invite-profile">Access to grant</label>
+                    <div class="daemon-pairing-row">
+                      <select id="daemon-invite-profile"></select>
+                    </div>
+                    <p id="peer-invite-hint" class="acc-fold-hint"></p>
+                    <p class="acc-fold-hint">Anyone with this invitation can use the selected permissions until revoked. Share it privately. This computer gets no access in return.</p>
                     <div class="daemon-pairing-row">
                       <input id="daemon-invite-card-url" type="text" placeholder="Address of this computer (optional)" aria-label="Address of this computer" autocomplete="off">
                       <input id="daemon-invite-label" type="text" placeholder="label" autocomplete="off">

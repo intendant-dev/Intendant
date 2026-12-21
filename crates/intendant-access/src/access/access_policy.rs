@@ -33,12 +33,15 @@ pub fn unix_timestamp() -> i64 {
 
 /// The profile a pairing yields when nobody states one — on `peer approve`
 /// without `--profile` (and no requested profile on the doorbell), and on
-/// the identity a `peer invite` pre-approves. Least-privilege by decision
+/// a generic invite with no profile. Least-privilege by decision
 /// (2026-07-08): displays are viewable, input is not — an owner upgrades a
 /// specific peer explicitly (`peer approve --profile …` or
 /// `peer set-profile <fingerprint> --profile …`), rather than every unlabeled
 /// pairing arriving input-capable.
 pub const DEFAULT_PROFILE: &str = "read-only-display";
+/// The personal pairing flow selects full *peer* control. It never adds
+/// a return grant, grants owner IAM, or changes the unlabeled fallback.
+pub const PERSONAL_PROFILE: &str = "peer-root";
 const POLICY_DIR: &str = "peer-access-identities";
 
 /// Stat-level identity of one peer record. Identity writes replace the file
@@ -1244,6 +1247,69 @@ pub fn write_approved_identity_expiring(
         card_url,
         request_id,
         expires_at_unix,
+        FilesystemAccessPolicy::default(),
+    )
+}
+
+/// Only the granting owner selects folders. Never copy these from
+/// a calling daemon's request or infer a whole disk from a profile.
+fn owner_folders(
+    cert_dir: &Path,
+    profile: &str,
+    paths: &[PathBuf],
+) -> Result<FilesystemAccessPolicy, CallerError> {
+    let mut scope = FilesystemAccessPolicy::default();
+    if paths.is_empty() {
+        return Ok(scope);
+    }
+    if paths.len() > 32 || !profile_allows_operation(profile, PeerOperation::FilesystemRead) {
+        return Err(CallerError::Config(
+            "Choose a file-capable profile and at most 32 shared folders.".into(),
+        ));
+    }
+    let certs = cert_dir.canonicalize()?;
+    let roots = if profile_allows_operation(profile, PeerOperation::FilesystemWrite) {
+        &mut scope.write_roots
+    } else {
+        &mut scope.read_roots
+    };
+    for path in paths {
+        if !path.is_absolute() || !path.is_dir() {
+            return Err(CallerError::Config(
+                "Share an existing folder using its absolute path.".into(),
+            ));
+        }
+        let path = path.canonicalize()?;
+        if path.parent().is_none() || certs.starts_with(&path) || path.starts_with(&certs) {
+            return Err(CallerError::Config("Choose a project folder outside the access certificate store. Whole volumes cannot be shared.".into()));
+        }
+        if !roots.contains(&path) {
+            roots.push(path);
+        }
+    }
+    Ok(scope)
+}
+
+pub fn write_approved_peer_with_folders(
+    cert_dir: &Path,
+    fingerprint: &str,
+    label: &str,
+    profile: &str,
+    card_url: Option<&str>,
+    request_id: Option<&str>,
+    folders: &[PathBuf],
+) -> Result<PeerIdentityRecord, CallerError> {
+    let filesystem = owner_folders(cert_dir, profile, folders)?;
+    write_approved_identity_record(
+        cert_dir,
+        fingerprint,
+        label,
+        profile,
+        IdentityClass::Peer,
+        card_url,
+        request_id,
+        None,
+        filesystem,
     )
 }
 
@@ -1269,6 +1335,7 @@ pub fn write_approved_agent_identity(
         None,
         request_id,
         expires_at_unix,
+        FilesystemAccessPolicy::default(),
     )
 }
 
@@ -1282,6 +1349,7 @@ fn write_approved_identity_record(
     card_url: Option<&str>,
     request_id: Option<&str>,
     expires_at_unix: Option<i64>,
+    filesystem: FilesystemAccessPolicy,
 ) -> Result<PeerIdentityRecord, CallerError> {
     with_identity_store_lock(cert_dir, || {
         let fingerprint = normalize_fingerprint(fingerprint)?;
@@ -1295,7 +1363,7 @@ fn write_approved_identity_record(
             class,
             card_url: card_url.map(str::to_string),
             request_id: request_id.map(str::to_string),
-            filesystem: FilesystemAccessPolicy::default(),
+            filesystem,
             created_at_unix: unix_timestamp(),
             revoked_at_unix: None,
             expires_at_unix,
@@ -1443,6 +1511,17 @@ pub fn set_identity_profile(
     selector: &str,
     profile: &str,
 ) -> Result<ProfileChange, CallerError> {
+    set_identity_profile_and_folders(cert_dir, selector, profile, None)
+}
+
+/// None preserves the current scope. An explicit list replaces it in
+/// the same transaction as the profile change. An empty list clears it.
+pub fn set_identity_profile_and_folders(
+    cert_dir: &Path,
+    selector: &str,
+    profile: &str,
+    folders: Option<&[PathBuf]>,
+) -> Result<ProfileChange, CallerError> {
     with_identity_store_lock(cert_dir, || {
         let mut record = find_identity_by_fingerprint(cert_dir, selector)?;
         // The record's class picks the vocabulary: an agent identity
@@ -1458,6 +1537,17 @@ pub fn set_identity_profile(
                 "peer identity {} ({}) is revoked; approve a new pairing instead of changing its profile",
                 record.fingerprint, record.label
             )));
+        }
+        if let Some(folders) = folders {
+            if !record.class.is_peer()
+                || record.source.is_some()
+                || !record.is_active(unix_timestamp())
+            {
+                return Err(CallerError::Config(
+                    "Only active, locally paired computers can share folders.".into(),
+                ));
+            }
+            record.filesystem = owner_folders(cert_dir, &profile, folders)?;
         }
         let previous_profile = std::mem::replace(&mut record.profile, profile);
         write_identity_record(cert_dir, &record)?;
@@ -1726,6 +1816,10 @@ mod tests {
                 .unwrap_or_else(|| panic!("end marker {end:?} missing after {start:?}"))]
         };
 
+        assert_eq!(
+            slice("const PERSONAL_PEER_PROFILE = '", "';"),
+            PERSONAL_PROFILE
+        );
         let options = slice("const PEER_PROFILE_OPTIONS = [", "\n];");
         let picker: std::collections::BTreeSet<&str> = regex::Regex::new(r"profile: '([a-z-]+)'")
             .unwrap()
@@ -2415,6 +2509,72 @@ mod tests {
         let loaded = lookup_identity(tmp.path(), fp).unwrap().unwrap();
         assert_eq!(loaded.status, PeerIdentityStatus::Revoked);
         assert_eq!(loaded.profile, "stats");
+    }
+
+    #[test]
+    fn folder_edits_are_scoped_atomic_and_owned_by_the_granting_computer() {
+        let root = tempfile::tempdir().unwrap();
+        let certs = root.path().join("certs");
+        let project = root.path().join("project");
+        let source = root.path().join("src");
+        for path in [&certs, &project, &source] {
+            std::fs::create_dir(path).unwrap();
+        }
+        let peer = "ad".repeat(32);
+        write_approved_identity(&certs, &peer, "mac", "peer-operator", None, None).unwrap();
+        let set = |profile: &str, paths: &[PathBuf]| {
+            set_identity_profile_and_folders(&certs, &peer, profile, Some(paths))
+        };
+        for denied in [
+            root.path().to_owned(),
+            certs.clone(),
+            PathBuf::from("relative"),
+            root.path().join("absent"),
+        ] {
+            assert!(set(PERSONAL_PROFILE, &[denied]).is_err());
+        }
+        assert_eq!(
+            lookup_identity(&certs, &peer).unwrap().unwrap().profile,
+            "peer-operator"
+        );
+        assert!(set("peer-operator", std::slice::from_ref(&project)).is_err());
+        let access = set(
+            PERSONAL_PROFILE,
+            &[project.clone(), source.clone(), project.clone()],
+        )
+        .unwrap()
+        .record
+        .filesystem;
+        assert_eq!(access.write_roots.len(), 2);
+        for path in [&source, &project] {
+            assert!(filesystem_access_allowed(
+                &access,
+                FilesystemAccessKind::Write,
+                &path.join("scratch")
+            )
+            .is_ok());
+        }
+        assert!(filesystem_access_allowed(&access, FilesystemAccessKind::Read, &certs).is_err());
+        assert_eq!(
+            set_identity_profile(&certs, &peer, PERSONAL_PROFILE)
+                .unwrap()
+                .record
+                .filesystem,
+            access
+        );
+        let read = set("file-reader", std::slice::from_ref(&project))
+            .unwrap()
+            .record
+            .filesystem;
+        assert!(filesystem_access_allowed(&read, FilesystemAccessKind::Read, &project).is_ok());
+        assert!(filesystem_access_allowed(&read, FilesystemAccessKind::Write, &project).is_err());
+        assert!(set(PERSONAL_PROFILE, &[])
+            .unwrap()
+            .record
+            .filesystem
+            .is_empty());
+        revoke_identity(&certs, &peer).unwrap();
+        assert!(set(PERSONAL_PROFILE, &[project]).is_err());
     }
 
     #[test]

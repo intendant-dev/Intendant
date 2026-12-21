@@ -16370,6 +16370,15 @@ html.ui-v2 #daemon-request-code:not(:empty) {
 html.ui-v2 #daemon-request-code strong {
   display:block; font:650 22px/1.4 var(--mono); letter-spacing:.08em; color:var(--iris-2);
 }
+
+html.ui-v2 #access-pane-peers .peer-grant-folder:not([hidden]) {
+  display:grid; gap:6px; margin:8px 0; font:600 12px/1.5 var(--sans); color:var(--text-2);
+}
+html.ui-v2 #access-pane-peers .peer-grant-folder input {
+  box-sizing:border-box; min-width:0; width:100%; min-height:38px; padding:8px 12px;
+  font:13px var(--sans); border:1px solid var(--line-2); border-radius:var(--r-ctl);
+  color:var(--text); background:var(--surface-2);
+}
 /* ── static/app/ui2-terminal-files.css ── */
 /* ── ui-v2: Terminal + Files surfaces (design-overhaul P2) ─────────────
    Re-skin of the existing Terminal (xterm PTY) and Files (IDE workbench +
@@ -35986,7 +35995,12 @@ html.ui-v2 .daemon-relay-note {
                   </div>
                   <p id="peer-address-unavailable" class="acc-fold-hint">If this computer has no reachable address, enable a direct mTLS connection before pairing.</p>
                   <details class="peer-extra"><summary>Create a private invitation instead</summary>
-                    <p class="acc-fold-hint">An invitation contains a private key and grants read-only display access immediately. Send it only to the intended recipient.</p>
+                    <label for="daemon-invite-profile">Access to grant</label>
+                    <div class="daemon-pairing-row">
+                      <select id="daemon-invite-profile"></select>
+                    </div>
+                    <p id="peer-invite-hint" class="acc-fold-hint"></p>
+                    <p class="acc-fold-hint">Anyone with this invitation can use the selected permissions until revoked. Share it privately. This computer gets no access in return.</p>
                     <div class="daemon-pairing-row">
                       <input id="daemon-invite-card-url" type="text" placeholder="Address of this computer (optional)" aria-label="Address of this computer" autocomplete="off">
                       <input id="daemon-invite-label" type="text" placeholder="label" autocomplete="off">
@@ -40191,7 +40205,7 @@ import stationInit, { StationWeb } from '/wasm-station/station_web.js';
 // daemon upgrade, tabs left open would otherwise keep running old code
 // against the new daemon indefinitely (the "stale photograph" multi-tab
 // failure class).
-const INTENDANT_APP_BUILD = '2ca8909318894092';
+const INTENDANT_APP_BUILD = '0bbcee13644e46c0';
 
 let staleBuildNudged = false;
 function maybeNudgeStaleBuild(serverBuild) {
@@ -85607,6 +85621,10 @@ function setShellHost(hostId) {
 /* ── static/app/43c-computers.js ── */
 // A saved route, an address from another computer and an accepted
 // invitation have different authority. Only the destination can grant access.
+// Applies only to new personal pairings. Never use this as an inbound
+// request fallback, a remembered grant, or an agent enrollment default.
+const PERSONAL_PEER_PROFILE = 'peer-root';
+
 function openComputerPairing(mode, helper = '') {
   routeTo('access', 'peers');
   setDaemonPairingMode(mode);
@@ -85868,9 +85886,73 @@ async function completeDaemonAccessRequest() {
   }
 }
 
+// Only the target owner supplies folders, never the incoming request.
+// Keep the selected folder visible, editable and absent on profile changes.
+function peerGrantFolderPicker(select) {
+  const row = document.createElement('label');
+  row.className = 'peer-grant-folder';
+  const caption = document.createElement('span');
+  const field = document.createElement('input');
+  field.type = 'text';
+  field.autocomplete = 'off';
+  field.placeholder = 'Absolute path · leave blank for no files';
+  row.append(caption, field);
+  select.closest('.daemon-pairing-row').after(row);
+  const refresh = () => {
+    const access = peerProfileMeta(select.value).files;
+    row.hidden = !access;
+    field.disabled = !access;
+    caption.textContent = access === 'read' ? 'Folder to share for viewing' : 'Folder to share for reading and writing';
+  };
+  select.addEventListener('change', refresh);
+  refresh();
+  // A private, rooted project can be offered on the issuer's screen.
+  // Never change the selection after the owner begins interacting.
+  const initial = select.value;
+  let untouched = true;
+  const touched = () => { untouched = false; };
+  field.addEventListener('input', touched);
+  field.addEventListener('focus', touched);
+  select.addEventListener('change', touched);
+  if (initial === PERSONAL_PEER_PROFILE) {
+    daemonApi.request('api_project_root').then(response => {
+      const path = response.body?.project_root;
+      if (untouched && row.isConnected && response.ok && typeof path === 'string' && path) field.value = path;
+    }).catch(() => {});
+  }
+  return row;
+}
+
+function peerGrantFolders(select) {
+  const input = select?.closest('.peer-extra, .daemon-access-request-card')?.querySelector('.peer-grant-folder input');
+  return input && !input.disabled && input.value.trim() ? [input.value.trim()] : [];
+}
+
 function bindComputerPairing() {
-  const profiles = document.getElementById('daemon-request-profile');
-  profiles.innerHTML = renderPeerProfileOptions('read-only-display', 'peer');
+  for (const id of ['daemon-request-profile', 'daemon-invite-profile']) {
+    const select = document.getElementById(id);
+    select.innerHTML = renderPeerProfileOptions(PERSONAL_PEER_PROFILE, 'peer');
+    const personal = select.querySelector('option[value="' + PERSONAL_PEER_PROFILE + '"]');
+    personal.textContent = 'Full control · my own computer';
+    select.prepend(personal);
+    select.value = PERSONAL_PEER_PROFILE;
+  }
+  const invite = document.getElementById('daemon-invite-profile');
+  const folder = peerGrantFolderPicker(invite);
+  const showInviteAccess = () => {
+    document.getElementById('peer-invite-hint').textContent = peerProfileMeta(invite.value).summary;
+    // A displayed invite has already minted a grant. Do not let it
+    // appear to adopt the new selection after the fact.
+    const output = document.getElementById('daemon-invite-output');
+    if (output.value) {
+      output.value = '';
+      document.getElementById('daemon-invite-copy-btn').disabled = true;
+      setDaemonPairingStatus('daemon-invite-status', 'The earlier invitation is still valid. Revoke it below to remove access.', 'warn');
+    }
+  };
+  invite.addEventListener('change', showInviteAccess);
+  folder.addEventListener('input', showInviteAccess);
+  showInviteAccess();
   const on = (id, event, fn) => document.getElementById(id)?.addEventListener(event, fn);
   on('peer-copy-route', 'click', async () => {
     const route = document.getElementById('peer-my-route');
@@ -123246,11 +123328,13 @@ const PEER_PROFILE_OPTIONS = [
   },
   {
     profile: 'file-reader',
+    files: 'read',
     label: 'File reader',
     summary: 'Presence, stats, and read-only filesystem access.',
   },
   {
     profile: 'file-operator',
+    files: 'write',
     label: 'File operator',
     summary: 'Presence, stats, and filesystem read/write.',
   },
@@ -123271,8 +123355,9 @@ const PEER_PROFILE_OPTIONS = [
   },
   {
     profile: 'peer-root',
-    label: 'Peer root',
-    summary: 'Includes shell, files, approvals, settings and the ability to use this computer’s connections to other computers. Account and access administration stay private.',
+    files: 'write',
+    label: 'Full control',
+    summary: 'Includes shell, shared folders, approvals, settings and use of other paired computers. Only the owner can manage accounts and access.',
   },
 ];
 
@@ -123359,14 +123444,26 @@ async function createDaemonInvite() {
     return;
   }
 
-  const body = {};
+  const profile = document.getElementById('daemon-invite-profile').value;
+  if (!profile || btn.disabled) return;
+  const body = { profile };
   if (cardUrl) body.card_url = cardUrl;
   if (labelInput && labelInput.value.trim()) body.label = labelInput.value.trim();
   if (clientNameInput && clientNameInput.value.trim()) body.client_name = clientNameInput.value.trim();
 
-  btn.disabled = true;
-  setDaemonPairingStatus('daemon-invite-status', 'Creating...', '');
+  const picker = document.getElementById('daemon-invite-profile');
+  body.folders = peerGrantFolders(picker);
+  btn.disabled = picker.disabled = true;
   try {
+    if (profile === PERSONAL_PEER_PROFILE && !(await showDashboardConfirm({
+      title: 'Give full control of this computer?',
+      message: 'Anyone holding the invitation can control this computer. Only use this for a computer you own.',
+      warning: peerProfileMeta(profile).summary + (body.folders.length ? ' Shared folder: ' + body.folders[0] : ' No file folders selected.'),
+      confirmLabel: 'Create full-control invitation',
+    }))) return;
+    output.value = '';
+    copyBtn.disabled = true;
+    setDaemonPairingStatus('daemon-invite-status', 'Creating…', '');
     // Pairing mutations (transport F5): verb-derived no-replay, params
     // unchanged — same policy for every POST in this dialog set.
     const resp = await daemonApi.request('api_peer_pairing_invite', body);
@@ -123378,7 +123475,9 @@ async function createDaemonInvite() {
     output.value = result.invite || '';
     if (copyBtn) copyBtn.disabled = !output.value;
     const target = result.card_url ? ` for ${result.card_url}` : '';
-    const success = `Inbound grant invite ready${target}`;
+    // Older daemons ignore the profile field and issue a read-only grant.
+    const actual = peerProfileMeta(result.profile || 'read-only-display');
+    const success = actual.label + ' invitation ready' + target;
     setDaemonPairingStatus(
       'daemon-invite-status',
       result.warning ? `${success}. Warning: ${result.warning}` : success,
@@ -123388,7 +123487,7 @@ async function createDaemonInvite() {
   } catch (e) {
     setDaemonPairingStatus('daemon-invite-status', `Request failed: ${e.message}`, 'error');
   } finally {
-    btn.disabled = false;
+    btn.disabled = picker.disabled = false;
   }
 }
 
@@ -123553,7 +123652,7 @@ function renderPeerAccessRequests(requests) {
           ? '<div class="daemon-access-request-meta daemon-access-request-warn" title="This enrollment mints an agent-client identity — a machine principal that drives this daemon over MCP at whatever profile you grant. It is not a federated peer daemon.">🤖 AGENT enrollment: approving lets this machine operate the daemon at the granted profile.</div>'
           : ''}
         ${timing ? `<div class="daemon-access-request-meta">${timing}</div>` : ''}
-        ${pending ? `<div class="daemon-pairing-row"><select data-access-request-profile="${escapeHtml(requestId)}">${renderPeerProfileOptions(requestedProfile, requestClass)}</select></div>` : ''}
+        ${pending ? `<div class="daemon-pairing-row"><select aria-label="Access to grant" data-access-request-class="${escapeHtml(requestClass)}" data-access-request-profile="${escapeHtml(requestId)}">${renderPeerProfileOptions(requestedProfile, requestClass)}</select></div>` : ''}
         <div class="daemon-access-request-actions">
           <button class="approve" type="button" data-access-request-action="approve" data-request-id="${escapeHtml(requestId)}" ${pending ? '' : 'disabled'}>Approve</button>
           <button class="deny" type="button" data-access-request-action="deny" data-request-id="${escapeHtml(requestId)}" ${pending ? '' : 'disabled'}>Deny</button>
@@ -123562,6 +123661,18 @@ function renderPeerAccessRequests(requests) {
     `;
   }).join('');
 
+  list.querySelectorAll('[data-access-request-profile]').forEach(select => {
+    const card = select.closest('.daemon-access-request-card');
+    const approve = card.querySelector('[data-access-request-action="approve"]');
+    if (select.dataset.accessRequestClass === 'peer') peerGrantFolderPicker(select);
+    const refresh = () => {
+      const profile = peerProfileMeta(select.value);
+      card.querySelector('.daemon-role-summary').textContent = profile.summary;
+      approve.textContent = profile.profile === PERSONAL_PEER_PROFILE ? 'Allow full control' : 'Approve';
+    };
+    select.addEventListener('change', refresh);
+    refresh();
+  });
   list.querySelectorAll('[data-access-request-action]').forEach(button => {
     button.addEventListener('click', () => {
       const requestId = button.getAttribute('data-request-id') || '';
@@ -123579,7 +123690,10 @@ async function decidePeerAccessRequest(requestId, op) {
     const body = {};
     if (op === 'approve') {
       const profileSelect = document.querySelector(`[data-access-request-profile="${CSS.escape(requestId)}"]`);
-      if (profileSelect && profileSelect.value) body.profile = profileSelect.value;
+      if (profileSelect && profileSelect.value) {
+        body.profile = profileSelect.value;
+        if (profileSelect.dataset.accessRequestClass === 'peer') body.folders = peerGrantFolders(profileSelect);
+      }
     }
     // Access-request decisions are mutations (transport F5): verb-derived
     // no-replay, params unchanged — request_id/op lift into the HTTP
@@ -123648,6 +123762,9 @@ function renderPeerIdentities(identities) {
     const card = identity.card_url ? escapeHtml(identity.card_url) : '';
     const active = status === 'approved';
     const laneLabel = isAgent ? 'Agent profile' : 'Peer profile';
+    const folders = !isAgent && role.files && Number.isInteger(identity.shared_folder_count)
+      ? ' · ' + (identity.shared_folder_count ? accessPlural(identity.shared_folder_count, 'shared folder') : 'No shared folders')
+      : '';
     return `
       <div class="daemon-identity-card ${escapeHtml(status)}">
         <div class="daemon-identity-head">
@@ -123655,7 +123772,7 @@ function renderPeerIdentities(identities) {
           <span class="daemon-identity-status ${escapeHtml(status)}">${escapeHtml(status)}</span>
         </div>
         ${isAgent ? '<div class="daemon-access-request-meta" title="An enrolled agent client: a machine principal that drives this daemon over MCP at the granted profile. Not a federated peer daemon.">agent client (MCP lane)</div>' : ''}
-        <div class="daemon-identity-role" title="${laneLabel} ${escapeHtml(identity.profile || 'presence-only')}">${laneLabel} ${escapeHtml(role.label)}</div>
+        <div class="daemon-identity-role" title="${laneLabel} ${escapeHtml(identity.profile || 'presence-only')}">${laneLabel} ${escapeHtml(role.label)}${folders}</div>
         <div class="daemon-identity-profile">${escapeHtml(role.summary)}${request ? ` - ${request}` : ''}</div>
         ${card ? `<div class="daemon-identity-profile">${card}</div>` : ''}
         <div class="daemon-identity-fingerprint" title="${escapeHtml(fingerprint)}">${escapeHtml(fingerprint)}</div>

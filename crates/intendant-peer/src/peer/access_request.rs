@@ -622,6 +622,17 @@ pub fn approve_request(
     code_or_id: &str,
     profile_override: Option<&str>,
 ) -> Result<StoredAccessRequest, CallerError> {
+    approve_request_with_folders(cert_dir, code_or_id, profile_override, &[])
+}
+
+/// Only the destination's approval supplies filesystem scope. The
+/// requester's public doorbell message cannot nominate a path.
+pub fn approve_request_with_folders(
+    cert_dir: &Path,
+    code_or_id: &str,
+    profile_override: Option<&str>,
+    folders: &[PathBuf],
+) -> Result<StoredAccessRequest, CallerError> {
     prune_expired(cert_dir)?;
     let mut stored = find_request(cert_dir, code_or_id)?;
     if effective_status(&stored) != AccessRequestStatus::Pending {
@@ -647,6 +658,11 @@ pub fn approve_request(
             super::access_policy::require_known_agent_profile(&profile)?
         }
     };
+    if !folders.is_empty() && !stored.class.is_peer() {
+        return Err(CallerError::Config(
+            "Folder sharing is only available for peer computers.".into(),
+        ));
+    }
     // The stored class decides which lane this approval mints into —
     // cert shape, profile vocabulary, and identity writer all switch
     // together, so a peer request can never produce an agent identity
@@ -671,13 +687,14 @@ pub fn approve_request(
     let client_fingerprint = super::access_policy::fingerprint_pem(&cert_pem)?;
     match stored.class {
         super::access_policy::IdentityClass::Peer => {
-            super::access_policy::write_approved_identity(
+            super::access_policy::write_approved_peer_with_folders(
                 cert_dir,
                 &client_fingerprint,
                 &stored.requester_label,
                 &profile,
                 stored.requester_card_url.as_deref(),
                 Some(&stored.request_id),
+                folders,
             )?;
         }
         super::access_policy::IdentityClass::Agent => {

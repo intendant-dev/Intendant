@@ -80,6 +80,8 @@ pub struct InviteOptions {
     pub card_url: Option<String>,
     pub label: Option<String>,
     pub client_name: Option<String>,
+    pub profile: Option<String>,
+    pub folders: Vec<PathBuf>,
     pub port: u16,
 }
 
@@ -89,6 +91,8 @@ impl Default for InviteOptions {
             card_url: None,
             label: None,
             client_name: None,
+            profile: None,
+            folders: Vec::new(),
             port: DEFAULT_WEB_PORT,
         }
     }
@@ -98,6 +102,7 @@ impl Default for InviteOptions {
 pub struct InviteOutcome {
     pub invite: PeerInvite,
     pub encoded: String,
+    pub profile: String,
     pub server_cert_fingerprint: String,
 }
 
@@ -112,6 +117,7 @@ struct PeerArgs {
     target_url: Option<String>,
     code_or_id: Option<String>,
     profile: Option<String>,
+    folders: Option<Vec<PathBuf>>,
     requester_card_url: Option<String>,
 }
 
@@ -190,6 +196,7 @@ fn parse_args(argv: &[String]) -> Result<PeerArgs, CallerError> {
         }
     };
 
+    let mut personal = false;
     let mut iter = argv.iter().skip(1);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -210,6 +217,32 @@ fn parse_args(argv: &[String]) -> Result<PeerArgs, CallerError> {
                     .next()
                     .ok_or_else(|| CallerError::Config("missing value for --client-name".into()))?;
                 args.client_name = Some(value.clone());
+            }
+            "--personal" if matches!(args.action, PeerAction::Invite | PeerAction::Request) => {
+                personal = true;
+            }
+            "--folder"
+                if matches!(
+                    args.action,
+                    PeerAction::Invite | PeerAction::Approve | PeerAction::SetProfile
+                ) =>
+            {
+                if args.folders.as_ref().is_some_and(Vec::is_empty) {
+                    return Err(CallerError::Config(
+                        "Cannot combine --clear-folders and --folder".into(),
+                    ));
+                }
+                let path = iter
+                    .next()
+                    .ok_or_else(|| CallerError::Config("missing value for --folder".into()))?;
+                args.folders
+                    .get_or_insert_with(Vec::new)
+                    .push(PathBuf::from(path));
+            }
+            "--clear-folders"
+                if args.action == PeerAction::SetProfile && args.folders.is_none() =>
+            {
+                args.folders = Some(Vec::new());
             }
             "--profile" => {
                 let value = iter
@@ -264,6 +297,9 @@ fn parse_args(argv: &[String]) -> Result<PeerArgs, CallerError> {
         }
     }
 
+    if personal && args.profile.is_none() {
+        args.profile = Some(crate::peer::access_policy::PERSONAL_PROFILE.into());
+    }
     Ok(args)
 }
 
@@ -335,9 +371,11 @@ fn print_help() {
     println!("Intendant peer pairing");
     println!();
     println!("USAGE:");
-    println!("    intendant peer invite [--card-url URL] [--label NAME] [--client-name NAME]");
+    println!("    intendant peer invite [--card-url URL] [--label NAME] [--client-name NAME] [--personal] [--profile PROFILE]");
     println!("    intendant peer join <INVITE> [--label NAME]");
-    println!("    intendant peer request <TARGET_URL> [--label NAME] [--profile PROFILE]");
+    println!(
+        "    intendant peer request <TARGET_URL> [--label NAME] [--personal] [--profile PROFILE]"
+    );
     println!("    intendant peer requests");
     println!("    intendant peer approve <CODE_OR_ID> [--profile PROFILE]");
     println!("    intendant peer deny <CODE_OR_ID>");
@@ -364,7 +402,10 @@ fn print_help() {
     println!("    --port <N>           Port for the default Agent Card URL (default 8765)");
     println!("    --label <NAME>       Display label for this peer in the joining daemon");
     println!("    --client-name <NAME> Common name hint for the issued client certificate");
-    println!("    --profile <NAME>     Peer profile to request, approve, or set (default read-only-display; peer-operator adds display input + tasks, peer-root is full peer access)");
+    println!("    --folder PATH        Share an absolute folder on invite, approve or set-profile. Repeat for multiple folders. Replaces the shared list.");
+    println!("    --clear-folders      Remove all shared folders on set-profile.");
+    println!("    --personal           Full one-way control for your own computers (peer-root). An explicit --profile overrides this.");
+    println!("    --profile <NAME>     Peer access level for requests, invitations, approvals or changes. Unspecified non-personal pairings default to read-only-display.");
     println!("    --requester-card-url <URL>  Optional Agent Card URL for the requesting daemon");
     println!();
     println!("NOTES:");
@@ -382,13 +423,18 @@ fn cmd_invite(args: PeerArgs) -> Result<(), CallerError> {
         card_url: args.card_url,
         label: args.label,
         client_name: args.client_name,
+        profile: args.profile,
+        folders: args.folders.unwrap_or_default(),
         port: args.port,
     })?;
     let invite = outcome.invite;
     let encoded = outcome.encoded;
     let server_cert_fingerprint = outcome.server_cert_fingerprint;
 
-    println!(":: issued peer invite for {}", invite.card_url);
+    println!(
+        ":: issued one-way peer invite for {} ({})",
+        invite.card_url, outcome.profile
+    );
     println!(":: pinned server cert fingerprint: {server_cert_fingerprint}");
     println!(":: this invite contains a client private key; paste it only to the daemon that should connect");
     warn_if_configured_gateway_not_client_auth_armed();
@@ -510,8 +556,12 @@ fn cmd_approve(args: PeerArgs) -> Result<(), CallerError> {
         CallerError::Config("`intendant peer approve` requires a code or request id".into())
     })?;
     let cert_dir = access::backend::select_backend().cert_dir();
-    let request =
-        crate::peer::access_request::approve_request(&cert_dir, &code, args.profile.as_deref())?;
+    let request = crate::peer::access_request::approve_request_with_folders(
+        &cert_dir,
+        &code,
+        args.profile.as_deref(),
+        args.folders.as_deref().unwrap_or_default(),
+    )?;
     println!(
         ":: approved {} access request {} for {}",
         match request.class {
@@ -609,6 +659,14 @@ fn cmd_identities() -> Result<(), CallerError> {
                 .map(|url| format!("  card_url={url}"))
                 .unwrap_or_default(),
         );
+        for (mode, roots) in [
+            ("read", identity.filesystem.read_roots),
+            ("write", identity.filesystem.write_roots),
+        ] {
+            for root in roots {
+                println!("  {mode} folder: {}", root.display());
+            }
+        }
     }
     Ok(())
 }
@@ -624,7 +682,12 @@ fn cmd_set_profile(args: PeerArgs) -> Result<(), CallerError> {
         CallerError::Config("`intendant peer set-profile` requires --profile <NAME>".into())
     })?;
     let cert_dir = access::backend::select_backend().cert_dir();
-    let change = crate::peer::access_policy::set_identity_profile(&cert_dir, &selector, &profile)?;
+    let change = crate::peer::access_policy::set_identity_profile_and_folders(
+        &cert_dir,
+        &selector,
+        &profile,
+        args.folders.as_deref(),
+    )?;
     println!(
         ":: peer identity {} ({}) profile: {} -> {}",
         change.record.fingerprint,
@@ -632,6 +695,13 @@ fn cmd_set_profile(args: PeerArgs) -> Result<(), CallerError> {
         change.previous_profile,
         change.record.profile
     );
+    if args.folders.is_some() {
+        println!(
+            ":: shared folders updated ({} read-only, {} writable)",
+            change.record.filesystem.read_roots.len(),
+            change.record.filesystem.write_roots.len()
+        );
+    }
     println!(":: takes effect on the peer's next request; no daemon restart needed");
     Ok(())
 }
@@ -670,6 +740,12 @@ pub fn create_invite_from_cert_dir(
     options: InviteOptions,
     identity: Option<&crate::daemon_identity::DaemonIdentity>,
 ) -> Result<InviteOutcome, CallerError> {
+    let profile = crate::peer::access_policy::require_known_profile(
+        options
+            .profile
+            .as_deref()
+            .unwrap_or(crate::peer::access_policy::DEFAULT_PROFILE),
+    )?;
     let label = options.label.unwrap_or_else(access::resolve_host_label);
     let client_name = options
         .client_name
@@ -693,13 +769,14 @@ pub fn create_invite_from_cert_dir(
     crate::peer::transport::pinning::parse_fingerprint(&server_cert_fingerprint).map_err(|e| {
         CallerError::Config(format!("local server cert fingerprint is invalid: {e}"))
     })?;
-    crate::peer::access_policy::write_approved_identity(
+    crate::peer::access_policy::write_approved_peer_with_folders(
         cert_dir,
         &client_fingerprint,
         &client_name,
-        crate::peer::access_policy::DEFAULT_PROFILE,
+        &profile,
         Some(&card_url),
         None,
+        &options.folders,
     )?;
 
     let daemon_identity_public_key = identity.map(|identity| identity.public_key_b64u());
@@ -724,6 +801,7 @@ pub fn create_invite_from_cert_dir(
     Ok(InviteOutcome {
         invite,
         encoded,
+        profile,
         server_cert_fingerprint,
     })
 }
@@ -992,4 +1070,113 @@ pub fn write_secret_file(path: &Path, contents: &str) -> io::Result<()> {
 
 fn access_error(err: access::AccessError) -> CallerError {
     CallerError::Config(err.to_string())
+}
+
+#[cfg(test)]
+mod personal_tests {
+    use super::*;
+    use crate::peer::access_policy::{self, PeerOperation};
+
+    #[test]
+    fn only_personal_requests_and_invites_default_to_full_control() {
+        let parse = |line: &str| {
+            parse_args(
+                &line
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        for line in ["request https://qa.example", "invite"] {
+            assert_eq!(parse(line).unwrap().profile, None);
+            assert_eq!(
+                parse(&format!("{line} --personal"))
+                    .unwrap()
+                    .profile
+                    .as_deref(),
+                Some("peer-root")
+            );
+            for options in [
+                "--profile task-runner --personal",
+                "--personal --profile task-runner",
+            ] {
+                assert_eq!(
+                    parse(&format!("{line} {options}"))
+                        .unwrap()
+                        .profile
+                        .as_deref(),
+                    Some("task-runner")
+                );
+            }
+        }
+        assert!(parse("approve ABCD-1234 --personal").is_err());
+        assert!(parse("request https://qa.example --folder /tmp").is_err());
+        assert!(
+            parse("set-profile abcd --profile peer-root --folder /tmp --clear-folders").is_err()
+        );
+        assert_eq!(
+            parse("set-profile abcd --profile peer-root --folder a --folder b")
+                .unwrap()
+                .folders
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(parse("invite --personal --profile bad").is_err());
+    }
+
+    #[test]
+    fn issuing_a_personal_invitation_creates_one_direction_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let names = access::certs::ServerNames::new(
+            "192.0.2.1".parse().unwrap(),
+            [],
+            ["example.test".to_string()],
+        )
+        .unwrap();
+        access::certs::ensure_certs(root, &names, "test", false).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let mut project = Project::from_root(other.path().to_path_buf()).unwrap();
+        for (profile, expected) in [
+            (Some(access_policy::PERSONAL_PROFILE), "peer-root"),
+            (None, "read-only-display"),
+            (Some("task-runner"), "task-runner"),
+        ] {
+            let outcome = create_invite_from_cert_dir(
+                root,
+                InviteOptions {
+                    card_url: Some("https://example.test".into()),
+                    label: Some("target".into()),
+                    client_name: Some("personal-test".into()),
+                    profile: profile.map(str::to_owned),
+                    ..InviteOptions::default()
+                },
+                None,
+            )
+            .unwrap();
+            assert_eq!(outcome.profile, expected);
+            let invite = decode_invite(&outcome.encoded).unwrap();
+            let fp = access_policy::fingerprint_pem(&invite.client_cert_pem).unwrap();
+            let role = access_policy::lookup_identity(root, &fp)
+                .unwrap()
+                .unwrap()
+                .profile;
+            assert_eq!(role, expected);
+            assert!(!access_policy::profile_allows_operation(
+                &role,
+                PeerOperation::AccessManage
+            ));
+            assert!(!access_policy::profile_allows_operation(
+                &role,
+                PeerOperation::CredentialsManage
+            ));
+            join_peer_invite(&mut project, other.path(), invite, None).unwrap();
+            assert!(access_policy::list_identities(other.path())
+                .unwrap()
+                .is_empty());
+        }
+        assert_eq!(project.config.peers.len(), 1);
+        assert_eq!(access_policy::list_identities(root).unwrap().len(), 3);
+    }
 }

@@ -10,9 +10,27 @@ type LocalDisplayInputAuthorizer = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Live lane predicate carried beside the immutable opening grant.
 #[derive(Clone, Default)]
-pub(crate) struct WsAuthorityGuard;
+pub(crate) struct WsAuthorityGuard {
+    scoped_peer: Option<Arc<super::peer_stream::PeerStream>>,
+}
 
 impl WsAuthorityGuard {
+    pub(super) fn admit(grant: &crate::dashboard_control::DashboardControlGrant) -> Option<Self> {
+        if grant.allows_unfiltered_websocket_stream() {
+            return Some(Self::default());
+        }
+        let peer = super::peer_stream::PeerStream::open(grant)?;
+        Some(Self {
+            scoped_peer: Some(Arc::new(peer)),
+        })
+    }
+
+    pub(super) fn reads_session_history(&self) -> bool {
+        self.scoped_peer
+            .as_ref()
+            .is_none_or(|peer| peer.reads_sessions())
+    }
+
     fn opening_authority_is_current(
         &self,
         grant: &crate::dashboard_control::DashboardControlGrant,
@@ -39,6 +57,16 @@ where
         session_cancel.cancel();
         return Err(());
     }
+    // All six writer paths meet here, including direct answers, the
+    // initial bootstrap, lag recovery and regenerated display snapshots.
+    let message = match (&authority_guard.scoped_peer, message) {
+        (Some(peer), Message::Text(line)) => match peer.project(&line) {
+            Some(projected) => Message::Text(projected.into()),
+            None => return Ok(()),
+        },
+        (Some(_), _) => return Ok(()),
+        (None, message) => message,
+    };
     let send = sink.send(message);
     tokio::pin!(send);
     let start =
@@ -801,6 +829,12 @@ pub(crate) async fn ws_inbound_task(
             }
             // Try to parse as JSON for type-tagged messages
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                // A scoped federation client speaks ControlMsg. Browser
+                // frames (terminal, presence, tools, etc.) stay on the
+                // existing dashboard path with its own admission rules.
+                if authority_guard_inbound.scoped_peer.is_some() && json.get("t").is_some() {
+                    continue;
+                }
                 // Per-frame IAM enforcement on the direct
                 // /ws path — the same frame→operation
                 // table the dashboard-control tunnel
@@ -2639,6 +2673,16 @@ pub(crate) async fn ws_inbound_task(
                                 });
                                 if let Some(identity) = peer_identity_inbound.as_ref() {
                                     emit_peer_approval_attribution(&bus_inbound, identity, &ctrl);
+                                }
+                                if let (
+                                    Some(peer),
+                                    ControlMsg::StartTask {
+                                        delegation_id: Some(id),
+                                        ..
+                                    },
+                                ) = (&authority_guard_inbound.scoped_peer, &ctrl)
+                                {
+                                    peer.expect_receipt(id);
                                 }
                                 bus_inbound.send(AppEvent::ControlCommand(ctrl));
                             }

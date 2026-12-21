@@ -208,8 +208,7 @@ impl DaemonRig {
     }
 }
 
-async fn spawn_daemon(client: &reqwest::Client, script: &serde_json::Value) -> DaemonRig {
-    let rig = TestRig::new();
+async fn launch_daemon(rig: TestRig, script: &serde_json::Value, tls: &str) -> DaemonRig {
     std::fs::write(rig.project.path().join("intendant.toml"), "")
         .expect("mark the daemon rig's project root");
     let script_path = rig.write_script(script);
@@ -223,7 +222,7 @@ async fn spawn_daemon(client: &reqwest::Client, script: &serde_json::Value) -> D
             "0",
             "--bind",
             "127.0.0.1",
-            "--no-tls",
+            tls,
             "--no-tui",
             "--autonomy",
             "full",
@@ -251,7 +250,13 @@ async fn spawn_daemon(client: &reqwest::Client, script: &serde_json::Value) -> D
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
 
-    let mut daemon = DaemonRig { child, rig, port };
+    DaemonRig { child, rig, port }
+}
+
+async fn spawn_daemon(client: &reqwest::Client, script: &serde_json::Value) -> DaemonRig {
+    let mut daemon = launch_daemon(TestRig::new(), script, "--no-tls").await;
+    let deadline = tokio::time::Instant::now() + DAEMON_START_TIMEOUT;
+    let port = daemon.port;
     let probe_url = format!("http://127.0.0.1:{port}/.well-known/agent-card.json");
     loop {
         if http_get_json(client, &probe_url).await.is_some() {
@@ -524,4 +529,105 @@ async fn owner_can_import_a_login_once_without_disclosing_it() {
         !response.status().is_success(),
         "owner HTTP session cannot pose as a helper certificate"
     );
+}
+
+/// Exercise the actual /ws upgrade, bootstrap, task receipt, filtered
+/// broadcasts and live revocation using private fixture certs on loopback.
+#[tokio::test]
+async fn peer_operator_can_delegate_without_the_dashboard_observer_permissions() {
+    use futures_util::{SinkExt, StreamExt};
+    use intendant_access::access::{access_policy as policy, certs, state};
+    use intendant_peer::peer::transport::{
+        intendant::{PEER_CLIENT_HEADER, PEER_CLIENT_HEADER_VALUE},
+        pinning, tls_client,
+    };
+    use tokio_tungstenite::{
+        connect_async_tls_with_config,
+        tungstenite::{client::IntoClientRequest, Message},
+        Connector,
+    };
+
+    let rig = TestRig::new();
+    let dir = rig.home.path().join(".intendant/access-certs");
+    std::fs::create_dir_all(&dir).unwrap();
+    let names =
+        certs::ServerNames::new("127.0.0.1".parse().unwrap(), [], ["localhost".to_string()])
+            .unwrap();
+    certs::ensure_certs(&dir, &names, "fixture", false).unwrap();
+    state::write_host_label(&dir, "cloud-qa").unwrap();
+    let client = certs::issue_client_identity(&dir, "mac").unwrap();
+    let fingerprint = policy::fingerprint_pem(&client.cert_pem).unwrap();
+    policy::write_approved_identity(&dir, &fingerprint, "mac", "peer-operator", None, None)
+        .unwrap();
+    let identity = tls_client::ClientIdentityPaths {
+        cert_path: dir.join("mac.crt"),
+        key_path: dir.join("mac.key"),
+    };
+    std::fs::write(&identity.cert_path, client.cert_pem).unwrap();
+    intendant_core::state_paths::write_private_file(&identity.key_path, client.key_pem.as_bytes())
+        .unwrap();
+    let daemon=launch_daemon(rig,&serde_json::json!({"profiles":[{"steps":[
+        {"content":"Scoped reply","tool_calls":[{"name":"signal_done","arguments":{"message":"Scoped reply"}}]}
+    ]}]}),"--mtls").await;
+    let pin =
+        pinning::parse_fingerprint(&certs::read_server_cert_fingerprint(&dir).unwrap()).unwrap();
+    let config = tls_client::rustls_client_config(&[pin], Some(&identity), false)
+        .unwrap()
+        .unwrap();
+    let mut request = format!("wss://127.0.0.1:{}/ws", daemon.port)
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        PEER_CLIENT_HEADER,
+        PEER_CLIENT_HEADER_VALUE.parse().unwrap(),
+    );
+    let (mut ws, _) = connect_async_tls_with_config(
+        request,
+        None,
+        false,
+        Some(Connector::Rustls(std::sync::Arc::new(config))),
+    )
+    .await
+    .expect("scoped mTLS upgrade");
+    let mut grant_seen = false;
+    let mut accepted = false;
+    let mut done = false;
+    tokio::time::timeout(Duration::from_secs(30),async {
+        while let Some(message)=ws.next().await {
+            let Message::Text(line)=message.unwrap() else {continue};
+            let value:serde_json::Value=serde_json::from_str(&line).unwrap();
+            assert!(value.get("state").is_none() && value.get("config").is_none());
+            assert!(!matches!(value["event"].as_str(),Some("peer_state_changed"|"memory_changed"|"agenda_changed"|"presence_log")));
+            match value["event"].as_str() {
+                Some("peer_grant")=>{
+                    assert_eq!(value["profile"],"peer-operator");
+                    let ops=value["operations"].as_array().unwrap();
+                    assert!(!ops.iter().any(|op| op=="peer.inspect" || op=="access.inspect"));
+                    assert!(ops.iter().any(|op| op=="task.run"));
+                    grant_seen=true;
+                    ws.send(Message::Text(serde_json::json!({
+                        "action":"start_task","direct":true,"task":"Scoped test","delegation_id":"dg-scope-test"
+                    }).to_string().into())).await.unwrap();
+                }
+                Some("task_received")=> {
+                    assert_eq!(value["delegation_id"],"dg-scope-test");
+                    accepted=true;
+                }
+                Some("task_complete"|"done_signal")=>done=true,
+                _=>{}
+            }
+            if accepted && done {break;}
+        }
+    }).await.expect("scoped peer should receive a receipt and completion");
+    assert!(grant_seen && accepted && done);
+    policy::revoke_identity(&dir, &fingerprint).unwrap();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while let Some(Ok(frame)) = ws.next().await {
+            if frame.is_close() {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("revocation must close the existing socket");
 }

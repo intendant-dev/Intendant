@@ -372,10 +372,14 @@ fn clean_opt(value: Option<String>) -> Option<String> {
 fn configure_peer_mode(config: &mut Config, needle: &str) -> Result<reqwest::Client, String> {
     let project = crate::project::Project::detect()
         .map_err(|e| format!("--peer could not load the project configuration: {e}"))?;
+    let mut sources = vec![user_peers_file()];
+    if !config.from_session_env {
+        sources.push(crate::project::daemon_config_root(None).join("intendant.toml"));
+    }
     let peer = resolve_peer_with_user_fallback(
         &project.config.peers,
         &project.root.join("intendant.toml"),
-        &user_peers_file(),
+        &sources,
         needle,
     )?;
     // `--peer` drives the peer's stateless `/mcp` endpoint, which is
@@ -418,36 +422,32 @@ fn configure_peer_mode(config: &mut Config, needle: &str) -> Result<reqwest::Cli
     .map_err(|e| format!("peer '{needle}': failed to build TLS client: {e}"))
 }
 
-/// Two-layer `--peer` resolution: the project's `[[peer]]` entries first
-/// (unchanged behavior), then — only when the project yields ZERO matches,
-/// including when there is no project config at all — the user-level peers
-/// file. Both layers use the same matching rules ([`peer_matches`]). Because
-/// the project layer wins outright whenever it matches at all, an ambiguous
-/// match ACROSS the two layers cannot arise by construction; ambiguity
-/// within a single layer stays an error.
-///
-/// SCOPE GUARD: the user-level peers file is a `ctl --peer` RESOLUTION
-/// fallback ONLY. Daemon startup (`startup/peer_boot.rs`) must keep
-/// federating from the project config alone — a daemon that auto-federates
-/// with every peer in a machine-global file would be a semantic change
-/// nobody asked for.
+/// Project entries take priority, followed by the explicit user file and
+/// (for owner shells) the settings used by a projectless app. A match,
+/// including an ambiguous one, ends the search. Daemon boot is unchanged.
 fn resolve_peer_with_user_fallback(
     project_peers: &[crate::project::PeerConfig],
     project_config_path: &Path,
-    user_peers_path: &Path,
+    sources: &[PathBuf],
     needle: &str,
 ) -> Result<crate::project::PeerConfig, String> {
     if project_peers.iter().any(|peer| peer_matches(peer, needle)) {
         return resolve_peer(project_peers, needle).cloned();
     }
-    let user_peers = load_user_peers(user_peers_path)?;
-    if user_peers.iter().any(|peer| peer_matches(peer, needle)) {
-        return resolve_peer(&user_peers, needle).cloned();
+    let mut searched = vec![describe_peer_source(project_config_path, project_peers)];
+    for path in sources {
+        if path == project_config_path {
+            continue;
+        }
+        let peers = load_user_peers(path)?;
+        if peers.iter().any(|peer| peer_matches(peer, needle)) {
+            return resolve_peer(&peers, needle).cloned();
+        }
+        searched.push(describe_peer_source(path, &peers));
     }
     Err(format!(
-        "no configured peer matches '{needle}'; searched {} and {}",
-        describe_peer_source(project_config_path, project_peers),
-        describe_peer_source(user_peers_path, &user_peers),
+        "no configured peer matches '{needle}'; searched {}",
+        searched.join(" and ")
     ))
 }
 
@@ -482,12 +482,10 @@ fn load_user_peers(path: &Path) -> Result<Vec<crate::project::PeerConfig>, Strin
         #[serde(default, rename = "peer")]
         peers: Vec<crate::project::PeerConfig>,
     }
-    let parsed: UserPeersFile = toml::from_str(&content).map_err(|e| {
-        format!(
-            "failed to parse user-level peers file {}: {e}",
-            path.display()
-        )
-    })?;
+    // TOML diagnostics can include whole configuration lines, including
+    // bearer values. Identify the broken file without reproducing its contents.
+    let parsed: UserPeersFile = toml::from_str(&content)
+        .map_err(|_| format!("failed to parse peer configuration {}", path.display()))?;
     Ok(parsed.peers)
 }
 
@@ -5976,7 +5974,7 @@ Usage: intendant ctl [global flags] <command> [args]\n\
 Global flags:\n\
   --url URL                 MCP URL (default http://localhost:8765/mcp)\n\
   --port PORT               Dashboard/MCP port when --url is omitted\n\
-  --peer ID                 Route commands to a federated peer's /mcp over mTLS ([[peer]] label or host, from the project intendant.toml or ~/.intendant/peers.toml); authorized by the profile the peer granted this daemon\n\
+  --peer ID                 Route commands to a federated peer's /mcp over mTLS ([[peer]] label or host, from project settings, peers.toml or the owner’s app settings); authorized by the profile the peer granted this daemon\n\
   --session ID              Session id to bind to the MCP request\n\
   --managed-context MODE    vanilla or managed\n\
   --json                    Print parsed JSON where possible\n\
@@ -6682,4 +6680,46 @@ fn help_peer() {
 `task` delegates work the peer's own agent executes under its own autonomy and approvals.\n\
 --context accepts a JSON value; non-JSON text is passed through as a string."
     );
+}
+
+#[cfg(test)]
+mod paired_computer_tests {
+    use super::*;
+
+    #[test]
+    fn owner_lookup_finds_app_pairing_without_changing_lookup_precedence() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("intendant.toml");
+        let user = dir.path().join("peers.toml");
+        let project = dir.path().join("project.toml");
+        let fixture =
+            |host: &str| format!("[[peer]]\nlabel='Cloud QA'\ncard_url='https://{host}.example'\n");
+        std::fs::write(&app, fixture("app")).unwrap();
+        let sources = [user.clone(), app.clone()];
+        let resolve = |entries: &[crate::project::PeerConfig], n| {
+            resolve_peer_with_user_fallback(entries, &project, &sources[..n], "intendant:Cloud QA")
+        };
+        assert!(resolve(&[], 1).is_err());
+        assert_eq!(
+            resolve(&[], 2).unwrap().card_url.as_deref(),
+            Some("https://app.example")
+        );
+        std::fs::write(&user, fixture("user")).unwrap();
+        assert_eq!(
+            resolve(&[], 2).unwrap().card_url.as_deref(),
+            Some("https://user.example")
+        );
+        std::fs::write(&user, fixture("user") + &fixture("duplicate")).unwrap();
+        assert!(resolve(&[], 2).unwrap_err().contains("ambiguous"));
+        std::fs::write(&project, fixture("project")).unwrap();
+        assert_eq!(
+            resolve(&load_user_peers(&project).unwrap(), 2)
+                .unwrap()
+                .card_url
+                .as_deref(),
+            Some("https://project.example")
+        );
+        std::fs::write(&user, "bearer = 'fixture-secret").unwrap();
+        assert!(!resolve(&[], 2).unwrap_err().contains("fixture-secret"));
+    }
 }

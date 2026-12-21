@@ -327,6 +327,24 @@ rail without moving any authority:
   doctrine rendered concrete: the audit names the daemon, because the
   target cannot see which human sat behind the intermediary's grant.
 
+### Scoped WebSocket connections
+
+A peer with an active, matching mTLS identity can connect to `/ws` without
+the access and peer inspection permissions needed by the full dashboard.
+The gateway filters the initial state, replay, live messages, direct replies
+and recovery frames through one per-connection policy. It reconstructs only
+known federation events allowed by the granted profile. The session snapshot
+contains only the primary session ID for peers with session inspection.
+Dashboard configuration, access records, other peer inventories and unknown
+events stay off the scoped connection. Task receipts match a delegation sent on
+that socket. Browser-only frames are unavailable, and each incoming federation
+command still passes the existing operation checks. Revocation, expiry or a
+profile change closes the connection.
+
+If an older target returns HTTP 403 about the observer read set while a
+direct `ctl --peer` call works, update the **destination** daemon. The fix
+does not require upgrading a restricted peer to full control.
+
 ### The grant echo and the connected link — honesty rails
 
 Two `PeerSnapshot` fields exist so the dashboard renders what a peer row
@@ -532,17 +550,16 @@ surface (with the stage-1 display chips for discovery), and delegation
 work — reach for direct CU when this agent needs to see or drive the peer's
 screen itself.
 
-The same side-channel is reachable from the CLI with **no daemon in the
-loop**: `intendant ctl --peer <id> …` resolves the `[[peer]]` entry from the
-project's `intendant.toml` first and, when the project yields no match (or
-has no config at all), from the user-level `~/.intendant/peers.toml`
-(`$INTENDANT_HOME/peers.toml` under an overridden state root) — peers are
-machine-scoped identities, so a pairing recorded there works from any
-working directory. Both layers use the same matching rules (label
-case-insensitive, card_url host, exact card_url, or the suffix of an
-`intendant:<label>` peer id); a project match always wins, and only
-`ctl --peer` reads the user-level file — daemon boot federates from the
-project config alone. Resolution then derives the `/mcp` endpoint from the
+The CLI connects directly with `intendant ctl --peer <id> …`. It tries the
+project's `intendant.toml` first, then the user-level `~/.intendant/peers.toml`.
+For owner shells it also checks `~/.intendant/intendant.toml`, where the
+projectless app saves dashboard pairings. Both user paths follow
+`INTENDANT_HOME`. A supervised session with an injected `INTENDANT_MCP_URL`
+does not inherit the app fallback. The first matching file wins and an
+ambiguous match in that file stops lookup. Match by label, card URL or host,
+or the suffix of an `intendant:<label>` peer ID. This lookup only affects the
+CLI. Daemon startup keeps its own configuration.
+Resolution then derives the `/mcp` endpoint from the
 card_url origin and builds the same pinned mTLS client — explicit
 `client_cert`/`client_key` first (the peer-boot pairing rule; half-set
 config errors out), else the installed access identity for TLS targets.
@@ -1012,6 +1029,64 @@ Pair once per direction. Granting a laptop access to a cloud machine leaves
 the laptop's own access list unchanged. The destination checks the permission
 profile bound to each peer's mTLS identity.
 
+#### Personal pairings
+
+**Get access** and **Create a private invitation** start with **Full control ·
+my own computer** (`peer-root`). Choose a narrower profile when sharing with
+someone else. Only the destination can issue a grant. Check the request code
+and the computer's identity before selecting **Allow full control**. A private
+invitation already contains a working client key, so the dashboard asks for
+confirmation before creating a full-control invitation.
+
+Full control lets that computer run tasks, approve actions, operate the shell,
+use shared folders, change settings and use other peer connections available
+on the destination. Access administration, provider credentials and private
+user displays retain their separate owner checks. A shell is powerful in its
+own right. Grant full control only to a computer you trust with the destination.
+
+For example, to control a cloud computer from a Mac, run this on the Mac.
+
+```bash
+intendant peer request https://cloud.example:8765 --personal
+```
+
+Approve the matching request on the cloud computer. You can narrow the profile
+at approval. The following example shares one existing project for reading
+and writing.
+
+```bash
+intendant peer approve ABCD-1234 --folder /workspace/project
+```
+
+Complete the request on the Mac. The cloud computer receives no access to it.
+A CLI `request` or `invite` without `--personal` keeps the generic read-only
+fallback. An explicit `--profile` takes precedence. Older grants, agent
+enrollments and unrecognized callers do not acquire personal permissions.
+
+#### Shared folders
+
+The file APIs require both a file-capable profile and an explicit folder.
+The destination dashboard offers its project folder for full control when one
+is available. Check or change the path before granting. Clear the field to
+keep file access off. A projectless daemon needs a folder supplied by the
+owner. An incoming access request cannot choose a path on your computer.
+
+On the destination, use `intendant peer identities` to review the current
+paths. Pass `--folder` to `invite`, `approve` or `set-profile`. Repeating the
+flag specifies the complete replacement list. The following commands change
+the shares of an existing personal pairing and then clear them.
+
+```bash
+intendant peer set-profile <fingerprint> --profile peer-root --folder /workspace/app --folder /workspace/tests
+intendant peer set-profile <fingerprint> --profile peer-root --clear-folders
+```
+
+Without either flag a profile change preserves the previous paths. Folders
+must be absolute, existing directories. The daemon resolves each path and
+rejects filesystem roots and folders that contain or lie within the access
+certificate store. The file-reader profile gets read-only roots. File
+operators and full-control peers get writable roots that also permit reads.
+
 #### Peer-assisted pairing
 
 Suppose a Mac already connects to Cloud QA and you want a laptop to work
@@ -1125,7 +1200,7 @@ headless and should be approved from its own CLI/logs.
    `access_policy.rs`): the peer can view displays but holds no input.
    Upgrading is an explicit owner act — `peer approve --profile
    peer-operator` at approval time, or `peer set-profile` later. The
-   identity a `peer invite` pre-approves carries the same default.
+   identity a generic `peer invite` pre-approves carries the same default.
 
 5. Approval signs the requester's public key with the target's access CA and
    exposes only the signed client certificate to the requester. The requester's
@@ -1176,7 +1251,7 @@ client certificate to its stored profile on every request, so the new profile
 takes effect on the peer's next request with no daemon restart. Revoked
 identities cannot be edited — approve a new pairing instead.
 
-`--profile` values typed at the CLI (`request`, `approve`, `set-profile`) are
+`--profile` values typed at the CLI (`request`, `invite`, `approve`, `set-profile`) are
 validated against the canonical profile vocabulary and fail loudly on unknown
 names, listing the known profiles and aliases — a typo no longer silently
 lands as a presence-only grant. Aliases (e.g. `peer-daemon` for `peer-root`)

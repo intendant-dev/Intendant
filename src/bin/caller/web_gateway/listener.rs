@@ -2285,7 +2285,9 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                             }
                         },
                     };
-                    if !dashboard_control_grant_for_ws.allows_unfiltered_websocket_stream() {
+                    let Some(ws_authority_guard) =
+                        WsAuthorityGuard::admit(&dashboard_control_grant_for_ws)
+                    else {
                         use tokio::io::AsyncWriteExt;
                         let response = json_error(
                             "403 Forbidden",
@@ -2294,8 +2296,7 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                         let _ = stream.write_all(response.as_bytes()).await;
                         finalize_http_stream(&mut stream).await;
                         return;
-                    }
-                    let ws_authority_guard = WsAuthorityGuard;
+                    };
                     let peer_identity_for_ws = peer_connection_identity.clone();
                     let ws_stream = match tokio_tungstenite::accept_async(stream).await {
                         Ok(ws) => ws,
@@ -2718,7 +2719,10 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                                 })
                             });
                     let mut replayed_external_session_ids: HashSet<String> = HashSet::new();
-                    if let Some(log_dir) = replay_log_dir.clone() {
+                    if let Some(log_dir) = replay_log_dir
+                        .clone()
+                        .filter(|_| ws_authority_guard.reads_session_history())
+                    {
                         // Cache-fast after the first connect, but still file IO on a
                         // miss — keep it off the reactor (single-flight in the cache
                         // coalesces concurrent connects).
@@ -2776,6 +2780,9 @@ fn spawn_web_gateway_from_cert_dir_with_relay_listener(
                             .unwrap_or_default();
                     active_external_sessions.sort_by(|a, b| a.0.cmp(&b.0));
                     for (session_id, source) in active_external_sessions {
+                        if !ws_authority_guard.reads_session_history() {
+                            break;
+                        }
                         // Same early-out as the replay read above: the
                         // per-session external replay is file IO nobody can
                         // receive once the writer has exited.

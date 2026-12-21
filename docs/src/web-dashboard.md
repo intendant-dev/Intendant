@@ -1137,7 +1137,10 @@ Unified administration for how dashboards and daemons reach each other:
   drafted, or revoked inline; draft and revoked records stay visible for
   review.
 - **Pairing** lets you **Get access** to another computer or **Grant access**
-  to this one. Review incoming requests and revoke permissions here. A
+  to this one. New [personal pairings](./peer-federation.md#personal-pairings)
+  select **Full control** in one direction. Choose a narrower profile for guests.
+  Review the shared folder on the destination before approving. You can leave
+  it empty to keep the file APIs off. Review and revoke grants here. A
   [peer introduction](./peer-federation.md#peer-assisted-pairing) can supply
   the address and certificate pin. The destination still approves the request.
 - **Diagnostics** owns route health, including hosted Connect directory/link

@@ -1582,3 +1582,12 @@ html.ui-v2 #daemon-request-code:not(:empty) {
 html.ui-v2 #daemon-request-code strong {
   display:block; font:650 22px/1.4 var(--mono); letter-spacing:.08em; color:var(--iris-2);
 }
+
+html.ui-v2 #access-pane-peers .peer-grant-folder:not([hidden]) {
+  display:grid; gap:6px; margin:8px 0; font:600 12px/1.5 var(--sans); color:var(--text-2);
+}
+html.ui-v2 #access-pane-peers .peer-grant-folder input {
+  box-sizing:border-box; min-width:0; width:100%; min-height:38px; padding:8px 12px;
+  font:13px var(--sans); border:1px solid var(--line-2); border-radius:var(--r-ctl);
+  color:var(--text); background:var(--surface-2);
+}

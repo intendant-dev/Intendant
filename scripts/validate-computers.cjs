@@ -23,7 +23,7 @@ async function run() {
     const context = await browser.newContext({ viewport: {width:1280,height:870}, serviceWorkers:'block' });
     const page = await context.newPage();
     page.setDefaultTimeout(9000);
-    const errors = [], imports = [], requests = [], polls = [];
+    const errors = [], imports = [], requests = [], polls = [], invites = [];
     page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
     const html = fs.readFileSync(path.join(root,'app.html'),'utf8');
     const screenshot = async name => {
@@ -60,7 +60,17 @@ async function run() {
           {type:'intendant-ws',url:'wss://relay.example/ws',relay:true}],
         auth:{transport:{scheme:'pinned-mutual-tls',server_cert_fingerprints:[pin]}}
       });
+      if (name === '/api/project-root') return reply({project_root:'/workspace/test'});
       if (name === '/api/peers') return reply({peers:[mockPeer], introductions:[]});
+      if (name === '/api/peers/pairing/requests') return reply({requests:[
+        {request_id:'generic',status:'pending',requester_label:'Guest',code:'GUEST'},
+        {request_id:'personal',status:'pending',requester_label:'My Mac',code:'MATCH',requested_profile:'peer-root'},
+      ]});
+      if (name === '/api/peers/pairing/invite') {
+        const payload = request.postDataJSON();
+        invites.push(payload);
+        return reply({profile:payload.profile,invite:'synthetic-private-invitation'});
+      }
       if (name === '/api/peers/pairing/request-access') {
         requests.push(request.postDataJSON());
         return reply({request_id:'fixture-one',code:'112233'});
@@ -90,6 +100,30 @@ async function run() {
     await byId('peer-my-route').waitFor();
     assert.equal(await byId('peer-my-route').inputValue(), 'intendant-address-v1:' + pin + '@https://laptop.example');
     assert.equal(await byId('peer-my-route').locator('option').count(), 1);
+    const requested = id => page.locator('[data-access-request-profile="' + id + '"]');
+    assert.equal(await requested('generic').inputValue(), 'read-only-display');
+    assert.equal(await requested('personal').inputValue(), 'peer-root');
+    const accept = page.locator('[data-access-request-action="approve"][data-request-id="personal"]');
+    assert.equal(await accept.innerText(), 'Allow full control');
+    await requested('personal').selectOption('peer-operator');
+    assert.equal(await accept.innerText(), 'Approve');
+    await page.getByText('Create a private invitation instead',{exact:true}).click();
+    assert.equal(await byId('daemon-invite-profile').inputValue(),'peer-root');
+    await page.waitForFunction(()=>document.querySelector('.daemon-add-wizard .peer-grant-folder input')?.value === '/workspace/test');
+    await byId('daemon-invite-create-btn').click();
+    await byId('dashboard-confirm-cancel').click();
+    assert.equal(invites.length,0);
+    await byId('daemon-invite-create-btn').click();
+    await byId('dashboard-confirm-accept').click();
+    await page.waitForFunction(()=>document.querySelector('#daemon-invite-output').value);
+    assert.equal(invites[0].profile,'peer-root');
+    assert.deepEqual(invites[0].folders,['/workspace/test']);
+    await byId('daemon-invite-profile').selectOption('read-only-display');
+    assert.equal(await byId('daemon-invite-output').inputValue(),'');
+    await byId('daemon-invite-create-btn').click();
+    await page.waitForFunction(()=>document.querySelector('#daemon-invite-output').value);
+    assert.equal(invites[1].profile,'read-only-display');
+    assert.deepEqual(invites[1].folders,[]);
     await direction.first().click();
     await byId('peer-helper-find').click();
     await byId('peer-helper-results').getByRole('button',{name:/Cloud QA/}).click();
@@ -98,7 +132,8 @@ async function run() {
     await byId('daemon-request-btn').click();
     await byId('daemon-request-code').getByText(/112233/).waitFor();
     assert.equal(requests[0].target_url,address);
-    assert.equal(requests[0].profile,'read-only-display');
+    assert.equal(requests[0].profile,'peer-root');
+    assert.ok(!('folders' in requests[0]));
     await screenshot('pending');
     await byId('daemon-request-status').getByText(/Access granted/).waitFor();
     assert.deepEqual(polls,[{request_id:'fixture-one'}]);
@@ -136,7 +171,7 @@ async function run() {
     assert.deepEqual(imports.map(r=>r.provider),['codex','claude']);
     assert.ok(!JSON.stringify(imports).includes('excluded'));
     assert.deepEqual(errors,[]);
-    console.log('Pairing, introductions, automatic approval checks, responsive widths and account consent passed.');
+    console.log('Personal and generic permissions, invitation consent, introductions, automatic checks, responsive widths and account import passed.');
   } finally {
     await browser.close();
   }

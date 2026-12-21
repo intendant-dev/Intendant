@@ -1,5 +1,9 @@
 // A saved route, an address from another computer and an accepted
 // invitation have different authority. Only the destination can grant access.
+// Applies only to new personal pairings. Never use this as an inbound
+// request fallback, a remembered grant, or an agent enrollment default.
+const PERSONAL_PEER_PROFILE = 'peer-root';
+
 function openComputerPairing(mode, helper = '') {
   routeTo('access', 'peers');
   setDaemonPairingMode(mode);
@@ -261,9 +265,73 @@ async function completeDaemonAccessRequest() {
   }
 }
 
+// Only the target owner supplies folders, never the incoming request.
+// Keep the selected folder visible, editable and absent on profile changes.
+function peerGrantFolderPicker(select) {
+  const row = document.createElement('label');
+  row.className = 'peer-grant-folder';
+  const caption = document.createElement('span');
+  const field = document.createElement('input');
+  field.type = 'text';
+  field.autocomplete = 'off';
+  field.placeholder = 'Absolute path · leave blank for no files';
+  row.append(caption, field);
+  select.closest('.daemon-pairing-row').after(row);
+  const refresh = () => {
+    const access = peerProfileMeta(select.value).files;
+    row.hidden = !access;
+    field.disabled = !access;
+    caption.textContent = access === 'read' ? 'Folder to share for viewing' : 'Folder to share for reading and writing';
+  };
+  select.addEventListener('change', refresh);
+  refresh();
+  // A private, rooted project can be offered on the issuer's screen.
+  // Never change the selection after the owner begins interacting.
+  const initial = select.value;
+  let untouched = true;
+  const touched = () => { untouched = false; };
+  field.addEventListener('input', touched);
+  field.addEventListener('focus', touched);
+  select.addEventListener('change', touched);
+  if (initial === PERSONAL_PEER_PROFILE) {
+    daemonApi.request('api_project_root').then(response => {
+      const path = response.body?.project_root;
+      if (untouched && row.isConnected && response.ok && typeof path === 'string' && path) field.value = path;
+    }).catch(() => {});
+  }
+  return row;
+}
+
+function peerGrantFolders(select) {
+  const input = select?.closest('.peer-extra, .daemon-access-request-card')?.querySelector('.peer-grant-folder input');
+  return input && !input.disabled && input.value.trim() ? [input.value.trim()] : [];
+}
+
 function bindComputerPairing() {
-  const profiles = document.getElementById('daemon-request-profile');
-  profiles.innerHTML = renderPeerProfileOptions('read-only-display', 'peer');
+  for (const id of ['daemon-request-profile', 'daemon-invite-profile']) {
+    const select = document.getElementById(id);
+    select.innerHTML = renderPeerProfileOptions(PERSONAL_PEER_PROFILE, 'peer');
+    const personal = select.querySelector('option[value="' + PERSONAL_PEER_PROFILE + '"]');
+    personal.textContent = 'Full control · my own computer';
+    select.prepend(personal);
+    select.value = PERSONAL_PEER_PROFILE;
+  }
+  const invite = document.getElementById('daemon-invite-profile');
+  const folder = peerGrantFolderPicker(invite);
+  const showInviteAccess = () => {
+    document.getElementById('peer-invite-hint').textContent = peerProfileMeta(invite.value).summary;
+    // A displayed invite has already minted a grant. Do not let it
+    // appear to adopt the new selection after the fact.
+    const output = document.getElementById('daemon-invite-output');
+    if (output.value) {
+      output.value = '';
+      document.getElementById('daemon-invite-copy-btn').disabled = true;
+      setDaemonPairingStatus('daemon-invite-status', 'The earlier invitation is still valid. Revoke it below to remove access.', 'warn');
+    }
+  };
+  invite.addEventListener('change', showInviteAccess);
+  folder.addEventListener('input', showInviteAccess);
+  showInviteAccess();
   const on = (id, event, fn) => document.getElementById(id)?.addEventListener(event, fn);
   on('peer-copy-route', 'click', async () => {
     const route = document.getElementById('peer-my-route');

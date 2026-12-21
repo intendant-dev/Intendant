@@ -345,6 +345,10 @@ pub(crate) struct PeerListResponse {
 
 #[derive(Deserialize, Default)]
 pub(crate) struct PairingInviteRequest {
+    #[serde(default)]
+    folders: Vec<PathBuf>,
+    #[serde(default)]
+    profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     card_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -382,6 +386,8 @@ pub(crate) struct PairingAccessRequestPoll {
 
 #[derive(Deserialize, Default)]
 pub(crate) struct PairingAccessRequestDecision {
+    #[serde(default)]
+    folders: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     profile: Option<String>,
 }
@@ -516,11 +522,14 @@ pub(crate) fn peers_pairing_invite(
         card_url: req.card_url,
         label: req.label,
         client_name: req.client_name,
+        profile: req.profile,
+        folders: req.folders,
         port,
     }) {
         Ok(outcome) => {
             let response = serde_json::json!({
                 "invite": outcome.encoded,
+                "profile": outcome.profile,
                 "card_url": outcome.invite.card_url,
                 "label": outcome.invite.label,
                 "server_cert_fingerprint": outcome.server_cert_fingerprint,
@@ -533,7 +542,7 @@ pub(crate) fn peers_pairing_invite(
         }
         Err(e) => {
             let status = match &e {
-                crate::error::CallerError::Config(msg) if msg.contains("--card-url") => 400,
+                crate::error::CallerError::Config(_) => 400,
                 _ => 500,
             };
             (
@@ -821,10 +830,11 @@ pub(crate) fn peers_pairing_request_decision(
         }
     };
     let result = match op {
-        "approve" => crate::peer::access_request::approve_request(
+        "approve" => crate::peer::access_request::approve_request_with_folders(
             cert_dir,
             code_or_id,
             body.profile.as_deref(),
+            &body.folders,
         ),
         "deny" => crate::peer::access_request::deny_request(cert_dir, code_or_id),
         _ => {

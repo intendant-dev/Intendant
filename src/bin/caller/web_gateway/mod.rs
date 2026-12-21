@@ -105,6 +105,7 @@ mod access_gates;
 pub(crate) use access_gates::*;
 mod agent_card;
 pub(crate) use agent_card::*;
+mod peer_stream;
 mod ws_session;
 pub(crate) use ws_session::*;
 mod http_dispatch;
