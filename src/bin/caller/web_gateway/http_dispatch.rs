@@ -1867,6 +1867,7 @@ pub(crate) async fn serve_http_request(
             }
             RouteHandlerId::AgentAccountReceive => {
                 let response = account_import::receive(
+                    project_root.as_deref(),
                     &cert_dir,
                     &http_access_context.principal,
                     peer_connection_identity.as_ref(),
@@ -1875,7 +1876,8 @@ pub(crate) async fn serve_http_request(
                         && !relay_phone
                         && !request_authority_is_hosted(&http_access_context),
                     &route_body,
-                );
+                )
+                .await;
                 return write_api_response(stream, response, route.cors, None).await;
             }
             RouteHandlerId::ClaudeAuthStart => {

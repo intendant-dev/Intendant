@@ -950,7 +950,10 @@ case "$*" in
         IFS= read -r token
         test "$token" = fixture-user-code
         touch "$HOME/fixture-logged-in" ;;
-    "login --status") test -f "$HOME/fixture-logged-in" ;;
+    "login --status")
+        test -f "$HOME/fixture-logged-in" && exit 0
+        path="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+        test -f "$path" && test "$(cat "$path")" = "fixture-only-profile" ;;
     "logout") rm "$HOME/fixture-logged-in" ;;
     *) exit 1 ;;
 esac
@@ -1063,7 +1066,48 @@ async fn check_remote_accounts(
         .unwrap();
     again["action"] = json!("cancel");
     send(again).await.unwrap().error_for_status().unwrap();
+    // The fixture CLI accepts only its own sample bytes. Rejecting a
+    // profile must leave no login behind. The transport must not report
+    // a verified success simply because a file could be created.
+    let file = ".gemini/antigravity-cli/antigravity-oauth-token";
+    let test_profile = |content: &str| {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        owner
+            .post(format!("{origin}/api/agent-accounts/import"))
+            .header("origin", origin)
+            .json(&json!({"destination":dest,"selection":{"provider":"agy",
+                "login":{"profile":STANDARD.encode(content.as_bytes())}}}))
+            .send()
+    };
+    let rejected = test_profile("unusable-fixture").await.unwrap();
+    let status = rejected.status();
+    let result = rejected.json::<Value>().await.unwrap();
+    assert_eq!(status, 422, "{result}");
+    assert!(result["error"]
+        .as_str()
+        .unwrap()
+        .contains("Nothing was saved"));
+    assert!(!target.rig.home.path().join(file).exists());
+    assert_eq!(current().await, false);
+    let accepted = test_profile("fixture-only-profile").await.unwrap();
+    let status = accepted.status();
+    let value = accepted.json::<Value>().await.unwrap();
+    assert_eq!(status, 200, "{value}");
+    assert_eq!(value, json!({"saved":true,"verified":true}));
+    assert_eq!(current().await, true);
+    assert_eq!(
+        test_profile("a-second-profile").await.unwrap().status(),
+        409
+    );
+    assert_eq!(
+        std::fs::read(target.rig.home.path().join(file)).unwrap(),
+        b"fixture-only-profile"
+    );
+    assert!(!source.rig.home.path().join(file).exists());
     for daemon in [source, target] {
-        assert!(!daemon.log_tail().contains("fixture-user-code"));
+        let log = daemon.log_tail();
+        assert!(!log.contains("fixture-user-code"));
+        assert!(!log.contains("fixture-only-profile"));
+        assert!(!log.contains("Zml4dHVyZS1vbmx5LXByb2ZpbGU="));
     }
 }

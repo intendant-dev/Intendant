@@ -1521,7 +1521,10 @@ commands. The installers run in order and each has its own result. Select
 the same computer to check progress.
 
 The installed Mac app lists saved accounts by name. Choose one or more accounts
-and approve the transfer in macOS. For Pi, this copies only the OpenRouter key. From **Access → Computers**, choose **Copy accounts** on a direct Full control peer to
+and approve the transfer in macOS. For Pi, this copies only the OpenRouter key.
+Antigravity copies require the receiving CLI to recognize the login in a
+temporary profile first. A computer that already has a login keeps it.
+From **Access → Computers**, choose **Copy accounts** on a direct Full control peer to
 [copy a selected login](./credential-custody.md#copying-an-agent-login)
 without leaving the source dashboard. Other direct peers can offer a link
 to their dashboard, where you need your own owner access. A signed-out session links directly

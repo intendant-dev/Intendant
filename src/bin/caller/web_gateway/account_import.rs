@@ -14,6 +14,7 @@ use crate::peer::{
     },
     PeerHandle, PeerId, PeerRegistry, PeerSnapshot,
 };
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{io::Write, path::Path};
@@ -39,22 +40,41 @@ enum Provider {
     Claude,
     Kimi,
     Pi,
+    Agy,
 }
 
 impl Provider {
-    fn destination(self) -> (&'static str, &'static str, &'static str, &'static str) {
+    fn destination(
+        self,
+    ) -> (
+        &'static str,
+        Option<&'static str>,
+        &'static str,
+        &'static str,
+    ) {
         match self {
-            Self::Codex => ("oauth:codex", "CODEX_HOME", ".codex", "auth.json"),
+            Self::Agy => (
+                "oauth:agy",
+                None,
+                ".gemini/antigravity-cli",
+                "antigravity-oauth-token",
+            ),
+            Self::Codex => ("oauth:codex", Some("CODEX_HOME"), ".codex", "auth.json"),
             Self::Claude => (
                 "oauth:claude-code",
-                "CLAUDE_CONFIG_DIR",
+                Some("CLAUDE_CONFIG_DIR"),
                 ".claude",
                 ".credentials.json",
             ),
-            Self::Pi => ("oauth:pi", "PI_CODING_AGENT_DIR", ".pi/agent", "auth.json"),
+            Self::Pi => (
+                "oauth:pi",
+                Some("PI_CODING_AGENT_DIR"),
+                ".pi/agent",
+                "auth.json",
+            ),
             Self::Kimi => (
                 "oauth:kimi",
-                "KIMI_CODE_HOME",
+                Some("KIMI_CODE_HOME"),
                 ".kimi-code",
                 "credentials/kimi-code.json",
             ),
@@ -66,7 +86,7 @@ impl Provider {
             Self::Codex => crate::codex_auth_ceremony::custody_refusal().is_some(),
             Self::Claude => crate::claude_auth_ceremony::custody_refusal().is_some(),
             Self::Kimi => crate::kimi_auth_ceremony::custody_refusal().is_some(),
-            Self::Pi => crate::credential_leases::kind_is_active("oauth:pi"),
+            Self::Pi | Self::Agy => crate::credential_leases::kind_is_active(self.destination().0),
         }
     }
 }
@@ -175,7 +195,9 @@ pub(crate) async fn import_agent_account(
             .to_string(),
         );
         return match result {
+            Ok(()) if provider == Provider::Agy => agy_verified(),
             Ok(()) => saved(),
+            Err(NOT_PORTABLE) => ApiResponse::json_error(422, NOT_PORTABLE),
             Err(message) => ApiResponse::json_error(409, message),
         };
     }
@@ -194,6 +216,10 @@ const RECONNECT: &str = "The computer or its connection changed. Select it again
 const REFUSED: &str = "Check that the computer is online, up to date and allows Full control.";
 const UNCONFIRMED: &str = "Couldn’t confirm the result. Check the destination before trying again.";
 const ACK: &str = "x-intendant-account";
+const SKIPPED: &str = "Skipped. A login already exists on the destination.";
+const NOT_PORTABLE: &str =
+    "Antigravity did not accept the copy. Nothing was saved. Use Sign in instead.";
+const AGY_MAX_BYTES: usize = 16 * 1024;
 
 impl Destination {
     pub(super) fn handle(&self, registry: Option<&PeerRegistry>) -> Option<PeerHandle> {
@@ -254,9 +280,17 @@ async fn send_selected(
     login: Value,
 ) -> Result<(), &'static str> {
     let post = || expected.post(handle, "/api/agent-accounts/receive");
-    let check = post()?.json(&json!({})).send().await.map_err(|_| REFUSED)?;
+    let (prepare, expected_ack) = if provider == Provider::Agy {
+        (json!({"prepare":"agy"}), "agy-ready")
+    } else {
+        (json!({}), "ready")
+    };
+    let check = post()?.json(&prepare).send().await.map_err(|_| REFUSED)?;
+    if check.status().as_u16() == 409 && check.headers().get(ACK).is_some_and(|v| v == "exists") {
+        return Err(SKIPPED);
+    }
     if check.status() != reqwest::StatusCode::OK
-        || !check.headers().get(ACK).is_some_and(|v| v == "ready")
+        || !check.headers().get(ACK).is_some_and(|v| v == expected_ack)
     {
         return Err(REFUSED);
     }
@@ -264,17 +298,26 @@ async fn send_selected(
         return Err(RECONNECT);
     }
     let reply = post()?
+        .timeout(std::time::Duration::from_secs(20))
         .json(&json!({"provider":provider, "login":login}))
         .send()
         .await
         .map_err(|_| UNCONFIRMED)?;
     match reply.status().as_u16() {
-        200 if reply.headers().get(ACK).is_some_and(|v| v == "saved") => Ok(()),
+        200 if reply.headers().get(ACK).is_some_and(|v| {
+            v == if provider == Provider::Agy {
+                "agy-verified"
+            } else {
+                "saved"
+            }
+        }) =>
+        {
+            Ok(())
+        }
+        422 if provider == Provider::Agy => Err(NOT_PORTABLE),
         403 => Err(REFUSED),
         400 => Err(INVALID),
-        409 if reply.headers().get(ACK).is_some_and(|v| v == "exists") => {
-            Err("Skipped. A login file already exists on the destination.")
-        }
+        409 if reply.headers().get(ACK).is_some_and(|v| v == "exists") => Err(SKIPPED),
         409 => Err(
             "The destination cannot save this login. Check its account settings or sign in there.",
         ),
@@ -298,7 +341,8 @@ pub(super) fn direct_full_control(
         })
 }
 
-pub(super) fn receive(
+pub(super) async fn receive(
+    project: Option<&Path>,
     cert_dir: &Path,
     actor: &AccessPrincipal,
     peer: Option<&PeerConnectionIdentity>,
@@ -316,7 +360,48 @@ pub(super) fn receive(
             headers: vec![(ACK, "ready".into()), ("Cache-Control", "no-store".into())],
         };
     }
-    // This parser accepts a login only. It never accepts a destination.
+    // Only the versioned Antigravity preflight permits the sender to
+    // transmit the opaque profile. Earlier receivers will refuse this.
+    if serde_json::from_str::<Value>(body).is_ok_and(|v| v == json!({"prepare":"agy"})) {
+        return match agy_destination(project).await {
+            Ok(_) => ApiResponse::Json {
+                status: 200,
+                body: JsonBody::Value(json!({"ready":true})),
+                headers: vec![
+                    (ACK, "agy-ready".into()),
+                    ("Cache-Control", "no-store".into()),
+                ],
+            },
+            Err(message) => agy_error(message),
+        };
+    }
+    // The receiver accepts a selection, never a forwarding destination.
+    let Ok(request) = serde_json::from_str::<Import>(body) else {
+        return ApiResponse::json_error(400, INVALID);
+    };
+    if request.provider == Provider::Agy {
+        let Ok(_change) = super::account_action::CHANGE.try_lock() else {
+            return agy_error(REFUSED);
+        };
+        let result = verify_and_install_agy(project, &request, || {
+            direct_full_control(cert_dir, actor, peer, direct)
+        })
+        .await;
+        crate::credential_audit::record_with_origin(
+            "account_import",
+            "oauth:agy",
+            "",
+            &actor.id,
+            "peer",
+            if result.is_ok() {
+                "verified"
+            } else {
+                "refused"
+            }
+            .to_string(),
+        );
+        return result.map_or_else(agy_error, |()| agy_verified());
+    }
     let mut response = save_selected(actor, body, "peer");
     if let ApiResponse::Json {
         status,
@@ -331,6 +416,110 @@ pub(super) fn receive(
         }
     }
     response
+}
+
+fn agy_verified() -> ApiResponse {
+    ApiResponse::Json {
+        status: 200,
+        body: JsonBody::Value(json!({"saved":true,"verified":true})),
+        headers: vec![
+            (ACK, "agy-verified".into()),
+            ("Cache-Control", "no-store".into()),
+        ],
+    }
+}
+
+fn agy_error(message: &'static str) -> ApiResponse {
+    let status = match message {
+        INVALID => 400,
+        NOT_PORTABLE => 422,
+        REFUSED => 403,
+        _ => 409,
+    };
+    let mut response = ApiResponse::json_error(status, message);
+    if let ApiResponse::Json { headers, .. } = &mut response {
+        headers.push(("Cache-Control", "no-store".into()));
+        if message == EXISTS {
+            headers.push((ACK, "exists".into()));
+        }
+    }
+    response
+}
+
+fn agy_bytes(login: &Value) -> Result<Vec<u8>, &'static str> {
+    let object = login
+        .as_object()
+        .filter(|obj| obj.len() == 1)
+        .ok_or(INVALID)?;
+    let encoded = object
+        .get("profile")
+        .and_then(Value::as_str)
+        .filter(|s| s.len() <= AGY_MAX_BYTES.div_ceil(3) * 4)
+        .ok_or(INVALID)?;
+    let bytes = BASE64.decode(encoded).map_err(|_| INVALID)?;
+    if bytes.is_empty() || bytes.len() > AGY_MAX_BYTES || bytes.iter().all(u8::is_ascii_whitespace)
+    {
+        return Err(INVALID);
+    }
+    Ok(bytes)
+}
+
+async fn agy_destination(project: Option<&Path>) -> Result<std::path::PathBuf, &'static str> {
+    if Provider::Agy.managed() || crate::auth_ceremony::manager().live_provider().is_some() {
+        return Err(REFUSED);
+    }
+    let home = standard_home(Provider::Agy).ok_or(UNSAFE)?;
+    let (_, _, directory, file) = Provider::Agy.destination();
+    if home.join(directory).join(file).symlink_metadata().is_ok() {
+        return Err(EXISTS);
+    }
+    match super::routes_agy_auth::logged_in(project).await {
+        Some(false) => Ok(home),
+        Some(true) => Err(EXISTS),
+        None => Err(REFUSED),
+    }
+}
+
+async fn verify_and_install_agy(
+    project: Option<&Path>,
+    request: &Import,
+    still_allowed: impl Fn() -> bool,
+) -> Result<(), &'static str> {
+    agy_bytes(&request.login)?;
+    let home = agy_destination(project).await?;
+    let trial = tempfile::Builder::new()
+        .prefix("intendant-login-")
+        .tempdir()
+        .map_err(|_| FAILED)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(trial.path(), std::fs::Permissions::from_mode(0o700))
+            .map_err(|_| UNSAFE)?;
+    }
+    #[cfg(windows)]
+    crate::platform::set_owner_private_permissions(trial.path()).map_err(|_| UNSAFE)?;
+    // An OS login, shared service or cache must not pass the test by itself.
+    if super::routes_agy_auth::login_status_in(Some(trial.path())).await != Some(false) {
+        return Err(REFUSED);
+    }
+    save(trial.path(), request)?;
+    if super::routes_agy_auth::login_status_in(Some(trial.path())).await != Some(true) {
+        return Err(NOT_PORTABLE);
+    }
+    // A CLI may rotate its credential while checking. Never install stale
+    // input or adopt unrelated output from the verification process.
+    let staged = login_path(trial.path(), Provider::Agy)?;
+    if crate::platform::path_leaf_is_symlink_or_reparse(&staged).unwrap_or(true)
+        || std::fs::read(&staged).map_err(|_| NOT_PORTABLE)? != agy_bytes(&request.login)?
+    {
+        return Err(NOT_PORTABLE);
+    }
+    trial.close().map_err(|_| FAILED)?;
+    if agy_destination(project).await? != home || !still_allowed() {
+        return Err(REFUSED);
+    }
+    save(&home, request)
 }
 
 fn saved() -> ApiResponse {
@@ -351,7 +540,8 @@ fn standard_home(provider: Provider) -> Option<std::path::PathBuf> {
         return None;
     };
     let (_, variable, directory, _) = provider.destination();
-    if std::env::var_os(variable)
+    if variable
+        .and_then(std::env::var_os)
         .filter(|v| !v.is_empty())
         .is_some_and(|dir| Path::new(&dir) != home.join(directory))
     {
@@ -387,6 +577,9 @@ fn save_selected(actor: &AccessPrincipal, body: &str, origin: &str) -> ApiRespon
         return ApiResponse::json_error(400, INVALID);
     };
     let provider = request.provider;
+    if provider == Provider::Agy {
+        return ApiResponse::json_error(400, "Choose Antigravity on the sending Mac.");
+    }
     if cfg!(target_os = "macos") && provider == Provider::Claude {
         return ApiResponse::json_error(
             409,
@@ -425,6 +618,10 @@ fn save_selected(actor: &AccessPrincipal, body: &str, origin: &str) -> ApiRespon
 fn project_login(request: &Import) -> Result<Value, &'static str> {
     let raw = &request.login;
     let (tokens, access, refresh, metadata): (&Value, _, _, &[&str]) = match request.provider {
+        Provider::Agy => {
+            agy_bytes(raw)?;
+            return Ok(raw.clone());
+        }
         Provider::Pi => {
             // A Pi file may also contain other accounts or a command that
             // resolves a secret. Only a literal OpenRouter key can travel.
@@ -504,7 +701,7 @@ fn project_login(request: &Import) -> Result<Value, &'static str> {
         }
         Provider::Claude => json!({"claudeAiOauth":login}),
         Provider::Kimi => login,
-        Provider::Pi => unreachable!("handled above"),
+        Provider::Pi | Provider::Agy => unreachable!("handled above"),
     })
 }
 
@@ -621,7 +818,11 @@ fn save(home: &Path, request: &Import) -> Result<(), &'static str> {
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| FAILED)?;
     #[cfg(windows)]
     crate::platform::set_owner_private_permissions(temp.path()).map_err(|_| UNSAFE)?;
-    serde_json::to_writer(&mut temp, &login).map_err(|_| FAILED)?;
+    if request.provider == Provider::Agy {
+        temp.write_all(&agy_bytes(&login)?).map_err(|_| FAILED)?;
+    } else {
+        serde_json::to_writer(&mut temp, &login).map_err(|_| FAILED)?;
+    }
     temp.flush().map_err(|_| FAILED)?;
     temp.as_file().sync_all().map_err(|_| FAILED)?;
     if let Some(bytes) = old {
@@ -749,6 +950,40 @@ mod tests {
             assert_eq!(actual["elsewhere"], previous["elsewhere"]);
             assert_eq!(actual["openrouter"], login.login["openrouter"]);
             assert_eq!(save(home.path(), &login), Err(EXISTS));
+        }
+    }
+
+    #[test]
+    fn agy_import_is_bounded_opaque_and_create_only() {
+        let home = private_home();
+        let sample = [0x80, 0, 1, 0xff, 10];
+        for malformed in [
+            json!({}),
+            json!({"profile":""}),
+            json!({"profile":"!!!"}),
+            json!({"profile":"IA=="}),
+            json!({"profile":BASE64.encode(sample),"extra":true}),
+            json!({"profile":BASE64.encode(vec![4;AGY_MAX_BYTES+1])}),
+        ] {
+            assert_eq!(agy_bytes(&malformed), Err(INVALID));
+        }
+        let req = Import {
+            provider: Provider::Agy,
+            login: json!({"profile":BASE64.encode(sample)}),
+        };
+        save(home.path(), &req).unwrap();
+        let path = home
+            .path()
+            .join(".gemini/antigravity-cli/antigravity-oauth-token");
+        assert_eq!(std::fs::read(&path).unwrap(), sample);
+        assert_eq!(save(home.path(), &req), Err(EXISTS));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
     }
 

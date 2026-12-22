@@ -245,9 +245,9 @@ async function run() {
       window.accountMessages = [];
       window.webkit = {messageHandlers:{accountPicker:{postMessage:async req=>{
         window.accountMessages.push(req);
-        if (req.action==='available') return ['codex','pi'];
+        if (req.action==='available') return ['codex','pi','agy'];
         if (!window.ownerApproved) return {cancelled:true};
-        return {results:{codex:'exists',pi:'saved'}};
+        return {results:{codex:'exists',pi:'saved',agy:window.rejectProfile?'not_portable':'verified'}};
       }}}};
     });
     await byId('account-copy').evaluate((card,id)=>card.openForPeer(id),destination.peer_id);
@@ -296,8 +296,15 @@ async function run() {
     await byId('saved-account-result').getByText(/Copied to Cloud QA/).waitFor();
     assert.match(await byId('saved-account-result').innerText(),/Skipped/);
     assert.deepEqual((await page.evaluate(()=>window.accountMessages)).at(-1),
-      {action:'copy',destination,accounts:['codex','pi']});
+      {action:'copy',destination,accounts:['codex','pi','agy']});
+    await byId('saved-account-result').getByText(/Antigravity · Copied and verified on Cloud QA/).waitFor();
     assert.ok(await byId('saved-account-send').isDisabled());
+    await page.evaluate(()=>{window.rejectProfile=true;});
+    await saved.getByRole('checkbox',{name:'Antigravity'}).check();
+    await byId('saved-account-send').click();
+    await byId('saved-account-result').getByText(/Antigravity · .*Nothing was saved/).waitFor();
+    assert.deepEqual((await page.evaluate(()=>window.accountMessages)).at(-1),
+      {action:'copy',destination,accounts:['agy']});
     assert.equal(imports.length,4,'Native copy must not submit credentials through JavaScript');
     await byId('account-copy-target').selectOption('');
     assert.ok(!await saved.isVisible());

@@ -269,18 +269,27 @@ Browser dashboards can still import manually selected files. Choose
 **This computer** for a local import.
 
 Supported accounts include Codex, Claude Code on Linux and Windows destinations,
-Kimi Code and Pi. For Pi, only the literal OpenRouter key is copied. Other providers,
+Kimi Code, Pi and Antigravity. For Pi, only the literal OpenRouter key is copied. Other providers,
 environment references and secret-manager commands stay on the source. The
 destination can have other Pi accounts. An existing OpenRouter entry is
 never replaced. Disconnecting a computer
 does not revoke the key. You can revoke it in OpenRouter.
 
-For Keychain logins, Antigravity or custom homes, use the provider sign-in
-controls. The operation accepts one selected login per request and reports each
-result separately. It creates a private file, or adds the missing OpenRouter
-entry under the Pi file lock. The sender selects only the supported credential
-fields. The receiver
-validates the selection again and records only metadata in the custody trail.
+For Antigravity, the installed Mac app offers the CLI’s saved profile when
+a supported file is present. The receiver checks for an existing login before
+the transfer. It runs the installed `agy login --status` with a fresh private
+home before and after staging the copy. The empty home must be signed out,
+and the staged profile must be accepted without changes. The receiver then
+checks the live grant and destination again before saving. A failed check
+leaves the original login location untouched. This checks the CLI’s sign-in
+status, not access to any particular Google project or model.
+
+For Keychain-only logins, rejected profiles or custom homes, use the selected
+computer’s provider sign-in. Each result is reported separately. Transfers
+create a private file or add a missing OpenRouter entry under the Pi file
+lock. Structured stores are filtered to the supported fields. The dedicated
+Antigravity profile is bounded and preserved byte for byte. The custody
+trail records only metadata.
 
 Treat the copy as a persistent login. A refresh token can keep the account
 usable after you disconnect. Token rotation can require a new login on either

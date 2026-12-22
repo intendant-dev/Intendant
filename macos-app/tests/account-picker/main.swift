@@ -50,7 +50,17 @@ func test() throws {
     // An invalid body should not be parsed by the availability check.
     try Data("fixture".utf8).write(to: fixture)
     try fm.createSymbolicLink(at:root.appendingPathComponent(".codex"),withDestinationURL:dir)
+    let agyDir = root.appendingPathComponent(".gemini/antigravity-cli", isDirectory:true)
+    try fm.createDirectory(at:agyDir,withIntermediateDirectories:true)
+    let agyFile=agyDir.appendingPathComponent("antigravity-oauth-token")
+    let opaque=Data([0x80,0x01,0x00,0xff,0x0a])
+    try opaque.write(to:agyFile)
     typealias Agent = AccountPicker.Account
+    precondition(Agent.agy.regularFile(in:root)==agyFile)
+    precondition(Agent.agy.selectedLogin(opaque)?["profile"] as? String == opaque.base64EncodedString())
+    precondition(Agent.agy.selectedLogin(Data()) == nil)
+    precondition(Agent.agy.selectedLogin(Data(repeating:1,count:16385)) == nil)
+    precondition(Agent.codex.selectedLogin(opaque) == nil)
     precondition(Agent.codex.regularFile(in: root) == nil)
     precondition(Agent.pi.regularFile(in: root) != nil)
     let item: [String: Any] = ["openrouter": ["type":"api_key","key":"sk-or-fixture","other":"omit"],
@@ -77,7 +87,7 @@ func test() throws {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         }
         if host == "backend" {
-            precondition(page.result as? [String] == ["pi"],"expected just the synthetic Pi account")
+            precondition(page.result as? [String] == ["pi","agy"],"expected only the two synthetic accounts")
         } else {
             precondition(page.result is String, "foreign origins must be refused")
         }

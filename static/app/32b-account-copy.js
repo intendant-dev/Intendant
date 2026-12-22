@@ -128,7 +128,7 @@ function renderAccountCopy() {
       return;
     }
     savedResult.textContent = '';
-    const ids = ['codex','claude','kimi','pi'].filter(id => available.includes(id));
+    const ids = ['codex','claude','kimi','pi','agy'].filter(id => available.includes(id));
     if (!ids.length) {saved.hidden = true; return;}
     for (const id of ids) {
       const row = document.createElement('label');
@@ -166,6 +166,8 @@ function renderAccountCopy() {
     savedResult.textContent = 'Approve the copy on this Mac.';
     const messages = {
       saved:'Copied to ' + selectedName(), exists:'Already has a login. Skipped.',
+      verified:'Copied and verified on ' + selectedName() + '.',
+      not_portable:'The CLI couldn’t use this copy. Nothing was saved. Use Sign in above.',
       unavailable:'This login is no longer available.', unsupported:'Sign in on the destination.',
       refused:'Check the connection and Full control grant.', unconfirmed:'Couldn’t verify the copy.'
     };
@@ -175,7 +177,7 @@ function renderAccountCopy() {
       if (receipt?.cancelled) { savedResult.textContent = 'Cancelled. No accounts were copied.'; return; }
       savedResult.textContent = accounts.map(id => {
         const status = receipt?.results?.[id];
-        if (status === 'saved' || status === 'exists') chosen.find(c => c.value === id).checked = false;
+        if (status === 'saved' || status === 'verified' || status === 'exists') chosen.find(c => c.value === id).checked = false;
         return accountLabel(id) + ' · ' + (messages[status] || messages.unconfirmed);
       }).join('\n');
     } catch {

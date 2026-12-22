@@ -39,7 +39,7 @@ final class AccountPicker: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     enum Account: String, Codable, CaseIterable {
-        case codex, claude, kimi, pi
+        case codex, claude, kimi, pi, agy
 
         var name: String {
             switch self {
@@ -47,6 +47,7 @@ final class AccountPicker: NSObject, WKScriptMessageHandlerWithReply {
             case .claude: return "Claude Code"
             case .kimi: return "Kimi Code"
             case .pi: return "Pi (OpenRouter API key)"
+            case .agy: return "Antigravity"
             }
         }
 
@@ -59,6 +60,7 @@ final class AccountPicker: NSObject, WKScriptMessageHandlerWithReply {
             case .claude: components = [".claude", ".credentials.json"]
             case .kimi: components = [".kimi-code", "credentials", "kimi-code.json"]
             case .pi: components = [".pi", "agent", "auth.json"]
+            case .agy: components = [".gemini", "antigravity-cli", "antigravity-oauth-token"]
             }
             var url = home
             for (index, part) in components.enumerated() {
@@ -69,15 +71,28 @@ final class AccountPicker: NSObject, WKScriptMessageHandlerWithReply {
                       (a[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
                       let mode = a[.posixPermissions] as? NSNumber, mode.intValue & 0o022 == 0
                 else { return nil }
-                if last, !(1...131072).contains((a[.size] as? NSNumber)?.intValue ?? 0) { return nil }
+                if last, !(1...maxBytes).contains((a[.size] as? NSNumber)?.intValue ?? 0) { return nil }
             }
             return url
+        }
+
+        var maxBytes: Int { self == .agy ? 16384 : 131072 }
+
+        // Only after device-owner authorization. The CLI owns the format
+        // of its one-purpose file. Preserve its bytes and let the receiving
+        // CLI verify the copy. This value never enters the WebKit reply.
+        func selectedLogin(_ data: Data) -> [String:Any]? {
+            guard !data.isEmpty, data.count <= maxBytes else { return nil }
+            if self == .agy { return ["profile": data.base64EncodedString()] }
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String:Any] else { return nil }
+            return projection(object)
         }
 
         // Discard unrelated providers, custom commands and MCP secrets
         // before even the loopback hop. Rust validates the projection again.
         func projection(_ raw: [String:Any]) -> [String:Any]? {
             switch self {
+            case .agy: return nil
             case .pi:
                 guard let entry = raw["openrouter"] as? [String:Any],
                       entry["type"] as? String == "api_key",
@@ -146,7 +161,7 @@ final class AccountPicker: NSObject, WKScriptMessageHandlerWithReply {
             }
             @MainActor func loopback(_ path: String, body: Data? = nil) async throws -> (Data, Int) {
                 guard current(), let url = URL(string: origin + path) else { throw URLError(.cancelled) }
-                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 36)
                 request.setValue(token, forHTTPHeaderField: "x-intendant-loopback-token")
                 request.setValue(origin, forHTTPHeaderField: "Origin")
                 if let body {
@@ -180,9 +195,8 @@ final class AccountPicker: NSObject, WKScriptMessageHandlerWithReply {
                       let file = try? FileHandle(forReadingFrom: url)
                 else { results[id] = "unavailable"; continue }
                 defer { try? file.close() }
-                guard let bytes = try? file.read(upToCount: 131073), bytes.count <= 131072,
-                      let raw = try? JSONSerialization.jsonObject(with: bytes) as? [String:Any],
-                      let login = account.projection(raw),
+                guard let bytes = try? file.read(upToCount: account.maxBytes + 1),
+                      let login = account.selectedLogin(bytes),
                       let body = try? JSONSerialization.data(withJSONObject: [
                         "destination": ["peer_id":target.peer_id, "origin":target.origin, "label":target.label, "pin":target.pin],
                         "selection": ["provider":id, "login":login] as [String:Any]
@@ -191,7 +205,10 @@ final class AccountPicker: NSObject, WKScriptMessageHandlerWithReply {
                 do {
                     let (data, code) = try await loopback("/api/agent-accounts/import", body: body)
                     let response = try? JSONSerialization.jsonObject(with: data) as? [String:Any]
-                    if code == 200 && response?["saved"] as? Bool == true { results[id] = "saved" }
+                    if code == 200 && response?["saved"] as? Bool == true {
+                        results[id] = account == .agy ? (response?["verified"] as? Bool == true ? "verified" : "unconfirmed") : "saved"
+                    }
+                    else if code == 422 && account == .agy { results[id] = "not_portable" }
                     else if code == 409 && (response?["error"] as? String)?.hasPrefix("Skipped.") == true { results[id] = "exists" }
                     else { results[id] = code == 400 ? "unsupported" : "refused" }
                 } catch { results[id] = "unconfirmed" }

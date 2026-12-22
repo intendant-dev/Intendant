@@ -164,8 +164,30 @@ pub(super) async fn logged_in(root: Option<&Path>) -> Option<bool> {
     if command(root) != "agy" {
         return None;
     }
+    login_status_in(None).await
+}
+
+/// Verify an imported profile using the installed CLI, independently of
+/// the daemon's signed-in user, configuration and caches.
+pub(super) async fn login_status_in(home: Option<&Path>) -> Option<bool> {
     let mut cmd = external_agent::spawn_backend_command(&AgentBackend::Agy, "agy");
     external_agent::apply_external_child_env_policy(&mut cmd);
+    if let Some(home) = home {
+        cmd.current_dir(home);
+        for var in [
+            "HOME",
+            "USERPROFILE",
+            "TMPDIR",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_DATA_HOME",
+            "XDG_RUNTIME_DIR",
+            "APPDATA",
+            "LOCALAPPDATA",
+        ] {
+            cmd.env(var, home);
+        }
+    }
     cmd.args(["login", "--status"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

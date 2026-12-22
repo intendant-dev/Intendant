@@ -1371,6 +1371,7 @@ pub(crate) fn status_reason(status: u16) -> &'static str {
         409 => "409 Conflict",
         413 => "413 Payload Too Large",
         416 => "416 Range Not Satisfiable",
+        422 => "422 Unprocessable Content",
         429 => "429 Too Many Requests",
         500 => "500 Internal Server Error",
         // The peers family's relay-failure class (peer_error_response,
