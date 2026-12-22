@@ -209,8 +209,10 @@ impl DaemonRig {
 }
 
 async fn launch_daemon(rig: TestRig, script: &serde_json::Value, tls: &str) -> DaemonRig {
-    std::fs::write(rig.project.path().join("intendant.toml"), "")
-        .expect("mark the daemon rig's project root");
+    let config = rig.project.path().join("intendant.toml");
+    if !config.exists() {
+        std::fs::write(config, "").expect("mark the daemon rig's project root");
+    }
     let script_path = rig.write_script(script);
     let log = std::fs::File::create(rig.home.path().join("daemon.log")).expect("daemon log");
     let mut cmd = rig.command();
@@ -730,4 +732,113 @@ async fn full_control_peer_terminal_runs_without_folders_and_stops_on_downgrade(
     )
     .unwrap();
     assert_eq!(read().await.unwrap().status(), 403);
+}
+
+/// Exercise the source dashboard's owner endpoint, registry, exact pinned
+/// mTLS connection and destination. Both CLI homes belong to this test.
+#[tokio::test]
+async fn owner_copies_a_selected_login_to_one_paired_computer() {
+    use intendant_access::access::access_policy as policy;
+    use intendant_peer::peer::transport::{
+        intendant::{PEER_CLIENT_HEADER, PEER_CLIENT_HEADER_VALUE},
+        pinning, tls_client,
+    };
+    use serde_json::{json, Value};
+    let (target, dir, fingerprint, identity, pin) = paired_daemon("peer-root").await;
+    let rig = TestRig::new();
+    let port = target.port;
+    std::fs::write(
+        rig.project.path().join("intendant.toml"),
+        format!(
+            r#"[[peer]]
+label = "Cloud QA"
+card_url = "https://127.0.0.1:{port}/.well-known/agent-card.json"
+via_urls = ["wss://127.0.0.1:{port}/ws"]
+client_cert = {}
+client_key = {}
+pinned_fingerprints = ["{}"]
+"#,
+            json!(identity.cert_path),
+            json!(identity.key_path),
+            pinning::format_fingerprint(&pin)
+        ),
+    )
+    .unwrap();
+    let source = launch_daemon(rig, &json!({"profiles":[]}), "--no-tls").await;
+    let origin = format!("http://127.0.0.1:{}", source.port);
+    let owner = source.authed_client();
+    let dest = tokio::time::timeout(Duration::from_secs(35), async {
+        loop {
+            if let Some(list) = http_get_json(&owner, &format!("{origin}/api/peers")).await {
+                if let Some(d) = list["account_destinations"]
+                    .as_array()
+                    .and_then(|a| a.first())
+                {
+                    break d.clone();
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no pinned full-control destination: {}", source.log_tail()));
+    assert_eq!(dest["pin"], pinning::format_fingerprint(&pin));
+    assert_eq!(dest["origin"], format!("https://127.0.0.1:{port}"));
+    let endpoint = format!("{origin}/api/agent-accounts/import");
+    let marker = "synthetic-peer-copy-regression";
+    let selection = json!({"provider":"codex","login":{
+        "tokens":{"access_token":marker,"refresh_token":"fixture-refresh"},
+        "unused":"excluded-from-copy"}});
+    let local = source.rig.home.path().join(".codex/auth.json");
+    let remote = target.rig.home.path().join(".codex/auth.json");
+    let send = |d: &Value| {
+        owner
+            .post(&endpoint)
+            .header("origin", &origin)
+            .json(&json!({"destination":d,"selection":selection}))
+            .send()
+    };
+    for key in ["origin", "pin", "peer_id", "label"] {
+        let mut changed = dest.clone();
+        changed[key] = json!("unconfirmed");
+        assert_eq!(send(&changed).await.unwrap().status(), 409);
+        assert!(!remote.exists() && !local.exists());
+    }
+    let agent =
+        tls_client::reqwest_client(Duration::from_secs(8), &[pin], Some(&identity)).unwrap();
+    let peer_post = |path: &str, v: &Value| {
+        agent
+            .post(format!(
+                "https://127.0.0.1:{port}/api/agent-accounts/{path}"
+            ))
+            .header(PEER_CLIENT_HEADER, PEER_CLIENT_HEADER_VALUE)
+            .json(v)
+            .send()
+    };
+    let chained = json!({"destination":dest,"selection":selection});
+    assert_eq!(peer_post("import", &chained).await.unwrap().status(), 403);
+    assert_eq!(peer_post("receive", &chained).await.unwrap().status(), 400);
+    assert!(!remote.exists());
+    for expected in [200, 409] {
+        let response = send(&dest).await.unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        assert!(!text.contains(marker));
+        assert_eq!(status, expected, "{text}");
+        assert!(!local.exists());
+        let stored = std::fs::read_to_string(&remote).unwrap();
+        assert!(stored.contains(marker) && !stored.contains("excluded-from-copy"));
+    }
+    policy::set_identity_profile_and_folders(
+        &dir,
+        &fingerprint,
+        "file-operator",
+        Some(&[target.rig.project.path().into()]),
+    )
+    .unwrap();
+    assert_eq!(
+        peer_post("receive", &selection).await.unwrap().status(),
+        403
+    );
+    assert!(!source.log_tail().contains(marker) && !target.log_tail().contains(marker));
 }

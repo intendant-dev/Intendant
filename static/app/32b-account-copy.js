@@ -1,4 +1,4 @@
-// Destination-only import. Resolve neither filenames on the controller nor
+// Owner-selected files only. Resolve neither filenames on the controller nor
 // source accounts in the background. Only selected OAuth fields cross the
 // browser boundary, even when the file contains unrelated MCP authorizations.
 function selectedAgentLogin(input) {
@@ -33,6 +33,16 @@ function accountCopyOwner() {
     daemonApi.availability('api_agent_account_import').ok;
 }
 
+function openPeerAccountCopy(id) {
+  if (!id || !accountCopyOwner()) {
+    showControlToast('error', 'Use your local owner dashboard to copy accounts.');
+    return;
+  }
+  routeTo('settings', 'accounts');
+  renderAccountCopy();
+  document.getElementById('account-copy')?.openForPeer?.(id);
+}
+
 function renderAccountCopy() {
   const card = document.getElementById('account-copy');
   if (!card) return;
@@ -44,8 +54,10 @@ function renderAccountCopy() {
   const clear = document.getElementById('account-copy-clear');
   const destination = document.getElementById('account-copy-destination');
   card.hidden = !accountCopyOwner();
-  destination.textContent = [selfHostLabel, location.host].filter(Boolean).join(' · ') || 'this computer';
-  if (card.hidden) card.open = false;
+  if (card.hidden) {
+    card.open = false;
+    return;
+  }
   if (card.dataset.ready) return;
   card.dataset.ready = '1';
   // Keep file handles only while reviewing. Never put credentials into the
@@ -53,6 +65,57 @@ function renderAccountCopy() {
   let choices = [];
   let version = 0;
   let busy = false;
+  const select = document.getElementById('account-copy-target');
+  let targets = new Map();
+  let nextPeer = '';
+  let refresh = 0;
+  const localName = () => selfHostLabel || location.host || 'This computer';
+  function selectedName() {
+    return targets.get(select.value)?.label || (select.value ? select.value : localName());
+  }
+  function describeTarget() {
+    const target = targets.get(select.value);
+    destination.textContent = target
+      ? target.origin + ' · Certificate ' + target.pin.slice(0, 12) + '…'
+      : 'Only connected computers with Full control and a pinned certificate appear here.';
+    submit.textContent = target ? 'Copy to ' + selectedName() : 'Copy accounts';
+  }
+  async function loadDestinations(preferred) {
+    const current = ++refresh;
+    reset();
+    targets.clear();
+    select.replaceChildren(new Option('Checking computers…', ''));
+    select.disabled = choose.disabled = files.disabled = true;
+    destination.textContent = '';
+    const response = await daemonApi.request('api_peers').catch(() => null);
+    if (current !== refresh || !card.open || !accountCopyOwner()) return;
+    const entries = response?.ok ? response.body?.account_destinations : null;
+    select.replaceChildren(new Option('This computer · ' + localName(), ''));
+    for (const target of Array.isArray(entries) ? entries : []) {
+      if (!target?.peer_id || !/^[a-f0-9]{64}$/.test(target.pin) || !target.origin) continue;
+      targets.set(target.peer_id, target);
+      select.add(new Option((target.label || target.peer_id) + ' · ' + target.origin, target.peer_id));
+    }
+    if (preferred && !targets.has(preferred)) {
+      // Never let a lost peer turn into a local import.
+      select.replaceChildren(new Option('Computer unavailable', ''));
+      destination.textContent = 'Check Full control and the connection, then open Copy accounts again.';
+      return;
+    }
+    select.value = preferred || '';
+    select.disabled = choose.disabled = files.disabled = false;
+    describeTarget();
+    if (preferred) {
+      card.scrollIntoView({block:'center'});
+      choose.focus({preventScroll:true});
+    }
+  }
+  card.openForPeer = id => {
+    if (busy) return;
+    if (card.open) loadDestinations(id);
+    else { nextPeer = id; card.open = true; }
+  };
+  select.addEventListener('change', () => { reset(); describeTarget(); });
   function reset() {
     version++;
     choices = [];
@@ -70,7 +133,12 @@ function renderAccountCopy() {
       return item;
     } catch { return null; }
   }
-  card.addEventListener('toggle', () => { if (!card.open && !busy) reset(); });
+  card.addEventListener('toggle', () => {
+    if (busy) return;
+    if (card.open) loadDestinations(nextPeer);
+    else { refresh++; reset(); }
+    nextPeer = '';
+  });
   clear.addEventListener('click', reset);
   choose.addEventListener('click', () => files.click());
   files.addEventListener('change', async () => {
@@ -104,20 +172,24 @@ function renderAccountCopy() {
     submit.hidden = clear.hidden = !choices.length;
   });
   submit.addEventListener('click', async () => {
-    if (busy || !choices.length || !accountCopyOwner()) return;
+    if (busy || select.disabled || !choices.length || !accountCopyOwner()) return;
+    const peer = targets.get(select.value);
+    if (select.value && !peer) return;
+    const name = selectedName();
     const batch = [...choices];
     const names = batch.map(c => AGENT_SIGNIN_PROVIDERS[c.provider].label).join(', ');
     const current = version;
     const accepted = await showDashboardConfirm({
-      title: 'Copy accounts to ' + destination.textContent + '?',
-      message: names + ' will be saved on this computer. Existing login files will be skipped.',
+      title: 'Copy accounts to ' + name + '?',
+      message: names + ' will be saved on ' + name + '. Existing logins will be skipped.' +
+        (peer ? '\n' + peer.origin + ' · Certificate ' + peer.pin.slice(0, 12) + '…' : ''),
       warning: 'These copies include refresh tokens. Revoking computer access won’t sign them out. Refreshing either copy can require you to sign in again.',
       confirmLabel: 'Copy accounts',
     });
     if (current !== version || !accepted || busy || !accountCopyOwner()) return;
     busy = true;
     reset();
-    choose.disabled = files.disabled = true;
+    select.disabled = choose.disabled = files.disabled = true;
     const report = [];
     try {
       for (const choice of batch) {
@@ -129,19 +201,22 @@ function renderAccountCopy() {
           continue;
         }
         try {
-          const response = await daemonApi.request('api_agent_account_import', item);
-          report.push(name + ' · ' + (response.ok && response.body?.saved ? 'Saved. Start a new session to use it.'
+          const payload = peer ? {destination:peer, selection:item} : item;
+          const response = await daemonApi.request('api_agent_account_import', payload);
+          report.push(name + ' · ' + (response.ok && response.body?.saved ? 'Saved on ' + selectedName() + '. Start a new session to use it.'
             : response.body?.error || 'Couldn’t save the login. Check this computer’s account.'));
         } catch {
           report.push(name + ' · Couldn’t verify the result. Check sign-in before retrying.');
         }
       }
       result.textContent = report.join('\n');
-      refreshExternalAgentAvailability({ refresh: true });
-      for (const {provider} of batch) agentSigninRefresh(provider, {force:true}).catch(() => {});
+      if (!peer) {
+        refreshExternalAgentAvailability({ refresh: true });
+        for (const {provider} of batch) agentSigninRefresh(provider, {force:true}).catch(() => {});
+      }
     } finally {
       busy = false;
-      choose.disabled = files.disabled = false;
+      select.disabled = choose.disabled = files.disabled = false;
     }
   });
 }

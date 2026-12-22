@@ -1053,6 +1053,11 @@ identity and terminal ownership. Owner-only administration, credential
 management and private display controls retain their application checks.
 The native agent runtime keeps its separate sandbox.
 
+On a pinned direct connection the owner can also use **Copy accounts** on
+the computer card to [send a selected login](./credential-custody.md#copying-an-agent-login).
+The destination can only accept a new file for a supported agent. This action
+does not grant reverse access or the general `credentials.manage` permission.
+
 To control a cloud computer from a Mac, run this on the Mac.
 
 ```bash

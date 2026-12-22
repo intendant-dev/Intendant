@@ -1,9 +1,20 @@
 //! Import a login the owner selected in their own browser. No export API,
 //! background discovery of login files, arbitrary destination or replacement.
-//! Both transports require credentials.manage AND a current owner on this host.
+//! Sending always requires an owner and credentials.manage. Receiving a
+//! create-only file requires a direct full-control peer and cannot chain.
+use super::PeerConnectionIdentity;
 use super::{ApiResponse, JsonBody};
 use crate::access::iam::AccessPrincipal;
-use serde::Deserialize;
+use crate::peer::{
+    access_policy,
+    handle::PeerTransportClass,
+    transport::{
+        intendant::{PEER_CLIENT_HEADER, PEER_CLIENT_HEADER_VALUE},
+        pinning::format_fingerprint,
+    },
+    PeerHandle, PeerId, PeerRegistry, PeerSnapshot,
+};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{io::Write, path::Path};
 
@@ -21,7 +32,7 @@ struct Import {
     login: Value,
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Provider {
     Codex,
@@ -63,7 +74,64 @@ fn owner(actor: &AccessPrincipal, hosted: bool) -> bool {
         && (actor.is_owner_surface() || actor.is_enrolled_root_mtls_user_client())
 }
 
-pub(crate) fn import_agent_account(
+/// The owner confirms this exact destination. The receiver's agent card
+/// and caller-supplied URLs are never dialed. A loopback SSH forward is a
+/// valid local route provided it has a single pinned mTLS identity.
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Destination {
+    peer_id: String,
+    label: String,
+    origin: String,
+    pin: String,
+}
+
+impl Destination {
+    pub(super) fn connected(handle: &PeerHandle, snapshot: &PeerSnapshot) -> Option<Self> {
+        let grant = snapshot.grant.as_ref()?;
+        let link = snapshot.link.as_ref()?;
+        if !handle.is_connected()
+            || link.transport_class != PeerTransportClass::Direct
+            || access_policy::profile_class(&grant.profile)
+                != access_policy::ProfileClass::AdminPeer
+        {
+            return None;
+        }
+        let credentials = handle.transport_credentials();
+        credentials.client_identity.as_ref()?;
+        let policy = credentials.effective_tls_policy();
+        let [pin] = policy.pins.as_slice() else {
+            return None;
+        };
+        let mut url = url::Url::parse(&link.url).ok()?;
+        if url.scheme() != "wss"
+            || !matches!(url.path(), "/ws" | "/")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+        url.set_scheme("https").ok()?;
+        Some(Self {
+            peer_id: snapshot.id.clone(),
+            label: snapshot.label.clone(),
+            origin: url.origin().ascii_serialization(),
+            pin: format_fingerprint(pin),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SendSelection {
+    destination: Destination,
+    selection: Import,
+}
+
+pub(crate) async fn import_agent_account(
+    registry: Option<&PeerRegistry>,
     actor: &AccessPrincipal,
     hosted: bool,
     body: &str,
@@ -77,6 +145,178 @@ pub(crate) fn import_agent_account(
     if body.len() > crate::gateway_routes::ACCOUNT_IMPORT_BODY_CAP_BYTES {
         return ApiResponse::json_error(413, "Login file is too large.");
     }
+    if let Ok(send) = serde_json::from_str::<SendSelection>(body) {
+        let Ok(login) = project_login(&send.selection) else {
+            return ApiResponse::json_error(400, INVALID);
+        };
+        let Some(handle) = registry.and_then(|r| r.get(&PeerId(send.destination.peer_id.clone())))
+        else {
+            return ApiResponse::json_error(409, RECONNECT);
+        };
+        let provider = send.selection.provider;
+        let result = send_selected(&handle, &send.destination, provider, login).await;
+        crate::credential_audit::record_with_origin(
+            "account_copy",
+            provider.destination().0,
+            "",
+            &actor.id,
+            if actor.is_owner_surface() {
+                "local"
+            } else {
+                "direct"
+            },
+            if result.is_ok() {
+                "saved"
+            } else {
+                "unconfirmed"
+            }
+            .to_string(),
+        );
+        return match result {
+            Ok(()) => saved(),
+            Err(message) => ApiResponse::json_error(409, message),
+        };
+    }
+    save_selected(
+        actor,
+        body,
+        if actor.is_owner_surface() {
+            "local"
+        } else {
+            "direct"
+        },
+    )
+}
+
+const RECONNECT: &str = "The computer or its connection changed. Select it again.";
+const REFUSED: &str = "Check that the computer is online, up to date and allows Full control.";
+const UNCONFIRMED: &str = "Couldn’t confirm the result. Check the destination before trying again.";
+const ACK: &str = "x-intendant-account";
+
+/// Never forward an arbitrary request, follow a redirect, relay a response
+/// body or fall back to local storage. Check the recipient before sending any
+/// login data, then the recipient checks the live grant again on the write.
+async fn send_selected(
+    handle: &PeerHandle,
+    expected: &Destination,
+    provider: Provider,
+    login: Value,
+) -> Result<(), &'static str> {
+    let target = Destination::connected(handle, &handle.snapshot())
+        .filter(|d| d == expected)
+        .ok_or(RECONNECT)?;
+    let creds = handle.transport_credentials();
+    let policy = creds.effective_tls_policy();
+    let [leaf] = policy.pins.as_slice() else {
+        return Err(RECONNECT);
+    };
+    if format_fingerprint(leaf) != target.pin {
+        return Err(RECONNECT);
+    }
+    let config = creds
+        .tls
+        .client_config_for_policy(
+            &policy,
+            Some(creds.client_identity.as_ref().ok_or(RECONNECT)?),
+        )
+        .ok()
+        .flatten()
+        .ok_or(RECONNECT)?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(8))
+        .use_preconfigured_tls((*config).clone())
+        .build()
+        .map_err(|_| RECONNECT)?;
+    let post = || {
+        let mut request = client
+            .post(format!("{}/api/agent-accounts/receive", target.origin))
+            .header(PEER_CLIENT_HEADER, PEER_CLIENT_HEADER_VALUE);
+        if let Some(token) = &creds.bearer_token {
+            request = request.bearer_auth(token);
+        }
+        request
+    };
+    let check = post().json(&json!({})).send().await.map_err(|_| REFUSED)?;
+    if check.status() != reqwest::StatusCode::OK
+        || !check.headers().get(ACK).is_some_and(|v| v == "ready")
+    {
+        return Err(REFUSED);
+    }
+    if Destination::connected(handle, &handle.snapshot()).as_ref() != Some(expected) {
+        return Err(RECONNECT);
+    }
+    let reply = post()
+        .json(&json!({"provider":provider, "login":login}))
+        .send()
+        .await
+        .map_err(|_| UNCONFIRMED)?;
+    match reply.status().as_u16() {
+        200 if reply.headers().get(ACK).is_some_and(|v| v == "saved") => Ok(()),
+        403 => Err(REFUSED),
+        400 => Err(INVALID),
+        409 if reply.headers().get(ACK).is_some_and(|v| v == "exists") => {
+            Err("Skipped. A login file already exists on the destination.")
+        }
+        409 => Err(
+            "The destination cannot save this login. Check its account settings or sign in there.",
+        ),
+        _ => Err(UNCONFIRMED),
+    }
+}
+
+pub(super) fn receive(
+    cert_dir: &Path,
+    actor: &AccessPrincipal,
+    peer: Option<&PeerConnectionIdentity>,
+    direct: bool,
+    body: &str,
+) -> ApiResponse {
+    let authorized = direct
+        && !actor.hosted_connect
+        && peer.is_some_and(|p| {
+            p.class.is_peer()
+                && p.record.filesystem_scope().is_none()
+                && matches!(access_policy::lookup_identity(cert_dir, &p.fingerprint),
+            Ok(Some(current)) if current == p.record && current.filesystem_scope().is_none())
+        });
+    if !authorized {
+        return ApiResponse::json_error(403, REFUSED);
+    }
+    if body.trim() == "{}" {
+        return ApiResponse::Json {
+            status: 200,
+            body: JsonBody::Value(json!({"ready":true})),
+            headers: vec![(ACK, "ready".into()), ("Cache-Control", "no-store".into())],
+        };
+    }
+    // This parser accepts a login only. It never accepts a destination.
+    let mut response = save_selected(actor, body, "peer");
+    if let ApiResponse::Json {
+        status,
+        body: JsonBody::Value(value),
+        headers,
+    } = &mut response
+    {
+        if *status == 200 {
+            headers.push((ACK, "saved".into()));
+        } else if value["error"] == EXISTS {
+            headers.push((ACK, "exists".into()));
+        }
+    }
+    response
+}
+
+fn saved() -> ApiResponse {
+    ApiResponse::Json {
+        status: 200,
+        body: JsonBody::Value(json!({"saved": true})),
+        headers: vec![("Cache-Control", "no-store".into())],
+    }
+}
+
+fn save_selected(actor: &AccessPrincipal, body: &str, origin: &str) -> ApiResponse {
     let Ok(request) = serde_json::from_str::<Import>(body) else {
         return ApiResponse::json_error(400, INVALID);
     };
@@ -114,19 +354,11 @@ pub(crate) fn import_agent_account(
         kind,
         "",
         &actor.id,
-        if actor.is_owner_surface() {
-            "local"
-        } else {
-            "direct"
-        },
+        origin,
         if outcome.is_ok() { "saved" } else { "refused" }.to_string(),
     );
     match outcome {
-        Ok(()) => ApiResponse::Json {
-            status: 200,
-            body: JsonBody::Value(json!({"saved": true})),
-            headers: vec![("Cache-Control", "no-store".into())],
-        },
+        Ok(()) => saved(),
         Err(message) => {
             ApiResponse::json_error(if message == INVALID { 400 } else { 409 }, message)
         }

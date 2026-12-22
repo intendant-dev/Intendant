@@ -1507,9 +1507,10 @@ explicit close.
 
 **Agent accounts** (`#settings/accounts`) lets you sign in to Claude Code,
 Codex, Antigravity and Kimi Code on this computer. From **Access → Computers**,
-**Agent accounts** on a direct peer opens that computer's dashboard. Check
-the origin and certificate independently. You need your own owner access there
-to [copy an account](./credential-custody.md#copying-an-agent-login). A signed-out session links directly
+choose **Copy accounts** on a direct Full control peer to
+[copy a selected login](./credential-custody.md#copying-an-agent-login)
+without leaving the source dashboard. Other direct peers can offer a link
+to their dashboard, where you need your own owner access. A signed-out session links directly
 to its agent. Use **Models & API keys** for provider keys and default agent
 settings. **Computer use** has its own section for display and input options.
 Sign-in and API key changes each have their own controls.
@@ -2309,7 +2310,8 @@ response omits the header.
 | GET | `/api/integrations/github/installations` | CredentialsManage | own origin | none | The App's installations (App-JWT discovery; works while the install is pending) |
 | GET | `/api/integrations/github/repositories` | CredentialsManage | own origin | none | Repositories the installation can see (installation token; feeds the repo picker) |
 | GET | `/api/local-daemons/tokens` | CredentialsManage | own origin | none | Loopback admission tokens for same-home daemon instances (owner handoff) |
-| POST | `/api/agent-accounts/import` | CredentialsManage | own origin | ≤ 32 KiB | Import a selected OAuth login on this computer (owner only, no replacement) |
+| POST | `/api/agent-accounts/import` | CredentialsManage | own origin | ≤ 32 KiB | Save a selected login here or send it to a pinned peer (owner only, no replacement) |
+| POST | `/api/agent-accounts/receive` | FilesystemWrite | own origin | ≤ 32 KiB | Accept a selected login from a direct full-control peer (no replacement) |
 | POST | `/api/claude-auth/start` | CredentialsManage | own origin | ≤ 4 KiB | Start the Claude sign-in ceremony (`claude auth login` on a daemon-private PTY) |
 | GET | `/api/claude-auth/status` | CredentialsManage | own origin | none | Claude sign-in ceremony state (validated sign-in URL; account info on success) |
 | POST | `/api/claude-auth/code` | CredentialsManage | own origin | ≤ 2 KiB | Submit the pasted authorization code to the Claude sign-in ceremony |

@@ -341,6 +341,7 @@ pub(crate) async fn coordinator_route_api_response(
 pub(crate) struct PeerListResponse {
     peers: Vec<crate::peer::PeerSnapshot>,
     introductions: Vec<crate::peer::introduction::Introduction>,
+    account_destinations: Vec<super::account_import::Destination>,
 }
 
 #[derive(Deserialize, Default)]
@@ -415,9 +416,17 @@ pub(crate) fn peers_list_response_body(registry: &crate::peer::PeerRegistry) -> 
             crate::peer::introduction::Introduction::from_connected(handle, snapshot)
         })
         .collect();
+    let account_destinations = handles
+        .iter()
+        .zip(&peers)
+        .filter_map(|(handle, snapshot)| {
+            super::account_import::Destination::connected(handle, snapshot)
+        })
+        .collect();
     serde_json::to_string(&PeerListResponse {
         peers,
         introductions,
+        account_destinations,
     })
     .unwrap_or_else(|_| "{\"peers\":[]}".to_string())
 }

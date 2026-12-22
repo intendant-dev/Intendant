@@ -407,11 +407,15 @@
               </div>
               <details class="account-copy" id="account-copy" hidden>
                 <summary>Copy accounts from this device</summary>
-                <p>Choose login files on this device to use on <strong id="account-copy-destination"></strong>. Existing logins stay in place.</p>
-                <p>Only copy accounts to computers you trust. They can keep using the account after you disconnect. If a login is in Keychain or has no file, use Sign in below.</p>
+                <label class="account-copy-target">Copy to
+                  <select id="account-copy-target" aria-describedby="account-copy-destination"></select>
+                </label>
+                <p id="account-copy-destination"></p>
+                <p>Choose login files on this device. The destination keeps access after you disconnect. Existing logins are skipped.</p>
                 <button type="button" class="acc-btn" id="account-copy-choose">Choose login files</button>
                 <input type="file" id="account-copy-files" accept=".json,application/json" multiple hidden>
                 <p class="account-file-hint">Codex <code>auth.json</code> · Claude <code>.credentials.json</code> · Kimi <code>kimi-code.json</code></p>
+                <p class="account-file-hint">For Antigravity or a login stored in Keychain, use Sign in on the destination.</p>
                 <div id="account-copy-review"></div>
                 <div class="account-copy-actions">
                   <button type="button" class="acc-btn primary" id="account-copy-confirm" hidden>Copy accounts</button>

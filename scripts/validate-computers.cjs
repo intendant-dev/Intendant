@@ -11,6 +11,7 @@ const origin = 'http://127.0.0.1:18765';
 const pin = 'ab'.repeat(32);
 const address = 'intendant-address-v1:' + pin + '@https://qa.example:8765';
 const connected = { state: 'connected' };
+const destination = {peer_id:'intendant:mac', label:'Cloud QA', origin:'https://127.0.0.1:18765', pin};
 const mockPeer = {id:'intendant:mac', label:'Mac', connection_state:connected,
   link: {transport_class:'direct', url:'wss://mac.example/ws'},
   ws_url:'wss://mac.example/ws', grant:{profile:'peer-root',operations:['peer.inspect']}};
@@ -61,7 +62,7 @@ async function run() {
         auth:{transport:{scheme:'pinned-mutual-tls',server_cert_fingerprints:[pin]}}
       });
       if (name === '/api/project-root') return reply({project_root:'/workspace/test'});
-      if (name === '/api/peers') return reply({peers:[mockPeer], introductions:[]});
+      if (name === '/api/peers') return reply({peers:[mockPeer], introductions:[], account_destinations:[destination]});
       if (name === '/api/peers/pairing/requests') return reply({requests:[
         {request_id:'generic',status:'pending',requester_label:'Guest',code:'GUEST'},
         {request_id:'personal',status:'pending',requester_label:'My Mac',code:'MATCH',requested_profile:'peer-root'},
@@ -187,6 +188,29 @@ async function run() {
     await byId('account-copy-result').getByText(/Saved/).waitFor();
     assert.deepEqual(imports.map(r=>r.provider),['codex','claude']);
     assert.ok(!JSON.stringify(imports).includes('excluded'));
+    await byId('account-copy-target').selectOption(destination.peer_id);
+    await byId('account-copy-files').setInputFiles(file('auth.json',{tokens:{access_token:'synthetic',refresh_token:'mock'},extra:'excluded'}));
+    await byId('account-copy-confirm').getByText(/Cloud QA/).waitFor();
+    await byId('account-copy-target').selectOption('');
+    assert.equal(await byId('account-copy-confirm').isVisible(),false);
+    await byId('account-copy').locator('summary').click();
+    await page.locator('[data-access-tab="daemons"]').evaluate(el=>el.click());
+    await page.evaluate(()=>{location.hash='access/daemons';});
+    await page.getByRole('button',{name:'Copy accounts',exact:true}).first().click();
+    await byId('account-copy-choose').waitFor();
+    await page.waitForFunction(id=>document.querySelector('#account-copy-target').value===id, destination.peer_id);
+    await byId('account-copy-files').setInputFiles(file('auth.json',{tokens:{access_token:'synthetic',refresh_token:'mock'},extra:'excluded'}));
+    await byId('account-copy-confirm').click();
+    await byId('dashboard-confirm-cancel').click();
+    assert.equal(imports.length,2);
+    await screenshot('peer-copy');
+    await byId('account-copy-confirm').click();
+    await byId('dashboard-confirm-accept').click();
+    await byId('account-copy-result').getByText(/Saved on Cloud QA/).waitFor();
+    assert.deepEqual(imports[2],{destination,selection:{provider:'codex',login:{tokens:{access_token:'synthetic',refresh_token:'mock'}}}});
+    await byId('account-copy').evaluate(card=>card.openForPeer('missing-peer'));
+    await byId('account-copy-destination').getByText(/Check Full control/).waitFor();
+    assert.equal(await byId('account-copy-choose').isDisabled(),true);
     assert.deepEqual(errors,[]);
     console.log('Personal and generic permissions, invitation consent, introductions, automatic checks, responsive widths and account import passed.');
   } finally {

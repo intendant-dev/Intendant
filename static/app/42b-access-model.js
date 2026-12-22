@@ -1921,8 +1921,13 @@ function accessCreateTargetRow(target) {
   } else if (descriptor.peer) {
     const direct = descriptor.peer.link?.transport_class === 'direct' && !disabled;
     if (direct) {
-      actions.appendChild(accessCreateTargetButton('Agent accounts', () => computerAddressAction(hostId, true),
-        { title: 'Open the other computer’s dashboard with your own identity' }));
+      if (descriptor.peer.grant?.profile === PERSONAL_PEER_PROFILE && accountCopyOwner()) {
+        actions.appendChild(accessCreateTargetButton('Copy accounts', () => openPeerAccountCopy(hostId),
+          { title: 'Choose accounts on this device to copy to this computer' }));
+      } else {
+        actions.appendChild(accessCreateTargetButton('Agent accounts', () => computerAddressAction(hostId, true),
+          { title: 'Open the other computer’s dashboard with your own identity' }));
+      }
       actions.appendChild(accessCreateTargetButton('Copy address', () => computerAddressAction(hostId, false),
         { title: 'Share the address and certificate so another computer can request access' }));
     }

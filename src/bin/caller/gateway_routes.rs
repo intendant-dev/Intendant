@@ -350,8 +350,9 @@ pub(crate) enum RouteHandlerId {
     GithubInstallations,
     /// The installation's visible repositories (unseals; complete only).
     GithubRepositories,
-    /// Claude sign-in ceremony: start `claude auth login` on a private PTY.
     AgentAccountImport,
+    AgentAccountReceive,
+    /// Claude sign-in ceremony: start `claude auth login` on a private PTY.
     ClaudeAuthStart,
     /// Ceremony state + validated sign-in URL + account info on success.
     ClaudeAuthStatus,
@@ -2071,9 +2072,20 @@ pub(crate) static ROUTES: &[Route] = &[
         PeerOperation::CredentialsManage,
         BodyPolicy::Capped(ACCOUNT_IMPORT_BODY_CAP_BYTES),
         RouteHandlerId::AgentAccountImport,
-        "Import a selected OAuth login on this computer (owner only, no replacement)",
+        "Save a selected login here or send it to a pinned peer (owner only, no replacement)",
     )
     .with_tunnel(tunnel_method("api_agent_account_import")),
+    // A single create-only file on the receiving host. This is stricter
+    // than an ordinary write: the handler requires a current full-control
+    // peer over direct mTLS. No peer gets credentials.manage.
+    op_route(
+        RouteMethod::Post,
+        PathPattern::Exact("/api/agent-accounts/receive"),
+        PeerOperation::FilesystemWrite,
+        BodyPolicy::Capped(ACCOUNT_IMPORT_BODY_CAP_BYTES),
+        RouteHandlerId::AgentAccountReceive,
+        "Accept a selected login from a direct full-control peer (no replacement)",
+    ),
     // ── Claude sign-in ceremony (claude_auth_ceremony.rs): the dashboard
     //    walks the owner through `claude auth login` on a daemon-private
     //    PTY. Gated on the credential-custody operation — the same class

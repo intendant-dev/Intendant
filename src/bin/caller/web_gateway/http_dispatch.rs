@@ -1854,13 +1854,28 @@ pub(crate) async fn serve_http_request(
             RouteHandlerId::AgentAccountImport => {
                 let response = if is_tls || peer_addr.ip().is_loopback() {
                     import_agent_account(
+                        peer_registry.as_ref(),
                         &http_access_context.principal,
                         public_lease_ingress || request_authority_is_hosted(&http_access_context),
                         &route_body,
                     )
+                    .await
                 } else {
                     ApiResponse::json_error(403, "Account import requires a secure connection.")
                 };
+                return write_api_response(stream, response, route.cors, None).await;
+            }
+            RouteHandlerId::AgentAccountReceive => {
+                let response = account_import::receive(
+                    &cert_dir,
+                    &http_access_context.principal,
+                    peer_connection_identity.as_ref(),
+                    is_tls
+                        && !public_lease_ingress
+                        && !relay_phone
+                        && !request_authority_is_hosted(&http_access_context),
+                    &route_body,
+                );
                 return write_api_response(stream, response, route.cors, None).await;
             }
             RouteHandlerId::ClaudeAuthStart => {

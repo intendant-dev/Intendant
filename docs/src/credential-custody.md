@@ -253,10 +253,16 @@ variant.
 
 ## Copying an agent login
 
-Open the destination's trusted owner dashboard on the device that holds the
-login files. In **Settings → Agent accounts → Copy accounts from this device**,
-select one or more OAuth login files. You can add files from separate folders.
-Check the computer and agent names before confirming.
+On the computer holding the login files, open its trusted owner dashboard.
+In **Access → Computers**, find the paired computer and choose **Copy accounts**.
+The dashboard selects that destination for you. You can also open **Settings →
+Agent accounts → Copy accounts from this device** and choose a destination
+under **Copy to**. Choose **This computer** to import locally.
+
+Choose one or more OAuth login files. You can add files from separate folders.
+Check the computer, address and agent names before confirming. The dashboard
+clears your selection if you change computers. Each result names the
+destination or explains why the copy failed.
 
 The supported destinations are the default Codex `auth.json`, Claude Code
 `.credentials.json` on Linux and Windows, and Kimi Code `credentials/kimi-code.json`.
@@ -272,9 +278,17 @@ machine. Removing a peer grant does not sign out a provider account. Use the
 provider's session controls to revoke it. For temporary access, see the lease
 options below.
 
-The destination requires a trusted owner with `credentials.manage`. A peer
-connection, hosted control lease or Connect account cannot import credentials.
-There is no export endpoint or automatic reading of a device's login stores.
+The sender requires a trusted owner with `credentials.manage`. The receiver
+requires a current, direct Full control grant for that sender. A restricted
+grant, an old folder-limited grant, a hosted control lease or a Connect account
+cannot receive the copy. Both daemons must support this feature. The direct
+link can run over an SSH forward with its original server certificate pinned.
+
+The sender checks the selected connection and certificate before sending any
+login data over mutual TLS. The destination only accepts a new login file.
+It cannot request another account, send it onward or control the sender through
+this operation. There is no export endpoint or automatic reading of a device's
+login stores.
 
 ## Authority transport: credential leases
 
