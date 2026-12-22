@@ -256,10 +256,10 @@ variant.
 On the computer holding the login files, open its trusted owner dashboard.
 In **Access → Computers**, find the paired computer and choose **Copy accounts**.
 The dashboard selects that destination for you. You can also open **Settings →
-Agent accounts → Install agents or copy accounts** and select the destination
-under **Computer**.
+Agent accounts** and select **Computer**. The account list, sign-in controls,
+sign-out controls and installers all use this selection.
 
-The installed Mac app shows **Accounts on this Mac** for a paired destination.
+The installed Mac app shows **Copy from this Mac** for a paired destination.
 Choose the accounts, then approve the named transfer in macOS. The native app
 checks file metadata for availability. It opens only the selected logins
 after fresh device-owner authentication. The dashboard receives availability
@@ -271,13 +271,15 @@ Browser dashboards can still import manually selected files. Choose
 Supported accounts include Codex, Claude Code on Linux and Windows destinations,
 Kimi Code and Pi. For Pi, only the literal OpenRouter key is copied. Other providers,
 environment references and secret-manager commands stay on the source. The
-destination must not already have a Pi login file. Disconnecting a computer
+destination can have other Pi accounts. An existing OpenRouter entry is
+never replaced. Disconnecting a computer
 does not revoke the key. You can revoke it in OpenRouter.
 
 For Keychain logins, Antigravity or custom homes, use the provider sign-in
 controls. The operation accepts one selected login per request and reports each
-result separately. It creates a new private file and never replaces an existing
-one. The sender selects only the supported credential fields. The receiver
+result separately. It creates a private file, or adds the missing OpenRouter
+entry under the Pi file lock. The sender selects only the supported credential
+fields. The receiver
 validates the selection again and records only metadata in the custody trail.
 
 Treat the copy as a persistent login. A refresh token can keep the account
@@ -293,7 +295,7 @@ cannot receive the copy. Both daemons must support this feature. The direct
 link can run over an SSH forward with its original server certificate pinned.
 
 The sender checks the selected connection and certificate before sending any
-login data over mutual TLS. The destination only accepts a new login file.
+login data over mutual TLS. The destination only accepts a new login.
 It cannot request another account, send it onward or control the sender through
 this operation. There is no export endpoint or automatic reading of a device's
 login stores.
@@ -550,8 +552,8 @@ expire automatically.
 
 ### External-agent guided ceremonies
 
-**Settings → Agent accounts** runs each agent CLI's login flow on a
-**daemon-private PTY** (never registered in the agent-visible terminal
+**Settings → Agent accounts** runs each CLI's login on the selected computer
+using a **daemon-private PTY** (never registered in the agent-visible terminal
 registry), for owners who keep those credentials on-box. A shared
 provider-parameterized core (`auth_ceremony.rs`) carries the state
 machine, the PTY transport and reaping, the browser-spawn-suppression
@@ -587,8 +589,9 @@ owner-facing device pattern as Codex. The dashboard shows the CLI's
 validated verification URL and one-time code, the owner enters that code on
 Kimi's page, and the official CLI performs the exchange and writes its native
 credential store. The validator accepts both Kimi Code 0.28's exact
-`https://www.kimi.com/code/authorize_device` path (plus the equivalent apex
-host) and the older `auth.kimi.com` flow; unrelated paths and lookalike hosts
+`https://www.kimi.ai/code/authorize_device` and
+`https://www.kimi.com/code/authorize_device` paths (including the equivalent apex
+hosts) and the older `auth.kimi.com` flow; unrelated paths and lookalike hosts
 fail closed. Success is confirmed from the native Kimi credential store
 without exposing its token material to the dashboard. The ceremony has the
 same 15-minute device-flow ceiling as Codex. Because `kimi login` otherwise
@@ -605,7 +608,16 @@ entry. This is separate from whether Pi's selected provider uses a subscription
 OAuth credential or an API key; Intendant passes neither native-provider API
 keys nor ambient controller credentials into the child.
 
-Ten `credentials.manage`-gated routes carry the three ceremonies
+The selected-computer control uses `POST /api/agent-accounts/action` on a
+trusted owner dashboard. When a peer is selected, the source checks the
+connection and certificate, and the destination verifies the current direct
+Full control grant on every request. An inbound request cannot choose another
+computer. Status polling, code entry and cancellation require the initiating
+principal and the same sign-in attempt. The source independently validates
+the provider URL before displaying it. No general credential management
+permission is granted to the peer.
+
+The original `credentials.manage`-gated routes remain available to owners
 (`/api/claude-auth/{start,status,code,cancel}` +
 `/api/codex-auth/{start,status,cancel}` — the device flow deliberately
 has no code-submission leaf — plus
@@ -625,7 +637,7 @@ with per-session **Reload credentials** chips: a graceful in-place
 respawn, resume-attached to the same backend session (Codex via its
 thread-resume machinery), that re-reads the fresh store (a mid-turn
 session is interrupted first; a rate-limit park is cancelled with its
-pending re-send preserved). All three ceremonies are local-daemon only.
+pending re-send preserved). Reloading active sessions is available on the local dashboard.
 
 ### The out-of-band credential watch
 

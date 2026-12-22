@@ -151,6 +151,9 @@ pub(crate) struct AuthProbe {
 
 struct CeremonyState {
     id: u64,
+    // Only the initiating dashboard can retrieve codes or drive a paired
+    // sign-in. Check the binding under the same lock as each transition.
+    binding: Option<String>,
     provider: Provider,
     mode: String,
     phase: CeremonyPhase,
@@ -279,7 +282,16 @@ impl CeremonyManager {
     /// never leak a process. The process half installs its handles with
     /// [`Self::install_transport`] or backs the reservation out with
     /// [`Self::spawn_failed`].
+    #[cfg(test)]
     pub(crate) fn begin(&self, provider: Provider, mode: &str) -> Result<u64, StartRefusal> {
+        self.begin_bound(provider, mode, None)
+    }
+    pub(crate) fn begin_bound(
+        &self,
+        provider: Provider,
+        mode: &str,
+        binding: Option<String>,
+    ) -> Result<u64, StartRefusal> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(state) = inner.state.as_ref() {
             if !state.phase.is_terminal() {
@@ -290,6 +302,7 @@ impl CeremonyManager {
         let id = inner.seq;
         inner.state = Some(CeremonyState {
             id,
+            binding,
             provider,
             mode: mode.to_string(),
             phase: CeremonyPhase::Starting,
@@ -436,6 +449,14 @@ impl CeremonyManager {
         provider: Provider,
         code: &str,
     ) -> Result<CeremonyPhase, CodeRefusal> {
+        self.submit_bound(provider, code, None)
+    }
+    pub(crate) fn submit_bound(
+        &self,
+        provider: Provider,
+        code: &str,
+        binding: Option<&str>,
+    ) -> Result<CeremonyPhase, CodeRefusal> {
         let code = code.trim();
         if code.is_empty() {
             return Err(CodeRefusal::Invalid("empty code".to_string()));
@@ -458,7 +479,7 @@ impl CeremonyManager {
                 "no sign-in ceremony is running".to_string(),
             ));
         };
-        if state.provider != provider {
+        if state.provider != provider || state.binding.as_deref() != binding {
             return Err(CodeRefusal::State(
                 "A different agent is signing in.".to_string(),
             ));
@@ -493,12 +514,19 @@ impl CeremonyManager {
     /// non-destructive against all three real CLIs (credential stores
     /// untouched).
     pub(crate) fn cancel(&self, provider: Provider) -> Result<(), String> {
+        self.cancel_bound(provider, None)
+    }
+    pub(crate) fn cancel_bound(
+        &self,
+        provider: Provider,
+        binding: Option<&str>,
+    ) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let inner = &mut *inner;
         let Some(state) = inner.state.as_mut().filter(|s| !s.phase.is_terminal()) else {
             return Err("no sign-in ceremony is running".to_string());
         };
-        if state.provider != provider {
+        if state.provider != provider || state.binding.as_deref() != binding {
             return Err("A different agent is signing in.".to_string());
         }
         state.phase = CeremonyPhase::Cancelled;
@@ -592,11 +620,29 @@ impl CeremonyManager {
     /// reports here as `idle` — with a `busy_with` marker while it is
     /// live, so the card can say why a start would refuse.
     pub(crate) fn status_value_for(&self, provider: Provider) -> serde_json::Value {
+        self.bound_status(provider, None)
+    }
+
+    pub(crate) fn bound_status(
+        &self,
+        provider: Provider,
+        binding: Option<&str>,
+    ) -> serde_json::Value {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(state) = inner.state.as_ref() else {
             return serde_json::json!({ "phase": "idle" });
         };
-        if state.provider != provider {
+        if state.provider != provider || state.binding.as_deref() != binding {
+            // The owner-only legacy status route still needs the success
+            // timestamp to offer reloads in already running local sessions.
+            // Do not expose a bound flow's link or verification code.
+            if binding.is_none()
+                && state.provider == provider
+                && state.phase == CeremonyPhase::Success
+            {
+                return serde_json::json!({"phase":"success","provider":provider.as_str(),
+                    "finished_at_unix_ms":state.finished_at_unix_ms});
+            }
             if state.phase.is_terminal() {
                 return serde_json::json!({ "phase": "idle" });
             }

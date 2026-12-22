@@ -294,7 +294,11 @@ fn probe_login_status(command: &str) -> Option<AuthProbe> {
 /// Start `codex login --device-auth` on a private PTY under the global
 /// manager. The caller has already cleared the custody gate and IAM.
 /// `command` is the configured Codex CLI (`[agent.codex] command`).
-pub(crate) fn start_ceremony(command: &str, mode: &str) -> Result<(), StartRefusal> {
+pub(crate) fn start_ceremony(
+    command: &str,
+    mode: &str,
+    binding: Option<String>,
+) -> Result<(), StartRefusal> {
     if mode != SUPPORTED_MODE {
         return Err(StartRefusal::BadRequest(format!(
             "unsupported mode {mode:?}; this daemon supports \"{SUPPORTED_MODE}\" device \
@@ -309,7 +313,7 @@ pub(crate) fn start_ceremony(command: &str, mode: &str) -> Result<(), StartRefus
     }
 
     // Reserve the slot first: a Busy refusal must never spawn anything.
-    let id = manager().begin(Provider::Codex, mode)?;
+    let id = manager().begin_bound(Provider::Codex, mode, binding)?;
     match spawn_ceremony_process(id, command) {
         Ok(()) => Ok(()),
         Err(error) => {

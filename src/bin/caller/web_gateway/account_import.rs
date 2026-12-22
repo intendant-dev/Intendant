@@ -341,7 +341,48 @@ fn saved() -> ApiResponse {
     }
 }
 
+fn standard_home(provider: Provider) -> Option<std::path::PathBuf> {
+    // A daemon without a real home must not write credentials to a
+    // platform fallback such as /tmp.
+    let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+    else {
+        return None;
+    };
+    let (_, variable, directory, _) = provider.destination();
+    if std::env::var_os(variable)
+        .filter(|v| !v.is_empty())
+        .is_some_and(|dir| Path::new(&dir) != home.join(directory))
+    {
+        return None;
+    }
+    Some(home)
+}
+
+// Current Kimi Code has no noninteractive logout verb. Forget only
+// this login. Preserve the provider configuration, workspace and sessions.
+pub(super) fn remove_kimi_login() -> bool {
+    let Some(home) = standard_home(Provider::Kimi) else {
+        return false;
+    };
+    let (_, _, directory, file) = Provider::Kimi.destination();
+    if !home.join(directory).join(file).is_file() {
+        return false;
+    }
+    let Ok(path) = login_path(&home, Provider::Kimi) else {
+        return false;
+    };
+    if !path.is_file() || crate::platform::path_leaf_is_symlink_or_reparse(&path).unwrap_or(true) {
+        return false;
+    }
+    std::fs::remove_file(path).is_ok()
+}
+
 fn save_selected(actor: &AccessPrincipal, body: &str, origin: &str) -> ApiResponse {
+    let Ok(_change) = super::account_action::CHANGE.try_lock() else {
+        return ApiResponse::json_error(409, "Finish the current account change first.");
+    };
     let Ok(request) = serde_json::from_str::<Import>(body) else {
         return ApiResponse::json_error(400, INVALID);
     };
@@ -358,21 +399,10 @@ fn save_selected(actor: &AccessPrincipal, body: &str, origin: &str) -> ApiRespon
             "Finish sign-in or end managed access for this account first.",
         );
     }
-    // A daemon without a real home must not write credentials to a
-    // platform fallback such as /tmp.
-    let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .filter(|value| !value.is_empty())
-        .map(std::path::PathBuf::from)
-    else {
+    let Some(home) = standard_home(provider) else {
         return ApiResponse::json_error(409, UNSAFE);
     };
-    let (kind, variable, directory, _) = provider.destination();
-    if std::env::var_os(variable)
-        .filter(|v| !v.is_empty())
-        .is_some_and(|dir| Path::new(&dir) != home.join(directory))
-    {
-        return ApiResponse::json_error(409, UNSAFE);
-    }
+    let kind = provider.destination().0;
     let outcome = save(&home, &request);
     crate::credential_audit::record_with_origin(
         "account_import",
@@ -510,12 +540,11 @@ fn private_parent(path: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn save(home: &Path, request: &Import) -> Result<(), &'static str> {
-    let login = project_login(request)?;
+fn login_path(home: &Path, provider: Provider) -> Result<std::path::PathBuf, &'static str> {
     if !home.is_absolute() {
         return Err(UNSAFE);
     }
-    let (_, _, directory, file) = request.provider.destination();
+    let (_, _, directory, file) = provider.destination();
     let mut parent = home.canonicalize().map_err(|_| UNSAFE)?;
     #[cfg(unix)]
     {
@@ -537,17 +566,72 @@ fn save(home: &Path, request: &Import) -> Result<(), &'static str> {
         private_parent(&parent)?;
     }
     let path = parent.join(Path::new(file).file_name().ok_or(UNSAFE)?);
+    Ok(path)
+}
+
+// Pi leaves auth.json in place after logout and may share it with
+// other providers. Coordinate with its proper-lockfile writer, insert
+// only a previously absent provider, and never replace an existing key.
+struct PiWriteLock(std::path::PathBuf);
+impl Drop for PiWriteLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+fn save(home: &Path, request: &Import) -> Result<(), &'static str> {
+    let mut login = project_login(request)?;
+    let path = login_path(home, request.provider)?;
+    let parent = path.parent().ok_or(UNSAFE)?;
+    let mut old = None;
+    let mut lock = None;
     if std::fs::symlink_metadata(&path).is_ok() {
-        return Err(EXISTS);
+        if request.provider != Provider::Pi {
+            return Err(EXISTS);
+        }
+        let dir = path.with_extension("json.lock");
+        std::fs::create_dir(&dir).map_err(|_| FAILED)?;
+        lock = Some(PiWriteLock(dir));
+        let meta = std::fs::symlink_metadata(&path).map_err(|_| UNSAFE)?;
+        if !meta.is_file()
+            || meta.len() > 131072
+            || crate::platform::path_leaf_is_symlink_or_reparse(&path).unwrap_or(true)
+        {
+            return Err(UNSAFE);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if meta.uid() != crate::platform::unix_effective_uid() || meta.mode() & 0o022 != 0 {
+                return Err(UNSAFE);
+            }
+        }
+        #[cfg(windows)]
+        crate::platform::validate_owner_private_permissions(&path).map_err(|_| UNSAFE)?;
+        let bytes = std::fs::read(&path).map_err(|_| UNSAFE)?;
+        let mut existing: Value = serde_json::from_slice(&bytes).map_err(|_| UNSAFE)?;
+        if !existing.is_object() || existing.get("openrouter").is_some() {
+            return Err(EXISTS);
+        }
+        existing["openrouter"] = login["openrouter"].take();
+        login = existing;
+        old = Some(bytes);
     }
     // Make a private sibling before writing anything, then publish only if
     // the CLI (or a concurrent owner import) hasn't won the race.
-    let mut temp = tempfile::NamedTempFile::new_in(&parent).map_err(|_| FAILED)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| FAILED)?;
     #[cfg(windows)]
     crate::platform::set_owner_private_permissions(temp.path()).map_err(|_| UNSAFE)?;
     serde_json::to_writer(&mut temp, &login).map_err(|_| FAILED)?;
     temp.flush().map_err(|_| FAILED)?;
     temp.as_file().sync_all().map_err(|_| FAILED)?;
+    if let Some(bytes) = old {
+        if std::fs::read(&path).map_err(|_| FAILED)? != bytes {
+            return Err(FAILED);
+        }
+        temp.persist(&path).map_err(|_| FAILED)?;
+        drop(lock);
+        return Ok(());
+    }
     temp.persist_noclobber(&path).map_err(|e| {
         if e.error.kind() == std::io::ErrorKind::AlreadyExists {
             EXISTS
@@ -561,6 +645,16 @@ fn save(home: &Path, request: &Import) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn private_home() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        dir
+    }
 
     #[test]
     fn import_requires_owner_even_with_a_broad_profile() {
@@ -579,7 +673,7 @@ mod tests {
 
     #[test]
     fn import_is_create_only_and_excludes_other_secrets() {
-        let home = tempfile::tempdir().unwrap();
+        let home = private_home();
         for (provider, login) in [
             (
                 Provider::Codex,
@@ -612,7 +706,7 @@ mod tests {
 
     #[test]
     fn pi_import_keeps_only_the_selected_static_openrouter_key() {
-        let home = tempfile::tempdir().unwrap();
+        let home = private_home();
         let request = |key: &str| Import {
             provider: Provider::Pi,
             login: json!({
@@ -635,8 +729,32 @@ mod tests {
     }
 
     #[test]
+    fn pi_reconnect_after_logout_preserves_existing_providers() {
+        let home = private_home();
+        let file = login_path(home.path(), Provider::Pi).unwrap();
+        let login = Import {
+            provider: Provider::Pi,
+            login: json!({"openrouter":{"type":"api_key","key":"sk-or-offline-test"}}),
+        };
+        for previous in [
+            json!({}),
+            json!({"elsewhere":{"type":"api_key","key":"fixture"}}),
+        ] {
+            std::fs::write(&file, previous.to_string()).unwrap();
+            std::fs::create_dir(file.with_extension("json.lock")).unwrap();
+            assert_eq!(save(home.path(), &login), Err(FAILED));
+            std::fs::remove_dir(file.with_extension("json.lock")).unwrap();
+            save(home.path(), &login).unwrap();
+            let actual: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            assert_eq!(actual["elsewhere"], previous["elsewhere"]);
+            assert_eq!(actual["openrouter"], login.login["openrouter"]);
+            assert_eq!(save(home.path(), &login), Err(EXISTS));
+        }
+    }
+
+    #[test]
     fn rejected_input_has_no_effect_or_secret_echo() {
-        let home = tempfile::tempdir().unwrap();
+        let home = private_home();
         for login in [
             json!({"OPENAI_API_KEY":"sensitive","tokens":{"access_token":"mock","refresh_token":"mock"}}),
             json!({"tokens":{"refresh_token":"sensitive"}}),
@@ -662,7 +780,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn linked_cli_home_is_refused() {
-        let home = tempfile::tempdir().unwrap();
+        let home = private_home();
         let elsewhere = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(elsewhere.path(), home.path().join(".codex")).unwrap();
         let request = Import {

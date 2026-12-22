@@ -350,6 +350,7 @@ pub(crate) enum RouteHandlerId {
     GithubInstallations,
     /// The installation's visible repositories (unseals; complete only).
     GithubRepositories,
+    AgentAccountAction,
     AgentAccountImport,
     AgentAccountReceive,
     /// Claude sign-in ceremony: start `claude auth login` on a private PTY.
@@ -2066,6 +2067,17 @@ pub(crate) static ROUTES: &[Route] = &[
         RouteHandlerId::LocalDaemonTokens,
         "Loopback admission tokens for same-home daemon instances (owner handoff)",
     ),
+    // Owner can choose a pinned target. Only a current personal Full
+    // control peer can invoke the restricted recipient side over mTLS.
+    op_route(
+        RouteMethod::Post,
+        PathPattern::Exact("/api/agent-accounts/action"),
+        PeerOperation::Settings,
+        BodyPolicy::Capped(ACCOUNT_IMPORT_BODY_CAP_BYTES),
+        RouteHandlerId::AgentAccountAction,
+        "Check agent accounts or run a sign-in or sign-out on the selected computer",
+    )
+    .with_tunnel(tunnel_method("api_agent_account_action")),
     op_route(
         RouteMethod::Post,
         PathPattern::Exact("/api/agent-accounts/import"),

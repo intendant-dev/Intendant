@@ -5,13 +5,13 @@ use crate::auth_ceremony::{self, manager, Provider, StartRefusal};
 use crate::external_agent::{self, AgentBackend};
 use std::{io::Read, path::Path, process::Stdio, time::Duration};
 
-fn command(root: Option<&Path>) -> String {
+pub(super) fn command(root: Option<&Path>) -> String {
     root.and_then(|p| crate::project::Project::from_root(p.to_owned()).ok())
         .map(|p| p.config.agent.agy.command)
         .unwrap_or_else(|| "agy".into())
 }
 
-fn login_url(raw: &str) -> Option<String> {
+pub(super) fn login_url(raw: &str) -> Option<String> {
     let url = url::Url::parse(raw).ok()?;
     if url.scheme() != "https"
         || !url.username().is_empty()
@@ -41,7 +41,7 @@ fn login_url(raw: &str) -> Option<String> {
     Some(url.to_string())
 }
 
-fn spawn_login(id: u64, executable: &str) -> Result<(), String> {
+pub(super) fn spawn_login(id: u64, executable: &str) -> Result<(), String> {
     use portable_pty::PtySize;
     let pair = portable_pty::native_pty_system()
         .openpty(PtySize {
@@ -140,7 +140,7 @@ pub(crate) fn agy_auth_start_api_response(
         return ApiResponse::json_error(400, "Choose Google sign-in.");
     }
     let executable = command(root);
-    let id = match manager().begin(Provider::Agy, "google") {
+    let id = match manager().begin_bound(Provider::Agy, "google", None) {
         Ok(id) => id,
         Err(StartRefusal::Busy) => {
             return ApiResponse::json_error(409, "Finish the current sign-in first.")
@@ -159,7 +159,7 @@ pub(crate) fn agy_auth_start_api_response(
     )
 }
 
-async fn logged_in(root: Option<&Path>) -> Option<bool> {
+pub(super) async fn logged_in(root: Option<&Path>) -> Option<bool> {
     // A read-only probe must not execute an arbitrary project-specified program.
     if command(root) != "agy" {
         return None;

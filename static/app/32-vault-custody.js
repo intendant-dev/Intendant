@@ -1742,7 +1742,7 @@ const AGENT_SIGNIN_PROVIDERS = {
     startLabel: 'Start Kimi sign-in',
     openLabel: 'Open Kimi sign-in',
     checkNote:
-      'Check that your browser shows kimi.com (current CLI) or auth.kimi.com (older CLI) before signing in.',
+      'Check that your browser shows kimi.ai, kimi.com or auth.kimi.com before signing in.',
     devicePageName: 'Kimi',
     unsupportedNote:
       'This daemon predates the Kimi sign-in ceremony — upgrade it to sign in from here.',
@@ -2437,6 +2437,12 @@ function agentAccountsVisible() {
 
 function refreshAgentAccounts() {
   if (!agentAccountsVisible()) return;
+  renderAccountCopy();
+  if (accountCopyOwner()) {
+    renderAgentSigninSection();
+    accountCenterRefresh();
+    return;
+  }
   refreshExternalAgentAvailability({ refresh: true });
   renderAgentSigninSection();
   for (const provider of Object.keys(AGENT_SIGNIN_PROVIDERS)) {
@@ -2448,6 +2454,14 @@ function renderAgentSigninSection() {
   const mount = document.getElementById('agent-signin-section');
   renderAccountCopy();
   if (!mount) return;
+  mount.hidden = accountCopyOwner();
+  if (mount.hidden) {
+    mount.replaceChildren();
+    if (accountCenter && !accountCenter.peer && !accountCenterLocked() && !accountCenter.keyForm) {
+      accountCenterUpdateReloads(accountCenter);
+    }
+    return;
+  }
   // Never clobber a code paste mid-typing.
   if (
     mount.contains(document.activeElement) &&

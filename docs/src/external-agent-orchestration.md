@@ -1153,7 +1153,8 @@ leased homes, and credential-free staged transcripts all share that parser.
 
 For a persistent Pi OpenRouter login, the owner can [copy just the OpenRouter
 API key](./credential-custody.md#copying-an-agent-login) from a selected Pi
-file to a computer with no existing Pi login. This is independent of leases.
+file to a computer with no existing OpenRouter login. Other Pi providers are
+preserved. This is independent of leases.
 
 Pi can use its ordinary local `auth.json`, including its `openai-codex` OAuth
 provider for a ChatGPT subscription. Custody-managed sessions use `oauth:pi`:

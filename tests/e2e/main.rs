@@ -36,8 +36,14 @@ struct TestRig {
 
 impl TestRig {
     fn new() -> Self {
+        let home = tempfile::tempdir().expect("temp home");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         Self {
-            home: tempfile::tempdir().expect("temp home"),
+            home,
             project: tempfile::tempdir().expect("temp project"),
         }
     }
@@ -216,6 +222,18 @@ async fn launch_daemon(rig: TestRig, script: &serde_json::Value, tls: &str) -> D
     let script_path = rig.write_script(script);
     let log = std::fs::File::create(rig.home.path().join("daemon.log")).expect("daemon log");
     let mut cmd = rig.command();
+    #[cfg(unix)]
+    if rig.project.path().join("fixture-bin").is_dir() {
+        cmd.env(
+            "PATH",
+            std::env::join_paths([
+                rig.project.path().join("fixture-bin"),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/bin"),
+            ])
+            .unwrap(),
+        );
+    }
     cmd.env("INTENDANT_MOCK_SCRIPT", &script_path)
         .stdout(log.try_clone().expect("clone daemon log"))
         .stderr(log)
@@ -545,6 +563,8 @@ async fn paired_daemon(
     use intendant_access::access::{access_policy as policy, certs, state};
     use intendant_peer::peer::transport::{pinning, tls_client};
     let rig = TestRig::new();
+    #[cfg(unix)]
+    fake_account_agents(&rig);
     let dir = rig.home.path().join(".intendant/access-certs");
     std::fs::create_dir_all(&dir).unwrap();
     let names =
@@ -789,6 +809,8 @@ pinned_fingerprints = ["{}"]
     let selection = json!({"provider":"codex","login":{
         "tokens":{"access_token":marker,"refresh_token":"fixture-refresh"},
         "unused":"excluded-from-copy"}});
+    #[cfg(unix)]
+    check_remote_accounts(&owner, &origin, &dest, &source, &target).await;
     // Status is a read-only batch request. Never launch an installer in a fixture.
     let installers = |body: Value| {
         owner
@@ -896,6 +918,14 @@ pinned_fingerprints = ["{}"]
         403
     );
     assert!(!source.log_tail().contains(marker) && !target.log_tail().contains(marker));
+    let revoked = owner
+        .post(format!("{origin}/api/agent-accounts/action"))
+        .header("origin", &origin)
+        .json(&json!({"action":"list","destination":dest}))
+        .send()
+        .await
+        .unwrap();
+    assert!(!revoked.status().is_success());
     assert_eq!(
         installers(json!({"backend":"all","status_only":true,"destination":dest}))
             .await
@@ -903,4 +933,137 @@ pinned_fingerprints = ["{}"]
             .status(),
         409
     );
+}
+
+#[cfg(unix)]
+fn fake_account_agents(rig: &TestRig) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = rig.project.path().join("fixture-bin");
+    std::fs::create_dir(&bin).unwrap();
+    for agent in ["claude", "codex", "kimi", "pi", "agy"] {
+        let path = bin.join(agent);
+        let script = r#"#!/bin/sh
+set -eu
+case "$*" in
+    "login --no-browser")
+        echo "https://accounts.google.com/o/oauth2/auth?client_id=example&state=a&code_challenge=b&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code"
+        IFS= read -r token
+        test "$token" = fixture-user-code
+        touch "$HOME/fixture-logged-in" ;;
+    "login --status") test -f "$HOME/fixture-logged-in" ;;
+    "logout") rm "$HOME/fixture-logged-in" ;;
+    *) exit 1 ;;
+esac
+"#;
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+async fn check_remote_accounts(
+    owner: &reqwest::Client,
+    origin: &str,
+    dest: &serde_json::Value,
+    source: &DaemonRig,
+    target: &DaemonRig,
+) {
+    use serde_json::{json, Value};
+    let endpoint = format!("{origin}/api/agent-accounts/action");
+    let send = |body: Value| {
+        owner
+            .post(&endpoint)
+            .header("origin", origin)
+            .json(&body)
+            .send()
+    };
+    let list = json!({"action":"list","destination":dest});
+    let current = || async {
+        let response = send(list.clone())
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let body = response.json::<Value>().await.unwrap();
+        let entries = body["accounts"].as_array().unwrap();
+        assert_eq!(entries.len(), 5);
+        entries.iter().find(|e| e["provider"] == "agy").unwrap()["signed_in"].clone()
+    };
+    assert_eq!(current().await, false);
+    let flow = uuid::Uuid::new_v4();
+    let action =
+        |verb: &str| json!({"destination":dest,"action":verb,"flow":flow,"provider":"agy"});
+    send(action("start"))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let poll = || async {
+        send(action("poll"))
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            let status = poll().await;
+            if status["phase"] == "awaiting_code" {
+                assert!(status["url"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("https://accounts.google.com/"));
+                break;
+            }
+            assert_ne!(status["phase"], "failed", "{status}");
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+    })
+    .await
+    .expect("target login link");
+    for verb in ["code", "poll", "cancel"] {
+        let mut other = action(verb);
+        other["flow"] = json!(uuid::Uuid::new_v4());
+        if verb == "code" {
+            other["code"] = json!("rejected-code");
+        }
+        let denied = send(other).await.unwrap();
+        assert_eq!(denied.status(), 409);
+        assert!(!denied.text().await.unwrap().contains("accounts.google.com"));
+    }
+    let mut code = action("code");
+    code["code"] = json!("fixture-user-code");
+    send(code).await.unwrap().error_for_status().unwrap();
+    tokio::time::timeout(Duration::from_secs(12), async {
+        while poll().await["phase"] != "success" {
+            tokio::time::sleep(Duration::from_millis(90)).await;
+        }
+    })
+    .await
+    .expect("target-only login should succeed");
+    assert_eq!(current().await, true);
+    assert!(target.rig.home.path().join("fixture-logged-in").is_file());
+    assert!(!source.rig.home.path().join("fixture-logged-in").exists());
+    send(json!({"action":"sign_out","provider":"agy","destination":dest}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(current().await, false);
+    assert!(!target.rig.home.path().join("fixture-logged-in").exists());
+    let mut again = action("start");
+    again["flow"] = json!(uuid::Uuid::new_v4());
+    send(again.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    again["action"] = json!("cancel");
+    send(again).await.unwrap().error_for_status().unwrap();
+    for daemon in [source, target] {
+        assert!(!daemon.log_tail().contains("fixture-user-code"));
+    }
 }

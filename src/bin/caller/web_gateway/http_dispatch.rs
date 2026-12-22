@@ -2037,7 +2037,7 @@ pub(crate) async fn serve_http_request(
                 )
                 .await;
             }
-            RouteHandlerId::ExternalAgentInstall => {
+            RouteHandlerId::AgentAccountAction | RouteHandlerId::ExternalAgentInstall => {
                 // Same seam: dispatch resolves the state root the install
                 // logs land under.
                 let actor = &http_access_context.principal;
@@ -2057,6 +2057,16 @@ pub(crate) async fn serve_http_request(
                 } else {
                     InstallAccess::IndividualOnly
                 };
+                if route.handler == RouteHandlerId::AgentAccountAction {
+                    let response = account_action_response(
+                        access,
+                        &actor.id,
+                        project_root.as_deref(),
+                        &route_body,
+                    )
+                    .await;
+                    return write_api_response(stream, response, route.cors, None).await;
+                }
                 let response = external_agent_install_api_response(
                     access,
                     &route_body,

@@ -18804,21 +18804,51 @@ html.ui-v2 .account-copy {
 html.ui-v2 .account-copy [hidden], html.ui-v2 .account-copy[hidden] { display:none !important; }
 html.ui-v2 .account-copy summary { color: var(--text); font-weight: 650; cursor: pointer; }
 html.ui-v2 .account-copy p { color: var(--text-2); margin: 8px 0 14px; }
-html.ui-v2 .account-copy-target { display:grid; gap:5px; margin:14px 0 0; font-weight:600; }
+html.ui-v2 .agent-computer-bar {display:flex; align-items:end; gap:8px; flex-wrap:wrap;}
+html.ui-v2 .agent-computer-bar .acc-btn { min-height:38px; white-space:nowrap; }
+html.ui-v2 .account-copy-target { display:grid; min-width:0; flex:1 1 240px; gap:5px; margin:0; font-weight:600; }
+html.ui-v2 #agent-account-list {margin-top:14px; border-top:1px solid var(--line);}
+html.ui-v2 .account-agent {padding:12px 0; border-bottom:1px solid var(--line);}
+html.ui-v2 .account-agent-line, html.ui-v2 .account-agent-info, html.ui-v2 .account-agent-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
+html.ui-v2 .account-agent-line { justify-content:space-between; }
+html.ui-v2 .account-agent-info strong {min-width:100px;font-weight:600;}
+html.ui-v2 .account-agent-info span,html.ui-v2 .account-agent-info small,html.ui-v2 .account-checking {font-size:12px;color:var(--text-2);}
+html.ui-v2 .account-agent-info .account-ok,html.ui-v2 .account-success {color:var(--green);}
+html.ui-v2 .account-steps {display:grid;gap:10px;padding:14px;background:var(--surface-1);margin-top:12px;border-radius:var(--r-ctl);}
+html.ui-v2 .account-steps small {color:var(--text-2);font-size:12px;}
+html.ui-v2 .account-steps code {letter-spacing:1px;font-size:16px;user-select:all;overflow-wrap:anywhere;}
+html.ui-v2 .account-agent-actions input {flex:1 1 180px;min-width:0;background:var(--surface-2);border-radius:var(--r-ctl);color:var(--text);border:1px solid var(--line);padding:9px 10px;}
+html.ui-v2 .account-agent-actions button {min-height:34px;}
+html.ui-v2 .account-key-entry,html.ui-v2 #account-copy-manual {margin-top:12px;}
+html.ui-v2 .account-success,html.ui-v2 .account-checking,html.ui-v2 #agent-account-list .vault-error {padding:10px 0;}
+html.ui-v2 #agent-batch-status:empty,html.ui-v2 #account-copy-destination:empty,html.ui-v2 #saved-account-result:empty {display:none;}
+html.ui-v2 #agent-signin-section[hidden],html.ui-v2 #agent-account-model-link[hidden] {display:none !important;}
+html.ui-v2 .account-agent-line .ui-btn.primary {background:var(--surface-1);color:var(--text);border-color:var(--line);box-shadow:none;}
+html.ui-v2 .account-agent-line .ui-btn.primary:hover {border-color:var(--iris-2);color:var(--iris-2);}
+html.ui-v2 .account-agent-line .ui-btn:disabled {opacity:.45;}
+html.ui-v2 .account-agent-line .ui-btn {min-width:78px;}
+html.ui-v2 .account-agent-info small { white-space:nowrap; }
+@media(max-width:560px){
+  html.ui-v2 .account-copy-target { flex-basis:100%; }
+  html.ui-v2 .account-agent-info { display:grid; gap:1px; }
+  html.ui-v2 .account-agent-info strong {min-width:0;}
+  html.ui-v2 .account-agent-actions {gap:6px;}
+  html.ui-v2 .account-agent-actions .ui-btn {padding:6px 9px; font-size:12px;}
+  html.ui-v2 .account-agent-info small {white-space:normal;}
+  html.ui-v2 .agent-computer-bar .acc-btn {flex:1;white-space:normal;}
+}
 html.ui-v2 .account-copy-target select { box-sizing:border-box; width:100%; min-width:0; min-height:38px; border:1px solid var(--line); border-radius:var(--r-ctl); color:var(--text); background:var(--surface-1); padding:6px 10px; font:inherit; }
 html.ui-v2 #account-copy-destination { margin-top:4px; color:var(--text-2); font-size:12px; }
 html.ui-v2 .saved-accounts-title, html.ui-v2 .saved-account-row {display:flex;align-items:center;justify-content:space-between;gap:10px;}
 html.ui-v2 .saved-accounts-title { margin:16px 0 8px; }
-html.ui-v2 #saved-account-list {display:grid;gap:6px;}
-html.ui-v2 .saved-account-row {padding:9px 12px; border:1px solid var(--line); border-radius:var(--r-ctl); background:var(--surface-1); flex-wrap:wrap;}
+html.ui-v2 #saved-account-list {display:flex;gap:6px;flex-wrap:wrap;}
+html.ui-v2 .saved-account-row {padding:7px 10px; border:1px solid var(--line); border-radius:var(--r-ctl); background:var(--surface-1); flex-wrap:wrap;}
 html.ui-v2 .saved-account-row:has(input:enabled) {cursor:pointer;}
 html.ui-v2 .saved-account-row:has(input:checked) { border-color:var(--iris-2); }
 html.ui-v2 .saved-account-row > small {font-size:12px; color:var(--text-2); }
 html.ui-v2 .saved-account-row > span {display:flex;gap:9px;align-items:center;font-weight:600;}
 html.ui-v2 .saved-account-row input {width:16px;height:16px; margin:0; accent-color:var(--iris-2);}
 html.ui-v2 #saved-account-result {white-space:pre-line; color:var(--text);}
-html.ui-v2 .agent-batch-row { margin-top:18px;display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-top:1px solid var(--line);padding-top:14px;}
-html.ui-v2 .agent-batch-row > div { flex:1 1 240px; }
 html.ui-v2 #agent-batch-status {display:flex; flex-wrap:wrap; gap:6px; border-bottom:1px solid var(--line); margin:10px 0 14px; padding-bottom:14px; font-size:12px; color:var(--text-2);}
 html.ui-v2 #agent-batch-status span { background:var(--surface-3); border-radius:var(--r-ctl); padding:4px 7px; }
 html.ui-v2 #agent-batch-status [data-state="succeeded"] { color:var(--green); }
@@ -36180,16 +36210,21 @@ html.ui-v2 .daemon-relay-note {
             <section class="ui-card" aria-labelledby="settings-accounts-heading">
               <div class="ui-section-head">
                 <h3 class="ui-section-title" id="settings-accounts-heading">Agent accounts</h3>
-                <div class="ui-section-sub">Manage sign-in for agents on this computer. Finish one sign-in before starting another.</div>
+                <div class="ui-section-sub" id="agent-account-context">Choose the computer whose accounts you want to manage.</div>
               </div>
-              <details class="account-copy" id="account-copy" hidden>
-                <summary>Install agents or copy accounts</summary>
-                <label class="account-copy-target">Computer
-                  <select id="account-copy-target" aria-describedby="account-copy-destination"></select>
-                </label>
+              <div class="account-copy" id="account-copy" hidden>
+                <div class="agent-computer-bar">
+                  <label class="account-copy-target">Computer
+                    <select id="account-copy-target" aria-describedby="account-copy-destination"></select>
+                  </label>
+                  <button type="button" id="account-refresh" class="acc-btn">Refresh</button>
+                  <button type="button" class="acc-btn" id="agent-batch-install" disabled>Install or update all</button>
+                </div>
                 <p id="account-copy-destination"></p>
+                <div id="agent-batch-status" role="status"></div>
+                <div id="agent-account-list" aria-live="polite"></div>
                 <section id="saved-account-picker" hidden>
-                  <div class="saved-accounts-title"><strong>Accounts on this Mac</strong>
+                  <div class="saved-accounts-title"><strong>Copy from this Mac</strong>
                     <button type="button" id="saved-accounts-all" class="acc-btn">Select all</button>
                   </div>
                   <div id="saved-account-list"></div>
@@ -36197,8 +36232,8 @@ html.ui-v2 .daemon-relay-note {
                   <button type="button" class="acc-btn primary" id="saved-account-send" disabled>Copy selected accounts</button>
                   <p role="status" id="saved-account-result"></p>
                 </section>
-                <div id="account-copy-manual">
-                  <strong>Copy accounts from this device</strong>
+                <details id="account-copy-manual" hidden>
+                  <summary>Import a login file</summary>
                   <p id="account-copy-manual-hint">Open Intendant on your Mac to pick saved accounts by name, or choose a login file here.</p>
                   <button type="button" class="acc-btn" id="account-copy-choose">Choose login files</button>
                   <input type="file" id="account-copy-files" accept=".json,application/json" multiple hidden>
@@ -36208,15 +36243,10 @@ html.ui-v2 .daemon-relay-note {
                   <button type="button" class="acc-btn" id="account-copy-clear" hidden>Clear</button>
                 </div>
                 <div role="status" id="account-copy-result"></div>
-                </div>
-                <div class="agent-batch-row">
-                  <div><strong>Install the latest versions</strong><p class="account-file-hint">Runs each official installer on the selected computer. Its approval settings apply.</p></div>
-                  <button type="button" class="acc-btn" id="agent-batch-install" disabled>Install or update all</button>
-                </div>
-                <div id="agent-batch-status" role="status"></div>
-              </details>
+                </details>
+              </div>
               <div id="agent-signin-section"></div>
-              <p class="settings-note ui2-crosslink">Using a provider key? <a href="#settings/providers">Manage API keys and models</a>.</p>
+              <p id="agent-account-model-link" class="settings-note ui2-crosslink">Using a provider key? <a href="#settings/providers">Manage API keys and models</a>.</p>
             </section>
             <section class="ui-card" aria-labelledby="settings-keys-heading">
               <div class="ui-section-head">
@@ -40243,7 +40273,7 @@ import stationInit, { StationWeb } from '/wasm-station/station_web.js';
 // daemon upgrade, tabs left open would otherwise keep running old code
 // against the new daemon indefinitely (the "stale photograph" multi-tab
 // failure class).
-const INTENDANT_APP_BUILD = '4405861074511cb4';
+const INTENDANT_APP_BUILD = 'af454d715670d8ba';
 
 let staleBuildNudged = false;
 function maybeNudgeStaleBuild(serverBuild) {
@@ -43365,6 +43395,7 @@ const DAEMON_API_HTTP_MAP = Object.freeze({
   api_settings_save: { verb: 'POST', path: '/api/settings' },
   api_api_keys_save: { verb: 'POST', path: '/api/api-keys' },
   api_key_status: { verb: 'GET', path: '/api/api-key-status' },
+  api_agent_account_action: { verb: 'POST', path: '/api/agent-accounts/action' },
   api_agent_account_import: { verb: 'POST', path: '/api/agent-accounts/import' },
   api_claude_auth_start: { verb: 'POST', path: '/api/claude-auth/start' },
   api_claude_auth_status: { verb: 'GET', path: '/api/claude-auth/status' },
@@ -46152,7 +46183,7 @@ const AGENT_SIGNIN_PROVIDERS = {
     startLabel: 'Start Kimi sign-in',
     openLabel: 'Open Kimi sign-in',
     checkNote:
-      'Check that your browser shows kimi.com (current CLI) or auth.kimi.com (older CLI) before signing in.',
+      'Check that your browser shows kimi.ai, kimi.com or auth.kimi.com before signing in.',
     devicePageName: 'Kimi',
     unsupportedNote:
       'This daemon predates the Kimi sign-in ceremony — upgrade it to sign in from here.',
@@ -46847,6 +46878,12 @@ function agentAccountsVisible() {
 
 function refreshAgentAccounts() {
   if (!agentAccountsVisible()) return;
+  renderAccountCopy();
+  if (accountCopyOwner()) {
+    renderAgentSigninSection();
+    accountCenterRefresh();
+    return;
+  }
   refreshExternalAgentAvailability({ refresh: true });
   renderAgentSigninSection();
   for (const provider of Object.keys(AGENT_SIGNIN_PROVIDERS)) {
@@ -46858,6 +46895,14 @@ function renderAgentSigninSection() {
   const mount = document.getElementById('agent-signin-section');
   renderAccountCopy();
   if (!mount) return;
+  mount.hidden = accountCopyOwner();
+  if (mount.hidden) {
+    mount.replaceChildren();
+    if (accountCenter && !accountCenter.peer && !accountCenterLocked() && !accountCenter.keyForm) {
+      accountCenterUpdateReloads(accountCenter);
+    }
+    return;
+  }
   // Never clobber a code paste mid-typing.
   if (
     mount.contains(document.activeElement) &&
@@ -49865,10 +49910,13 @@ function renderAccountCopy() {
   const destination = document.getElementById('account-copy-destination');
   card.hidden = !accountCopyOwner();
   if (card.hidden) {
-    card.open = false;
+    card.clearTarget?.();
     return;
   }
-  if (card.dataset.ready) return;
+  if (card.dataset.ready) {
+    if (!card.active && agentAccountsVisible()) card.refreshTargets?.();
+    return;
+  }
   card.dataset.ready = '1';
   // Keep file handles only while reviewing. Never put credentials into the
   // DOM, storage, URL, application logs or a model-visible transcript.
@@ -49907,9 +49955,7 @@ function renderAccountCopy() {
     clearPicker();
     const version = pickerVersion;
     if (!targets.has(select.value) && native()) {
-      destination.textContent = targets.size
-        ? 'Choose another computer to copy your accounts there.'
-        : 'Pair a computer with Full control to copy your accounts to it.';
+      destination.textContent = targets.size ? '' : 'Pair a computer with Full control to manage its accounts here.';
       return;
     }
     if (!native()) {
@@ -49923,26 +49969,25 @@ function renderAccountCopy() {
     savedResult.textContent = 'Checking accounts on this Mac…';
     let available;
     try { available = await native().postMessage({action:'available'}); } catch {}
-    if (version !== pickerVersion || !card.open || !accountCopyOwner()) return;
+    if (version !== pickerVersion || !card.active || !accountCopyOwner()) return;
     if (!Array.isArray(available)) {
       savedResult.textContent = 'Couldn’t check accounts. Reopen the Intendant app and try again.';
       return;
     }
     savedResult.textContent = '';
-    const ids = ['codex','claude','kimi','pi','agy'];
-    for (const id of ids.sort((a,b) => Number(available.includes(b))-Number(available.includes(a)))) {
+    const ids = ['codex','claude','kimi','pi'].filter(id => available.includes(id));
+    if (!ids.length) {saved.hidden = true; return;}
+    for (const id of ids) {
       const row = document.createElement('label');
       row.className = 'saved-account-row';
       const control = document.createElement('input');
       control.type = 'checkbox';
       control.value = id;
-      control.disabled = !available.includes(id);
+
       const name = document.createElement('span');
       name.append(control, id === 'pi' ? 'Pi' : accountLabel(id));
       const detail = document.createElement('small');
-      detail.textContent = !control.disabled
-        ? id === 'pi' ? 'OpenRouter API key only' : 'Saved on this Mac'
-        : id === 'agy' || id === 'claude' ? 'Sign in on ' + selectedName() : 'No saved login on this Mac';
+      detail.textContent = id === 'pi' ? 'OpenRouter key' : '';
       row.append(name, detail);
       savedList.appendChild(row);
     }
@@ -49958,11 +50003,12 @@ function renderAccountCopy() {
   savedSend.addEventListener('click', async () => {
     const peer = targets.get(select.value);
     const accounts = selected();
-    if (!peer || busy || !accounts.length || !card.open || !accountCopyOwner()) return;
+    if (!peer || busy || !accounts.length || !card.active || !accountCopyOwner()) return;
     busy = true;
     const current = pickerVersion;
     const chosen = options();
     for (const c of chosen) c.disabled = true;
+    document.getElementById('agent-account-list').inert = true;
     select.disabled = savedAll.disabled = savedSend.disabled = true;
     savedResult.textContent = 'Approve the copy on this Mac.';
     const messages = {
@@ -49983,7 +50029,9 @@ function renderAccountCopy() {
       savedResult.textContent = 'Couldn’t complete the copy. Reconnect and try again.';
     } finally {
       busy = false;
+      document.getElementById('agent-account-list').inert = false;
       select.disabled = savedAll.disabled = false;
+      accountCenterRefresh();
       for (const c of chosen) c.disabled = false;
       refreshSelection();
     }
@@ -49999,7 +50047,7 @@ function renderAccountCopy() {
     progress.replaceChildren();
   }
   async function installers(start) {
-    if (select.disabled || !card.open || !accountCopyOwner()) return;
+    if (select.disabled || !card.active || !accountCopyOwner()) return;
     const peer = targets.get(select.value);
     if (select.value && !peer) return;
     const current = ++installVersion;
@@ -50010,14 +50058,14 @@ function renderAccountCopy() {
     const body = {backend:'all',status_only:!start};
     if (peer) body.destination = peer;
     const response = await daemonApi.request('api_external_agent_install',body).catch(()=>null);
-    if (current !== installVersion || !card.open || !accountCopyOwner()) return;
+    if (current !== installVersion || !card.active || !accountCopyOwner()) return;
     const rows = response?.body?.installs;
     if (!response?.ok || !Array.isArray(rows) || !rows.length) {
       progress.textContent = response?.body?.error || 'Couldn’t check installers on ' + name + '. Reconnect or update Intendant.';
       return;
     }
     const labels = {waiting_approval:'Waiting for approval',running:'Installing',succeeded:'Installed',failed:'Failed',refused:'Blocked',declined:'Declined'};
-    progress.replaceChildren(...rows.map(row => {
+    progress.replaceChildren(...rows.filter(r=>r.state!=='idle').map(row => {
       const item = document.createElement('span');
       item.dataset.state = row.state;
       item.textContent = row.label + (labels[row.state] ? ' · ' + labels[row.state] : '');
@@ -50025,14 +50073,19 @@ function renderAccountCopy() {
     }));
     const pending = rows.some(r=>r.state === 'waiting_approval' || r.state === 'running');
     if (pending) {
+      progress.dataset.polling = "1";
       poll = setTimeout(()=>installers(false),2500);
     } else {
       install.disabled = false;
+      if (start || progress.dataset.polling) {
+        delete progress.dataset.polling;
+        accountCenterRefresh();
+      }
       if (!peer && rows.some(r=>r.state === 'succeeded')) refreshExternalAgentAvailability({refresh:true});
     }
   }
   install.addEventListener('click',()=>installers(true));
-  let nextPeer = '';
+  let preferredId = '';
   let refresh = 0;
   const localName = () => selfHostLabel || location.host || 'This computer';
   function selectedName() {
@@ -50040,15 +50093,23 @@ function renderAccountCopy() {
   }
   function describeTarget() {
     const target = targets.get(select.value);
-    destination.textContent = target
-      ? 'Pinned certificate · ' + target.pin.slice(0, 12) + '…'
-      : 'Only connected computers with Full control and a pinned certificate appear here.';
+    if (select.value && !target) { loadDestinations(select.value); return; }
+    preferredId = select.value;
+    const name = selectedName();
+    destination.textContent = target ? 'Direct connection · ' + target.origin : '';
+    destination.title = target ? 'Pinned certificate ' + target.pin : '';
+    document.getElementById('agent-account-context').textContent = 'You’re managing accounts and installs on ' + name + '.';
+    document.getElementById('agent-account-model-link').hidden = !!target;
+    document.getElementById('agent-signin-section').hidden = true;
+    accountCenterSelect(target || null, name);
     submit.textContent = target ? 'Copy to ' + selectedName() : 'Copy accounts';
     savedAccounts();
     stopWatching();
     installers(false);
   }
   async function loadDestinations(preferred) {
+    card.active = true;
+    accountCenterClear();
     const current = ++refresh;
     stopWatching();
     clearPicker();
@@ -50057,19 +50118,26 @@ function renderAccountCopy() {
     select.replaceChildren(new Option('Checking computers…', ''));
     select.disabled = choose.disabled = files.disabled = true;
     destination.textContent = '';
+    document.getElementById('agent-account-context').textContent = 'Checking computers…';
     const response = await daemonApi.request('api_peers').catch(() => null);
-    if (current !== refresh || !card.open || !accountCopyOwner()) return;
+    if (current !== refresh || !card.active || !accountCopyOwner()) return;
     const entries = response?.ok ? response.body?.account_destinations : null;
     select.replaceChildren(new Option('This computer · ' + localName(), ''));
     for (const target of Array.isArray(entries) ? entries : []) {
       if (!target?.peer_id || !/^[a-f0-9]{64}$/.test(target.pin) || !target.origin) continue;
       targets.set(target.peer_id, target);
-      select.add(new Option((target.label || target.peer_id) + ' · ' + target.origin, target.peer_id));
+      const display = target.label || target.peer_id;
+      const duplicate = entries.some(other=>other?.peer_id!==target.peer_id && other?.label===display);
+      select.add(new Option(display + (duplicate ? ' · ' + target.origin : ''), target.peer_id));
     }
     if (preferred && !targets.has(preferred)) {
       // Never let a lost peer turn into a local import.
-      select.replaceChildren(new Option('Computer unavailable', ''));
-      destination.textContent = 'Check Full control and the connection, then open Copy accounts again.';
+      select.add(new Option('Computer unavailable',preferred));
+      select.value=preferred;
+      select.disabled=false;
+      destination.textContent = 'Check Full control and the connection, then refresh.';
+      document.getElementById('agent-account-context').textContent = 'Selected computer unavailable.';
+      document.getElementById('agent-account-model-link').hidden = true;
       return;
     }
     select.value = preferred || '';
@@ -50077,15 +50145,27 @@ function renderAccountCopy() {
     describeTarget();
     if (preferred) {
       card.scrollIntoView({block:'center'});
-      if (!manual.hidden) choose.focus({preventScroll:true});
+      select.focus({preventScroll:true});
     }
   }
   card.openForPeer = id => {
-    if (busy) return;
-    if (card.open) loadDestinations(id);
-    else { nextPeer = id; card.open = true; }
+    if (busy || accountCenterLocked()) {
+      showControlToast('info','Finish or cancel the current account action before changing computers.');
+      return;
+    }
+    preferredId = id;
+    loadDestinations(id);
+  };
+  card.clearTarget = () => {
+    if (!card.active) return;
+    card.active=false; refresh++; reset(); stopWatching(); clearPicker(); accountCenterClear();
+  };
+  card.refreshTargets = () => {
+    if (!busy && !accountCenterLocked()) loadDestinations(preferredId);
   };
   select.addEventListener('change', () => { reset(); describeTarget(); });
+  document.getElementById('account-refresh').addEventListener('click',card.refreshTargets);
+  if (agentAccountsVisible()) card.refreshTargets();
   function reset() {
     version++;
     choices = [];
@@ -50103,12 +50183,6 @@ function renderAccountCopy() {
       return item;
     } catch { return null; }
   }
-  card.addEventListener('toggle', () => {
-    if (busy) return;
-    if (card.open) loadDestinations(nextPeer);
-    else { refresh++; reset(); stopWatching(); clearPicker(); }
-    nextPeer = '';
-  });
   clear.addEventListener('click', reset);
   choose.addEventListener('click', () => files.click());
   files.addEventListener('change', async () => {
@@ -50159,6 +50233,7 @@ function renderAccountCopy() {
     if (current !== version || !accepted || busy || !accountCopyOwner()) return;
     busy = true;
     reset();
+    document.getElementById('agent-account-list').inert = true;
     select.disabled = choose.disabled = files.disabled = true;
     const report = [];
     try {
@@ -50180,15 +50255,331 @@ function renderAccountCopy() {
         }
       }
       result.textContent = report.join('\n');
+      accountCenterRefresh();
       if (!peer) {
         refreshExternalAgentAvailability({ refresh: true });
-        for (const {provider} of batch) if (provider !== 'pi') agentSigninRefresh(provider, {force:true}).catch(() => {});
+
       }
     } finally {
       busy = false;
+      document.getElementById('agent-account-list').inert = false;
       select.disabled = choose.disabled = files.disabled = false;
     }
   });
+}
+/* ── static/app/32c-account-center.js ── */
+// One owner dashboard, one selected computer. Every async result belongs
+// to its original view. Losing a route never changes the target to local.
+let accountCenter = null;
+
+function accountCenterLocked() {
+  return !!(accountCenter?.flow || accountCenter?.busy);
+}
+
+function accountCenterClear() {
+  clearTimeout(accountCenter?.timer);
+  accountCenter = null;
+  document.getElementById('agent-account-list')?.replaceChildren();
+}
+
+function accountCenterSelect(peer, name) {
+  accountCenterClear();
+  const view = {peer, name, rows:[], generation:0, flow:null, timer:null, busy:false, error:'', message:''};
+  accountCenter = view;
+  accountCenterRender(view);
+  accountCenterRefresh();
+}
+
+async function accountCenterRequest(view, action, fields = {}) {
+  if (view !== accountCenter || !accountCopyOwner()) throw new Error('Choose the computer again.');
+  const payload = {action,...fields};
+  if (view.peer) payload.destination = view.peer;
+  // Choose the current transport once. A timed-out sign-out or code
+  // submission must not replay through HTTP after a tunnel failure.
+  const fallback = dashboardControlTransport?.canUseRpc() ? 'never' : 'auto';
+  const response = await daemonApi.request('api_agent_account_action',payload,{timeoutMs:24000,retries:0,fallback});
+  if (!response.ok) throw new Error(response.body?.error || 'Check the connection to ' + view.name + '.');
+  return response.body;
+}
+
+async function accountCenterRefresh() {
+  const view = accountCenter;
+  if (!view || accountCenterLocked() || view.loading || view.keyForm) return;
+  const generation = ++view.generation;
+  view.loading = true;
+  try {
+    const data = await accountCenterRequest(view,'list');
+    if (!Array.isArray(data?.accounts) || !data.accounts.length) throw new Error('Update Intendant on ' + view.name + ' to manage accounts.');
+    if (view.generation !== generation) return;
+    view.rows = data.accounts;
+    view.error = '';
+    if (!view.peer && view === accountCenter) {
+      for (const entry of view.rows) {
+        const id = entry.provider === 'claude-code' ? 'claude' : entry.provider;
+        if (!entry.managed && entry.signed_in && AGENT_SIGNIN_PROVIDERS[id]) {
+          agentSigninRefresh(id,{force:true}).catch(()=>{});
+        }
+      }
+    }
+  } catch (e) {
+    if (view.generation !== generation) return;
+    view.error = e.message || 'Unable to check accounts.';
+    view.rows = [];
+  } finally {
+    view.loading = false;
+    if (view === accountCenter && generation === view.generation) accountCenterRender(view);
+  }
+}
+
+function accountElement(tag, cls, text) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  if (text) el.textContent = text;
+  return el;
+}
+
+function accountAgentLabel(id) {
+  return id === 'pi' ? 'Pi' : id === 'claude-code' ? 'Claude Code' : id === 'kimi' ? 'Kimi Code' : accountLabel(id);
+}
+
+function accountCenterRender(view) {
+  if (!view || view !== accountCenter) return;
+  const mount = document.getElementById('agent-account-list');
+  const lock = accountCenterLocked();
+  document.getElementById('account-copy-target').disabled = lock;
+  document.getElementById('account-refresh').disabled = lock;
+  for (const id of ['saved-account-picker','account-copy-manual']) document.getElementById(id).inert = lock;
+  const items = [];
+  if (view.error) items.push(accountElement('div','vault-error', view.error));
+  if (view.message) items.push(accountElement('div','account-success', view.message));
+  if (!view.rows.length && !view.error) items.push(accountElement('div','account-checking','Checking accounts on ' + view.name + '…'));
+  for (const entry of view.rows) {
+    const id = entry.provider;
+    const label = accountAgentLabel(id);
+    const row = accountElement('div','account-agent');
+    row.id = 'agent-signin-card-' + (id === 'claude-code' ? 'claude' : id);
+    row.dataset.agent = id;
+    const header = accountElement('div','account-agent-line');
+    const info = accountElement('div','account-agent-info');
+    const signed = entry.signed_in === true;
+    const active = view.flow?.provider === id;
+    const status = !entry.installed ? 'Not installed' : entry.managed ? 'Managed access'
+      : active ? 'Signing in on ' + view.name : entry.incomplete ? 'Finish setup'
+      : signed ? 'Signed in' : entry.signed_in === false ? 'Signed out' : 'Sign-in status unknown';
+    info.append(accountElement('strong','',label),accountElement('span',signed && !active ? 'account-ok' : '',status));
+    if (id === 'pi') info.appendChild(accountElement('small','','· OpenRouter'));
+    const actions = accountElement('div','account-agent-actions');
+    const button = (text, fn, primary=false) => {
+      const b = vaultButton(text,fn,{primary});
+      b.disabled = lock && !active;
+      actions.appendChild(b);
+    };
+    if (!entry.installed) {
+      if (!view.peer && entry.provider) {
+        button('Install',async()=>{
+          if (view !== accountCenter || accountCenterLocked()) return;
+          await agentInstallPropose(entry.provider);
+          document.getElementById('account-copy').refreshTargets?.();
+        });
+      }
+    } else if (!entry.managed && !active) {
+      if (id !== 'pi') {
+        button(entry.incomplete ? 'Finish setup' : signed ? 'Switch account' : 'Sign in',
+          ()=>accountCenterStart(view,id), !signed);
+      } else if (!signed) {
+        button('Add key',()=>accountKeyForm(view),true);
+      }
+      if (signed) button('Sign out',()=>accountCenterSignOut(view,id));
+    }
+    header.append(info,actions); row.appendChild(header);
+    if (active) row.appendChild(accountCenterSteps(view));
+    if (id === 'pi' && view.keyForm) row.appendChild(view.keyForm);
+    items.push(row);
+  }
+  mount.replaceChildren(...items);
+  if (!view.peer && !lock) accountCenterUpdateReloads(view);
+}
+
+function accountCenterUpdateReloads(view) {
+  if (!view || view !== accountCenter || view.peer) return;
+  for (const entry of view.rows) {
+    const id = entry.provider === 'claude-code' ? 'claude' : entry.provider;
+    if (!entry.signed_in || !AGENT_SIGNIN_PROVIDERS[id]) continue;
+    const row = document.getElementById('agent-signin-card-' + id);
+    if (!row) continue;
+    const previous = row.querySelector('.account-running');
+    const count = agentSigninReloadCandidates(id).length;
+    if (!count) { previous?.remove(); continue; }
+    const panel = accountElement('details','account-running');
+    panel.open = previous?.open || false;
+    panel.append(accountElement('summary','',count + (count === 1 ? ' running session' : ' running sessions')),
+      agentSigninReloadPanel(id,AGENT_SIGNIN_PROVIDERS[id]));
+    if (previous) previous.replaceWith(panel);
+    else row.appendChild(panel);
+  }
+}
+
+function accountKeyForm(view) {
+  if (view !== accountCenter || accountCenterLocked()) return;
+  const form = accountElement('form','account-agent-actions account-key-entry');
+  const key = accountElement('input','');
+  key.type = 'password';
+  key.autocomplete = 'off';
+  key.required = true;
+  key.placeholder = 'OpenRouter API key';
+  key.setAttribute('aria-label',key.placeholder);
+  const save = vaultButton('Save on ' + view.name,()=>form.requestSubmit(),{primary:true});
+  const close = () => {
+    key.value = '';
+    view.keyForm = null;
+    accountCenterRender(view);
+  };
+  form.append(key,save,vaultButton('Cancel',close));
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if (view !== accountCenter || accountCenterLocked() || !accountCopyOwner()) return;
+    const item = selectedAgentLogin({openrouter:{type:'api_key',key:key.value.trim()}});
+    if (!item) { key.setCustomValidity('Enter a valid OpenRouter API key.'); key.reportValidity(); return; }
+    view.busy=true;
+    close();
+    try {
+      const payload = view.peer ? {destination:view.peer,selection:item} : item;
+      const reply = await daemonApi.request('api_agent_account_import',payload);
+      if (!reply.ok || !reply.body?.saved) throw new Error(reply.body?.error || 'The key could not be saved.');
+      accountCenterFinish(view,'OpenRouter key saved on ' + view.name + '.');
+    } catch(e) { accountCenterFinish(view,'',e.message); }
+  });
+  key.addEventListener('input',()=>key.setCustomValidity(''));
+  view.keyForm = form;
+  accountCenterRender(view);
+  key.focus();
+}
+
+function accountCenterFinish(view,message,error='') {
+  if (view !== accountCenter) return;
+  clearTimeout(view.timer);
+  view.flow=null;
+  view.busy=false;
+  view.message=message;
+  view.error=error;
+  accountCenterRender(view);
+  if (!error) {
+    if (!view.peer) refreshExternalAgentAvailability({refresh:true});
+    accountCenterRefresh();
+  }
+}
+
+async function accountCenterSignOut(view,provider) {
+  if (view !== accountCenter || accountCenterLocked()) return;
+  const title = accountAgentLabel(provider) + (provider==='pi' ? ' · OpenRouter' : '');
+  const ok = await showDashboardConfirm({
+    title:'Sign out of ' + title + ' on ' + view.name + '?',
+    message:'New sessions on ' + view.name + ' will need you to sign in again.',
+    warning:provider==='claude-code' ? 'Claude may also remove its saved MCP and plugin logins on this computer.'
+      : provider==='kimi' ? 'This removes the saved Kimi login on ' + view.name + '. Provider settings and sessions stay in place.'
+      : 'This does not revoke copies on other computers.',
+    confirmLabel:'Sign out',danger:true
+  });
+  if (!ok || view!==accountCenter || accountCenterLocked()) return;
+  view.busy=true;
+  view.message=view.error='';
+  accountCenterRender(view);
+  try {
+    await accountCenterRequest(view,'sign_out',{provider});
+    accountCenterFinish(view,'Signed out of ' + title + ' on ' + view.name + '.');
+  } catch(e) { accountCenterFinish(view,'',e.message); }
+}
+
+function accountCenterStart(view,provider) {
+  if (view!==accountCenter || accountCenterLocked()) return;
+  view.message=view.error='';
+  view.keyForm=null;
+  const bytes=crypto.getRandomValues(new Uint8Array(16));
+  view.flow={provider, id:Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join(''),phase:'starting'};
+  accountCenterRender(view);
+  accountCenterStep(view,view.flow,'start');
+}
+
+async function accountCenterStep(view,flow,action,code) {
+  if (view!==accountCenter || flow!==view.flow) return;
+  clearTimeout(view.timer);
+  const turn = ++view.generation;
+  const fields = {provider:flow.provider,flow:flow.id};
+  if (code) fields.code=code;
+  if (action==='code') {
+    flow.phase='verifying';
+    view.error='';
+    accountCenterRender(view);
+  }
+  try {
+    const state=await accountCenterRequest(view,action,fields);
+    if (view!==accountCenter || flow!==view.flow || turn!==view.generation) return;
+    const name=accountAgentLabel(flow.provider);
+    if (state.phase==='success') return accountCenterFinish(view,name + ' signed in on ' + view.name + '.');
+    if (state.phase==='cancelled') return accountCenterFinish(view,'Sign-in cancelled.');
+    if (['failed','timed_out'].includes(state.phase)) {
+      return accountCenterFinish(view,'',name + ' sign-in ' + (state.phase==='timed_out'?'expired':'failed') + ' on ' + view.name + '. Try again.');
+    }
+    const changed = flow.phase!==state.phase || flow.url!==state.url || flow.user_code!==state.user_code;
+    if (!['starting','awaiting_browser','awaiting_code','awaiting_user','verifying'].includes(state.phase)) {
+      return accountCenterFinish(view,'','This sign-in is no longer active.');
+    }
+    Object.assign(flow,{phase:state.phase,url:state.url,user_code:state.user_code});
+    if (changed || action!=='poll') accountCenterRender(view);
+    view.timer=setTimeout(()=>accountCenterStep(view,flow,'poll'),1600);
+  } catch(e) {
+    if (view!==accountCenter || flow!==view.flow || turn!==view.generation) return;
+    if (action==='code') {
+      flow.phase='awaiting_code';
+      view.error=e.message;
+      accountCenterRender(view);
+      view.timer=setTimeout(()=>accountCenterStep(view,flow,'poll'),1800);
+    } else accountCenterFinish(view,'',e.message || 'Couldn’t reach ' + view.name + '.');
+  }
+}
+
+function accountCenterSteps(view) {
+  const flow = view.flow;
+  const spec = AGENT_SIGNIN_PROVIDERS[flow.provider==='claude-code' ? 'claude' : flow.provider];
+  const panel=accountElement('div','account-steps');
+  const bar=accountElement('div','account-agent-actions');
+  if (flow.url && flow.phase!=='verifying') {
+    bar.appendChild(vaultButton(spec.openLabel,()=>{
+      if (view!==accountCenter || flow!==view.flow) return;
+      if (!openExternalUrl(flow.url)) {
+        const anchor = accountElement('a','',spec.openLabel);
+        anchor.href=flow.url; anchor.target='_blank'; anchor.rel='noopener noreferrer';
+        bar.prepend(anchor);
+      }
+    },{primary:true}));
+  } else bar.appendChild(accountElement('span','',flow.phase==='verifying'?'Verifying…':'Starting sign-in…'));
+  bar.appendChild(vaultButton('Cancel',()=>accountCenterStep(view,flow,'cancel')));
+  panel.appendChild(bar);
+  if (flow.url && flow.phase!=='verifying') {
+    if (flow.user_code) {
+      const step=accountElement('div','account-agent-actions');
+      step.append(accountElement('span','','Enter this code on the provider’s page'),accountElement('code','',flow.user_code),
+        vaultButton('Copy code',()=>navigator.clipboard.writeText(flow.user_code).catch(()=>{})));
+      panel.appendChild(step);
+      if (spec.deviceWarning) panel.appendChild(accountElement('small','',spec.deviceWarning));
+    } else if (spec.codeMethod) {
+      const input = accountElement('input','');
+      input.type='password'; input.autocomplete='off'; input.placeholder='Paste the authorization code';
+      input.setAttribute('aria-label',input.placeholder);
+      const submit=()=>{
+        const code=input.value.trim();
+        if (!code) {input.focus();return;}
+        input.value='';
+        accountCenterStep(view,flow,'code',code);
+      };
+      input.addEventListener('keydown',e=>{if (e.key==='Enter') {e.preventDefault();submit();}});
+      const line=accountElement('div','account-agent-actions');
+      line.append(input,vaultButton('Submit code',submit,{primary:true}));
+      panel.appendChild(line);
+    }
+    panel.appendChild(accountElement('small','',spec.checkNote));
+  }
+  return panel;
 }
 /* ── static/app/33-station-core.js ── */
 // ── Station status metrics chip ──

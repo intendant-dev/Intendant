@@ -341,6 +341,26 @@ pub(crate) async fn control_request_frame(
             crate::web_gateway::api_key_status_api_response(),
             "api key status",
         ),
+        "api_agent_account_action" => {
+            let access = if runtime.grant.has_owner_dashboard_authority()
+                && runtime.grant.custody_origin_class() != "hosted"
+            {
+                crate::web_gateway::InstallAccess::Owner(runtime.peer_registry.as_ref())
+            } else {
+                crate::web_gateway::InstallAccess::IndividualOnly
+            };
+            frame_api_response(
+                id,
+                crate::web_gateway::account_action_response(
+                    access,
+                    &runtime.grant.access_principal().id,
+                    runtime.project_root.as_deref(),
+                    &params_body_text(params.as_ref()),
+                )
+                .await,
+                "agent accounts",
+            )
+        }
         "api_agent_account_import" => frame_api_response(
             id,
             crate::web_gateway::import_agent_account(

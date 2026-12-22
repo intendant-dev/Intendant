@@ -24,7 +24,8 @@ async function run() {
     const context = await browser.newContext({ viewport: {width:1280,height:870}, serviceWorkers:'block' });
     const page = await context.newPage();
     page.setDefaultTimeout(9000);
-    const errors = [], imports = [], installs = [], requests = [], polls = [], invites = [];
+    const errors = [], imports = [], installs = [], requests = [], polls = [], invites = [], accounts = [];
+    let peerSigned = false;
     page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
     const html = fs.readFileSync(path.join(root,'app.html'),'utf8');
     const screenshot = async name => {
@@ -85,6 +86,17 @@ async function run() {
         assert.equal(body.backend,'all');
         if (!body.status_only) installs.push(body);
         return reply({installs:['Codex','Claude Code','Kimi','Pi','Antigravity'].map(label=>({label,state:body.status_only?'idle':'succeeded'}))});
+      }
+      if (name === '/api/agent-accounts/action') {
+        const msg=request.postDataJSON();
+        accounts.push(msg);
+        if (msg.action==='list') return reply({accounts:['codex','claude-code','kimi','pi','agy'].map(provider=>({
+          provider,installed:true,signed_in:msg.destination ? peerSigned && provider==='agy' : provider==='codex', managed:false,incomplete:false
+        }))});
+        if (msg.action==='start' || msg.action==='poll') return reply({phase:'awaiting_code',url:'https://accounts.google.com/o/oauth2/auth'});
+        if (msg.action==='cancel') return reply({phase:'cancelled'});
+        if (msg.action==='code') {peerSigned=true;return reply({phase:'success'});}
+        if (msg.action==='sign_out') {peerSigned=false;return reply({signed_out:true});}
       }
       if (name === '/api/agent-accounts/import') {
         imports.push(request.postDataJSON());
@@ -205,6 +217,7 @@ async function run() {
     await page.locator('[data-access-tab="daemons"]').evaluate(el=>el.click());
     await page.evaluate(()=>{location.hash='access/daemons';});
     await page.getByRole('button',{name:'Copy accounts',exact:true}).first().click();
+    await byId('account-copy').locator('summary').click();
     await byId('account-copy-choose').waitFor();
     await page.waitForFunction(id=>document.querySelector('#account-copy-target').value===id, destination.peer_id);
     await byId('account-copy-files').setInputFiles(file('auth.json',{tokens:{access_token:'synthetic',refresh_token:'mock'},extra:'excluded'}));
@@ -243,7 +256,33 @@ async function run() {
     await pi.waitFor();
     assert.ok(!(await byId('account-copy-manual').isVisible()));
     assert.ok(!(await saved.innerText()).includes('auth.json'));
-    assert.ok(await saved.getByRole('checkbox',{name:/Claude/}).isDisabled());
+    assert.equal(await saved.getByRole('checkbox',{name:/Claude/}).count(),0);
+    const remoteRow=id=>page.locator('#agent-account-list [data-agent="'+id+'"]');
+    await remoteRow('agy').getByText('Signed out').waitFor().catch(async error=>{
+      await screenshot('accounts-failed');
+      console.error('Account fixture',await byId('agent-account-list').innerText(), accounts.map(r=>r.action));
+      throw error;
+    });
+    assert.match(await byId('agent-account-context').innerText(),/Cloud QA/);
+    await remoteRow('claude-code').getByRole('button',{name:'Sign in',exact:true}).click();
+    await remoteRow('claude-code').getByRole('button',{name:'Cancel'}).click();
+    await remoteRow('agy').getByRole('button',{name:'Sign in',exact:true}).click();
+    const box=remoteRow('agy').getByLabel('Paste the authorization code');
+    await box.fill('synthetic-code');
+    assert.ok(await byId('account-copy-target').isDisabled());
+    await screenshot('peer-auth');
+    await remoteRow('agy').getByRole('button',{name:'Submit code'}).click();
+    await remoteRow('agy').getByText('Signed in').waitFor();
+    await remoteRow('agy').getByRole('button',{name:'Sign out'}).click();
+    await page.getByText('Sign out of Antigravity on Cloud QA?',{exact:true}).waitFor();
+    await byId('dashboard-confirm-cancel').click();
+    assert.equal(accounts.filter(a=>a.action==='sign_out').length,0);
+    await remoteRow('agy').getByRole('button',{name:'Sign out'}).click();
+    await byId('dashboard-confirm-accept').click();
+    await remoteRow('agy').getByText('Signed out').waitFor();
+    for(const action of accounts.filter(a=>a.action!=='list')) assert.deepEqual(action.destination,destination);
+    const flow=accounts.find(a=>a.action==='start' && a.provider==='agy').flow;
+    assert.equal(accounts.find(a=>a.action==='code').flow,flow);
     assert.ok(await byId('saved-account-send').isDisabled());
     await pi.check();
     await screenshot('account-names');
@@ -262,12 +301,15 @@ async function run() {
     assert.equal(imports.length,4,'Native copy must not submit credentials through JavaScript');
     await byId('account-copy-target').selectOption('');
     assert.ok(!await saved.isVisible());
+    await remoteRow('codex').getByText('Signed in').waitFor();
     await byId('account-copy-target').selectOption(destination.peer_id);
     await pi.waitFor();
     assert.equal(await pi.isChecked(),false);
     for (const width of [390,320]) {
       await page.setViewportSize({width,height:800});
       assert.ok(await saved.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Account choices overflow at '+width);
+      assert.ok(await byId('account-copy').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Account controls overflow at '+width);
+      await screenshot('agents-'+width);
     }
     assert.deepEqual(errors,[]);
     console.log('Personal and generic permissions, invitation consent, introductions, automatic checks, responsive widths and account import passed.');

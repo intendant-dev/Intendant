@@ -31,7 +31,7 @@ pub(crate) fn kimi_auth_start_api_response(
         Err(error) => return ApiResponse::json_error(400, error),
     };
     let command = kimi_auth_ceremony::configured_kimi_command(project_root);
-    match kimi_auth_ceremony::start_ceremony(&command, &mode) {
+    match kimi_auth_ceremony::start_ceremony(&command, &mode, None) {
         Ok(()) => ApiResponse::json(
             200,
             JsonBody::Value(serde_json::json!({

@@ -1,7 +1,7 @@
 //! Dashboard-guided Kimi Code account sign-in (`kimi login`).
 //!
 //! Kimi's official CLI runs a device-code flow: 0.28 prints a
-//! `www.kimi.com/code/authorize_device` URL, older releases used
+//! `www.kimi.ai/code/authorize_device` or `www.kimi.com/code/authorize_device` URL, older releases used
 //! `auth.kimi.com`, and both print a short user code before polling until the
 //! account authorizes the device. Intendant runs that unmodified CLI flow on
 //! the same private PTY and single-flight state machine used by the Codex and
@@ -148,8 +148,10 @@ pub(crate) fn validated_device_url(candidate: &str) -> Option<String> {
     let host = url.host_str()?.to_ascii_lowercase();
     let path = url.path().trim_end_matches('/');
     let legacy = legacy_kimi_auth_host_allowed(&host);
-    let current =
-        matches!(host.as_str(), "kimi.com" | "www.kimi.com") && path == "/code/authorize_device";
+    let current = matches!(
+        host.as_str(),
+        "kimi.com" | "www.kimi.com" | "www.kimi.ai" | "kimi.ai"
+    ) && path == "/code/authorize_device";
     if !legacy && !current {
         return None;
     }
@@ -292,7 +294,11 @@ fn configured_kimi_home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".kimi-code"))
 }
 
-pub(crate) fn start_ceremony(command: &str, mode: &str) -> Result<(), StartRefusal> {
+pub(crate) fn start_ceremony(
+    command: &str,
+    mode: &str,
+    binding: Option<String>,
+) -> Result<(), StartRefusal> {
     if mode != SUPPORTED_MODE {
         return Err(StartRefusal::BadRequest(format!(
             "unsupported mode {mode:?}; this daemon supports \"{SUPPORTED_MODE}\" device sign-in"
@@ -304,7 +310,7 @@ pub(crate) fn start_ceremony(command: &str, mode: &str) -> Result<(), StartRefus
             "no kimi command is configured".to_string(),
         ));
     }
-    let id = manager().begin(Provider::Kimi, mode)?;
+    let id = manager().begin_bound(Provider::Kimi, mode, binding)?;
     match spawn_ceremony_process(id, command, configured_kimi_home()) {
         Ok(()) => Ok(()),
         Err(error) => {
@@ -527,4 +533,27 @@ pub(crate) fn configured_kimi_command(project_root: Option<&Path>) -> String {
         .and_then(|root| crate::project::Project::from_root(root.to_path_buf()).ok())
         .map(|project| project.config.agent.kimi.command)
         .unwrap_or_else(|| "kimi".to_string())
+}
+
+#[cfg(test)]
+mod account_link_tests {
+    use super::*;
+
+    #[test]
+    fn global_and_regional_device_pages_have_the_same_narrow_path() {
+        for domain in ["www.kimi.ai", "kimi.ai", "www.kimi.com", "kimi.com"] {
+            let link = format!("https://{domain}/code/authorize_device?user_code=TEST-1234");
+            assert_eq!(validated_device_url(&link), Some(link));
+        }
+        for link in [
+            "https://www.kimi.ai/fake",
+            "http://www.kimi.ai/code/authorize_device",
+            "https://www.kimi.ai.invalid/code/authorize_device",
+            "https://fake.kimi.ai/code/authorize_device",
+            "https://user@www.kimi.ai/code/authorize_device",
+            "https://www.kimi.ai:8080/code/authorize_device",
+        ] {
+            assert!(validated_device_url(link).is_none());
+        }
+    }
 }

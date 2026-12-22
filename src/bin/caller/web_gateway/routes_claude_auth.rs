@@ -64,7 +64,7 @@ pub(crate) fn claude_auth_start_api_response(
         Err(error) => return ApiResponse::json_error(400, error),
     };
     let command = claude_auth_ceremony::configured_claude_command(project_root);
-    match claude_auth_ceremony::start_ceremony(&command, &mode) {
+    match claude_auth_ceremony::start_ceremony(&command, &mode, None) {
         Ok(()) => ApiResponse::json(
             200,
             JsonBody::Value(serde_json::json!({

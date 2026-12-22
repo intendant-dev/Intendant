@@ -64,6 +64,7 @@ ui2-activity.js
 32-daemon-api.js
 32-vault-custody.js
 32b-account-copy.js
+32c-account-center.js
 33-station-core.js
 34-station-panes.js
 35-station-diff-viewer.js

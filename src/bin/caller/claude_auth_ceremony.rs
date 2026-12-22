@@ -222,7 +222,11 @@ fn probe_auth_status(command: &str) -> Option<AuthProbe> {
 /// Start `claude auth login` on a private PTY under the global manager.
 /// The caller has already cleared the custody gate and IAM. `command` is
 /// the configured Claude Code CLI (`[agent.claude_code] command`).
-pub(crate) fn start_ceremony(command: &str, mode: &str) -> Result<(), StartRefusal> {
+pub(crate) fn start_ceremony(
+    command: &str,
+    mode: &str,
+    binding: Option<String>,
+) -> Result<(), StartRefusal> {
     if mode != SUPPORTED_MODE {
         return Err(StartRefusal::BadRequest(format!(
             "unsupported mode {mode:?}; this daemon supports \"{SUPPORTED_MODE}\" \
@@ -237,7 +241,7 @@ pub(crate) fn start_ceremony(command: &str, mode: &str) -> Result<(), StartRefus
     }
 
     // Reserve the slot first: a Busy refusal must never spawn anything.
-    let id = manager().begin(Provider::Claude, mode)?;
+    let id = manager().begin_bound(Provider::Claude, mode, binding)?;
     match spawn_ceremony_process(id, command) {
         Ok(()) => Ok(()),
         Err(error) => {

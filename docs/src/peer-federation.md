@@ -1055,8 +1055,10 @@ The native agent runtime keeps its separate sandbox.
 
 On a pinned direct connection the owner can also use **Copy accounts** on
 the computer card to [send a selected login](./credential-custody.md#copying-an-agent-login).
-The destination can only accept a new file for a supported agent. This action
-does not grant reverse access or the general `credentials.manage` permission.
+The same computer selector addresses account checks, provider sign-in, sign-out
+and agent installation. The selected daemon owns the login process and checks
+the grant at each step. No reverse grant or general `credentials.manage`
+permission is created.
 
 To control a cloud computer from a Mac, run this on the Mac.
 

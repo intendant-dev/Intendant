@@ -63,10 +63,13 @@ function renderAccountCopy() {
   const destination = document.getElementById('account-copy-destination');
   card.hidden = !accountCopyOwner();
   if (card.hidden) {
-    card.open = false;
+    card.clearTarget?.();
     return;
   }
-  if (card.dataset.ready) return;
+  if (card.dataset.ready) {
+    if (!card.active && agentAccountsVisible()) card.refreshTargets?.();
+    return;
+  }
   card.dataset.ready = '1';
   // Keep file handles only while reviewing. Never put credentials into the
   // DOM, storage, URL, application logs or a model-visible transcript.
@@ -105,9 +108,7 @@ function renderAccountCopy() {
     clearPicker();
     const version = pickerVersion;
     if (!targets.has(select.value) && native()) {
-      destination.textContent = targets.size
-        ? 'Choose another computer to copy your accounts there.'
-        : 'Pair a computer with Full control to copy your accounts to it.';
+      destination.textContent = targets.size ? '' : 'Pair a computer with Full control to manage its accounts here.';
       return;
     }
     if (!native()) {
@@ -121,26 +122,25 @@ function renderAccountCopy() {
     savedResult.textContent = 'Checking accounts on this Mac…';
     let available;
     try { available = await native().postMessage({action:'available'}); } catch {}
-    if (version !== pickerVersion || !card.open || !accountCopyOwner()) return;
+    if (version !== pickerVersion || !card.active || !accountCopyOwner()) return;
     if (!Array.isArray(available)) {
       savedResult.textContent = 'Couldn’t check accounts. Reopen the Intendant app and try again.';
       return;
     }
     savedResult.textContent = '';
-    const ids = ['codex','claude','kimi','pi','agy'];
-    for (const id of ids.sort((a,b) => Number(available.includes(b))-Number(available.includes(a)))) {
+    const ids = ['codex','claude','kimi','pi'].filter(id => available.includes(id));
+    if (!ids.length) {saved.hidden = true; return;}
+    for (const id of ids) {
       const row = document.createElement('label');
       row.className = 'saved-account-row';
       const control = document.createElement('input');
       control.type = 'checkbox';
       control.value = id;
-      control.disabled = !available.includes(id);
+
       const name = document.createElement('span');
       name.append(control, id === 'pi' ? 'Pi' : accountLabel(id));
       const detail = document.createElement('small');
-      detail.textContent = !control.disabled
-        ? id === 'pi' ? 'OpenRouter API key only' : 'Saved on this Mac'
-        : id === 'agy' || id === 'claude' ? 'Sign in on ' + selectedName() : 'No saved login on this Mac';
+      detail.textContent = id === 'pi' ? 'OpenRouter key' : '';
       row.append(name, detail);
       savedList.appendChild(row);
     }
@@ -156,11 +156,12 @@ function renderAccountCopy() {
   savedSend.addEventListener('click', async () => {
     const peer = targets.get(select.value);
     const accounts = selected();
-    if (!peer || busy || !accounts.length || !card.open || !accountCopyOwner()) return;
+    if (!peer || busy || !accounts.length || !card.active || !accountCopyOwner()) return;
     busy = true;
     const current = pickerVersion;
     const chosen = options();
     for (const c of chosen) c.disabled = true;
+    document.getElementById('agent-account-list').inert = true;
     select.disabled = savedAll.disabled = savedSend.disabled = true;
     savedResult.textContent = 'Approve the copy on this Mac.';
     const messages = {
@@ -181,7 +182,9 @@ function renderAccountCopy() {
       savedResult.textContent = 'Couldn’t complete the copy. Reconnect and try again.';
     } finally {
       busy = false;
+      document.getElementById('agent-account-list').inert = false;
       select.disabled = savedAll.disabled = false;
+      accountCenterRefresh();
       for (const c of chosen) c.disabled = false;
       refreshSelection();
     }
@@ -197,7 +200,7 @@ function renderAccountCopy() {
     progress.replaceChildren();
   }
   async function installers(start) {
-    if (select.disabled || !card.open || !accountCopyOwner()) return;
+    if (select.disabled || !card.active || !accountCopyOwner()) return;
     const peer = targets.get(select.value);
     if (select.value && !peer) return;
     const current = ++installVersion;
@@ -208,14 +211,14 @@ function renderAccountCopy() {
     const body = {backend:'all',status_only:!start};
     if (peer) body.destination = peer;
     const response = await daemonApi.request('api_external_agent_install',body).catch(()=>null);
-    if (current !== installVersion || !card.open || !accountCopyOwner()) return;
+    if (current !== installVersion || !card.active || !accountCopyOwner()) return;
     const rows = response?.body?.installs;
     if (!response?.ok || !Array.isArray(rows) || !rows.length) {
       progress.textContent = response?.body?.error || 'Couldn’t check installers on ' + name + '. Reconnect or update Intendant.';
       return;
     }
     const labels = {waiting_approval:'Waiting for approval',running:'Installing',succeeded:'Installed',failed:'Failed',refused:'Blocked',declined:'Declined'};
-    progress.replaceChildren(...rows.map(row => {
+    progress.replaceChildren(...rows.filter(r=>r.state!=='idle').map(row => {
       const item = document.createElement('span');
       item.dataset.state = row.state;
       item.textContent = row.label + (labels[row.state] ? ' · ' + labels[row.state] : '');
@@ -223,14 +226,19 @@ function renderAccountCopy() {
     }));
     const pending = rows.some(r=>r.state === 'waiting_approval' || r.state === 'running');
     if (pending) {
+      progress.dataset.polling = "1";
       poll = setTimeout(()=>installers(false),2500);
     } else {
       install.disabled = false;
+      if (start || progress.dataset.polling) {
+        delete progress.dataset.polling;
+        accountCenterRefresh();
+      }
       if (!peer && rows.some(r=>r.state === 'succeeded')) refreshExternalAgentAvailability({refresh:true});
     }
   }
   install.addEventListener('click',()=>installers(true));
-  let nextPeer = '';
+  let preferredId = '';
   let refresh = 0;
   const localName = () => selfHostLabel || location.host || 'This computer';
   function selectedName() {
@@ -238,15 +246,23 @@ function renderAccountCopy() {
   }
   function describeTarget() {
     const target = targets.get(select.value);
-    destination.textContent = target
-      ? 'Pinned certificate · ' + target.pin.slice(0, 12) + '…'
-      : 'Only connected computers with Full control and a pinned certificate appear here.';
+    if (select.value && !target) { loadDestinations(select.value); return; }
+    preferredId = select.value;
+    const name = selectedName();
+    destination.textContent = target ? 'Direct connection · ' + target.origin : '';
+    destination.title = target ? 'Pinned certificate ' + target.pin : '';
+    document.getElementById('agent-account-context').textContent = 'You’re managing accounts and installs on ' + name + '.';
+    document.getElementById('agent-account-model-link').hidden = !!target;
+    document.getElementById('agent-signin-section').hidden = true;
+    accountCenterSelect(target || null, name);
     submit.textContent = target ? 'Copy to ' + selectedName() : 'Copy accounts';
     savedAccounts();
     stopWatching();
     installers(false);
   }
   async function loadDestinations(preferred) {
+    card.active = true;
+    accountCenterClear();
     const current = ++refresh;
     stopWatching();
     clearPicker();
@@ -255,19 +271,26 @@ function renderAccountCopy() {
     select.replaceChildren(new Option('Checking computers…', ''));
     select.disabled = choose.disabled = files.disabled = true;
     destination.textContent = '';
+    document.getElementById('agent-account-context').textContent = 'Checking computers…';
     const response = await daemonApi.request('api_peers').catch(() => null);
-    if (current !== refresh || !card.open || !accountCopyOwner()) return;
+    if (current !== refresh || !card.active || !accountCopyOwner()) return;
     const entries = response?.ok ? response.body?.account_destinations : null;
     select.replaceChildren(new Option('This computer · ' + localName(), ''));
     for (const target of Array.isArray(entries) ? entries : []) {
       if (!target?.peer_id || !/^[a-f0-9]{64}$/.test(target.pin) || !target.origin) continue;
       targets.set(target.peer_id, target);
-      select.add(new Option((target.label || target.peer_id) + ' · ' + target.origin, target.peer_id));
+      const display = target.label || target.peer_id;
+      const duplicate = entries.some(other=>other?.peer_id!==target.peer_id && other?.label===display);
+      select.add(new Option(display + (duplicate ? ' · ' + target.origin : ''), target.peer_id));
     }
     if (preferred && !targets.has(preferred)) {
       // Never let a lost peer turn into a local import.
-      select.replaceChildren(new Option('Computer unavailable', ''));
-      destination.textContent = 'Check Full control and the connection, then open Copy accounts again.';
+      select.add(new Option('Computer unavailable',preferred));
+      select.value=preferred;
+      select.disabled=false;
+      destination.textContent = 'Check Full control and the connection, then refresh.';
+      document.getElementById('agent-account-context').textContent = 'Selected computer unavailable.';
+      document.getElementById('agent-account-model-link').hidden = true;
       return;
     }
     select.value = preferred || '';
@@ -275,15 +298,27 @@ function renderAccountCopy() {
     describeTarget();
     if (preferred) {
       card.scrollIntoView({block:'center'});
-      if (!manual.hidden) choose.focus({preventScroll:true});
+      select.focus({preventScroll:true});
     }
   }
   card.openForPeer = id => {
-    if (busy) return;
-    if (card.open) loadDestinations(id);
-    else { nextPeer = id; card.open = true; }
+    if (busy || accountCenterLocked()) {
+      showControlToast('info','Finish or cancel the current account action before changing computers.');
+      return;
+    }
+    preferredId = id;
+    loadDestinations(id);
+  };
+  card.clearTarget = () => {
+    if (!card.active) return;
+    card.active=false; refresh++; reset(); stopWatching(); clearPicker(); accountCenterClear();
+  };
+  card.refreshTargets = () => {
+    if (!busy && !accountCenterLocked()) loadDestinations(preferredId);
   };
   select.addEventListener('change', () => { reset(); describeTarget(); });
+  document.getElementById('account-refresh').addEventListener('click',card.refreshTargets);
+  if (agentAccountsVisible()) card.refreshTargets();
   function reset() {
     version++;
     choices = [];
@@ -301,12 +336,6 @@ function renderAccountCopy() {
       return item;
     } catch { return null; }
   }
-  card.addEventListener('toggle', () => {
-    if (busy) return;
-    if (card.open) loadDestinations(nextPeer);
-    else { refresh++; reset(); stopWatching(); clearPicker(); }
-    nextPeer = '';
-  });
   clear.addEventListener('click', reset);
   choose.addEventListener('click', () => files.click());
   files.addEventListener('change', async () => {
@@ -357,6 +386,7 @@ function renderAccountCopy() {
     if (current !== version || !accepted || busy || !accountCopyOwner()) return;
     busy = true;
     reset();
+    document.getElementById('agent-account-list').inert = true;
     select.disabled = choose.disabled = files.disabled = true;
     const report = [];
     try {
@@ -378,12 +408,14 @@ function renderAccountCopy() {
         }
       }
       result.textContent = report.join('\n');
+      accountCenterRefresh();
       if (!peer) {
         refreshExternalAgentAvailability({ refresh: true });
-        for (const {provider} of batch) if (provider !== 'pi') agentSigninRefresh(provider, {force:true}).catch(() => {});
+
       }
     } finally {
       busy = false;
+      document.getElementById('agent-account-list').inert = false;
       select.disabled = choose.disabled = files.disabled = false;
     }
   });

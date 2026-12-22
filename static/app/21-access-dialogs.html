@@ -403,16 +403,21 @@
             <section class="ui-card" aria-labelledby="settings-accounts-heading">
               <div class="ui-section-head">
                 <h3 class="ui-section-title" id="settings-accounts-heading">Agent accounts</h3>
-                <div class="ui-section-sub">Manage sign-in for agents on this computer. Finish one sign-in before starting another.</div>
+                <div class="ui-section-sub" id="agent-account-context">Choose the computer whose accounts you want to manage.</div>
               </div>
-              <details class="account-copy" id="account-copy" hidden>
-                <summary>Install agents or copy accounts</summary>
-                <label class="account-copy-target">Computer
-                  <select id="account-copy-target" aria-describedby="account-copy-destination"></select>
-                </label>
+              <div class="account-copy" id="account-copy" hidden>
+                <div class="agent-computer-bar">
+                  <label class="account-copy-target">Computer
+                    <select id="account-copy-target" aria-describedby="account-copy-destination"></select>
+                  </label>
+                  <button type="button" id="account-refresh" class="acc-btn">Refresh</button>
+                  <button type="button" class="acc-btn" id="agent-batch-install" disabled>Install or update all</button>
+                </div>
                 <p id="account-copy-destination"></p>
+                <div id="agent-batch-status" role="status"></div>
+                <div id="agent-account-list" aria-live="polite"></div>
                 <section id="saved-account-picker" hidden>
-                  <div class="saved-accounts-title"><strong>Accounts on this Mac</strong>
+                  <div class="saved-accounts-title"><strong>Copy from this Mac</strong>
                     <button type="button" id="saved-accounts-all" class="acc-btn">Select all</button>
                   </div>
                   <div id="saved-account-list"></div>
@@ -420,8 +425,8 @@
                   <button type="button" class="acc-btn primary" id="saved-account-send" disabled>Copy selected accounts</button>
                   <p role="status" id="saved-account-result"></p>
                 </section>
-                <div id="account-copy-manual">
-                  <strong>Copy accounts from this device</strong>
+                <details id="account-copy-manual" hidden>
+                  <summary>Import a login file</summary>
                   <p id="account-copy-manual-hint">Open Intendant on your Mac to pick saved accounts by name, or choose a login file here.</p>
                   <button type="button" class="acc-btn" id="account-copy-choose">Choose login files</button>
                   <input type="file" id="account-copy-files" accept=".json,application/json" multiple hidden>
@@ -431,15 +436,10 @@
                   <button type="button" class="acc-btn" id="account-copy-clear" hidden>Clear</button>
                 </div>
                 <div role="status" id="account-copy-result"></div>
-                </div>
-                <div class="agent-batch-row">
-                  <div><strong>Install the latest versions</strong><p class="account-file-hint">Runs each official installer on the selected computer. Its approval settings apply.</p></div>
-                  <button type="button" class="acc-btn" id="agent-batch-install" disabled>Install or update all</button>
-                </div>
-                <div id="agent-batch-status" role="status"></div>
-              </details>
+                </details>
+              </div>
               <div id="agent-signin-section"></div>
-              <p class="settings-note ui2-crosslink">Using a provider key? <a href="#settings/providers">Manage API keys and models</a>.</p>
+              <p id="agent-account-model-link" class="settings-note ui2-crosslink">Using a provider key? <a href="#settings/providers">Manage API keys and models</a>.</p>
             </section>
             <section class="ui-card" aria-labelledby="settings-keys-heading">
               <div class="ui-section-head">

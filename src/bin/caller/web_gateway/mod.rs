@@ -76,6 +76,8 @@ mod routes_hosted_control;
 pub(crate) use routes_hosted_control::*;
 mod routes_agy_auth;
 pub(crate) use routes_agy_auth::*;
+mod account_action;
+pub(crate) use account_action::account_action_response;
 mod account_import;
 pub(crate) use account_import::import_agent_account;
 mod routes_claude_auth;

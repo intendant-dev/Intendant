@@ -1505,14 +1505,20 @@ explicit close.
 
 ### Settings
 
-**Agent accounts** (`#settings/accounts`) lets you sign in to Claude Code,
-Codex, Antigravity and Kimi Code on this computer. Under **Install agents or
-copy accounts**, select **This computer** or a directly paired Full control
-computer. **Install or update all** proposes the destination’s official
+**Agent accounts** (`#settings/accounts`) has a single **Computer** selector.
+Choose **This computer** or a directly paired Full control computer. Account
+status, sign-in, sign-out, OpenRouter keys for Pi and installation follow
+that selection. Claude Code and Antigravity display the provider link and
+accept a one-time code. Codex and Kimi Code show a device code for the
+provider’s page. Complete or cancel a sign-in before changing computers.
+Sign-out names the destination before confirmation. Kimi removes only its
+saved local login. Pi signs out of OpenRouter.
+
+**Install or update all** proposes the destination’s official
 installers for Codex, Claude Code, Kimi Code, Pi and Antigravity. The destination
 applies its command policy. If approval is required, one request lists all
-commands. The installers run in order and each has its own result. Closing the
-panel stops polling. Reopen it and select the same computer to check progress.
+commands. The installers run in order and each has its own result. Select
+the same computer to check progress.
 
 The installed Mac app lists saved accounts by name. Choose one or more accounts
 and approve the transfer in macOS. For Pi, this copies only the OpenRouter key. From **Access → Computers**, choose **Copy accounts** on a direct Full control peer to
@@ -2318,6 +2324,7 @@ response omits the header.
 | GET | `/api/integrations/github/installations` | CredentialsManage | own origin | none | The App's installations (App-JWT discovery; works while the install is pending) |
 | GET | `/api/integrations/github/repositories` | CredentialsManage | own origin | none | Repositories the installation can see (installation token; feeds the repo picker) |
 | GET | `/api/local-daemons/tokens` | CredentialsManage | own origin | none | Loopback admission tokens for same-home daemon instances (owner handoff) |
+| POST | `/api/agent-accounts/action` | Settings | own origin | ≤ 32 KiB | Check agent accounts or run a sign-in or sign-out on the selected computer |
 | POST | `/api/agent-accounts/import` | CredentialsManage | own origin | ≤ 32 KiB | Save a selected login here or send it to a pinned peer (owner only, no replacement) |
 | POST | `/api/agent-accounts/receive` | FilesystemWrite | own origin | ≤ 32 KiB | Accept a selected login from a direct full-control peer (no replacement) |
 | POST | `/api/claude-auth/start` | CredentialsManage | own origin | ≤ 4 KiB | Start the Claude sign-in ceremony (`claude auth login` on a daemon-private PTY) |
