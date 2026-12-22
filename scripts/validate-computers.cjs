@@ -228,6 +228,47 @@ async function run() {
     await byId('account-copy').evaluate(card=>card.openForPeer('missing-peer'));
     await byId('account-copy-destination').getByText(/Check Full control/).waitFor();
     assert.equal(await byId('account-copy-choose').isDisabled(),true);
+    await page.evaluate(()=>{
+      window.accountMessages = [];
+      window.webkit = {messageHandlers:{accountPicker:{postMessage:async req=>{
+        window.accountMessages.push(req);
+        if (req.action==='available') return ['codex','pi'];
+        if (!window.ownerApproved) return {cancelled:true};
+        return {results:{codex:'exists',pi:'saved'}};
+      }}}};
+    });
+    await byId('account-copy').evaluate((card,id)=>card.openForPeer(id),destination.peer_id);
+    const saved=byId('saved-account-picker');
+    const pi=saved.getByRole('checkbox',{name:/Pi/});
+    await pi.waitFor();
+    assert.ok(!(await byId('account-copy-manual').isVisible()));
+    assert.ok(!(await saved.innerText()).includes('auth.json'));
+    assert.ok(await saved.getByRole('checkbox',{name:/Claude/}).isDisabled());
+    assert.ok(await byId('saved-account-send').isDisabled());
+    await pi.check();
+    await screenshot('account-names');
+    await byId('saved-account-send').click();
+    await byId('saved-account-result').getByText(/Cancelled/).waitFor();
+    assert.deepEqual((await page.evaluate(()=>window.accountMessages)).at(-1),
+      {action:'copy',destination,accounts:['pi']});
+    await page.evaluate(()=>{window.ownerApproved=true;});
+    await byId('saved-accounts-all').click();
+    await byId('saved-account-send').click();
+    await byId('saved-account-result').getByText(/Copied to Cloud QA/).waitFor();
+    assert.match(await byId('saved-account-result').innerText(),/Skipped/);
+    assert.deepEqual((await page.evaluate(()=>window.accountMessages)).at(-1),
+      {action:'copy',destination,accounts:['codex','pi']});
+    assert.ok(await byId('saved-account-send').isDisabled());
+    assert.equal(imports.length,4,'Native copy must not submit credentials through JavaScript');
+    await byId('account-copy-target').selectOption('');
+    assert.ok(!await saved.isVisible());
+    await byId('account-copy-target').selectOption(destination.peer_id);
+    await pi.waitFor();
+    assert.equal(await pi.isChecked(),false);
+    for (const width of [390,320]) {
+      await page.setViewportSize({width,height:800});
+      assert.ok(await saved.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Account choices overflow at '+width);
+    }
     assert.deepEqual(errors,[]);
     console.log('Personal and generic permissions, invitation consent, introductions, automatic checks, responsive widths and account import passed.');
   } finally {

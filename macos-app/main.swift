@@ -1193,6 +1193,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelega
         config.userContentController.add(messageBridge, name: "activate")
         config.userContentController.add(messageBridge, name: "restart")
         config.userContentController.add(messageBridge, name: "updateSwap")
+        // The account picker and its authorization live on the Mac. No
+        // script gets a file path, a credential, or a generic read method.
+        config.userContentController.addScriptMessageHandler(
+            AccountPicker(app: self, home: FileManager.default.homeDirectoryForCurrentUser),
+            contentWorld: .page, name: "accountPicker"
+        )
         installUserScripts(config.userContentController, port: port)
 
         webView = WKWebView(frame: .zero, configuration: config)

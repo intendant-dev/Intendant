@@ -411,23 +411,32 @@
                   <select id="account-copy-target" aria-describedby="account-copy-destination"></select>
                 </label>
                 <p id="account-copy-destination"></p>
-                <div class="agent-batch-row">
-                  <div><strong>Install the latest versions</strong><p class="account-file-hint">Runs each official installer on the selected computer. Its approval settings apply.</p></div>
-                  <button type="button" class="acc-btn" id="agent-batch-install" disabled>Install or update all</button>
-                </div>
-                <div id="agent-batch-status" role="status"></div>
-                <strong>Copy accounts from this device</strong>
-                <p>Choose login files on this device. The destination keeps access after you disconnect. Existing logins are skipped.</p>
-                <button type="button" class="acc-btn" id="account-copy-choose">Choose login files</button>
-                <input type="file" id="account-copy-files" accept=".json,application/json" multiple hidden>
-                <p class="account-file-hint">Codex <code>auth.json</code> · Claude <code>.credentials.json</code> · Kimi <code>kimi-code.json</code> · Pi <code>~/.pi/agent/auth.json</code> (OpenRouter key only)</p>
-                <p class="account-file-hint">For Antigravity or a login stored in Keychain, use Sign in on the destination.</p>
+                <section id="saved-account-picker" hidden>
+                  <div class="saved-accounts-title"><strong>Accounts on this Mac</strong>
+                    <button type="button" id="saved-accounts-all" class="acc-btn">Select all</button>
+                  </div>
+                  <div id="saved-account-list"></div>
+                  <p id="saved-account-note">The selected computer keeps access after you disconnect. Existing logins are skipped.</p>
+                  <button type="button" class="acc-btn primary" id="saved-account-send" disabled>Copy selected accounts</button>
+                  <p role="status" id="saved-account-result"></p>
+                </section>
+                <div id="account-copy-manual">
+                  <strong>Copy accounts from this device</strong>
+                  <p id="account-copy-manual-hint">Open Intendant on your Mac to pick saved accounts by name, or choose a login file here.</p>
+                  <button type="button" class="acc-btn" id="account-copy-choose">Choose login files</button>
+                  <input type="file" id="account-copy-files" accept=".json,application/json" multiple hidden>
                 <div id="account-copy-review"></div>
                 <div class="account-copy-actions">
                   <button type="button" class="acc-btn primary" id="account-copy-confirm" hidden>Copy accounts</button>
                   <button type="button" class="acc-btn" id="account-copy-clear" hidden>Clear</button>
                 </div>
                 <div role="status" id="account-copy-result"></div>
+                </div>
+                <div class="agent-batch-row">
+                  <div><strong>Install the latest versions</strong><p class="account-file-hint">Runs each official installer on the selected computer. Its approval settings apply.</p></div>
+                  <button type="button" class="acc-btn" id="agent-batch-install" disabled>Install or update all</button>
+                </div>
+                <div id="agent-batch-status" role="status"></div>
               </details>
               <div id="agent-signin-section"></div>
               <p class="settings-note ui2-crosslink">Using a provider key? <a href="#settings/providers">Manage API keys and models</a>.</p>

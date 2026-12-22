@@ -1514,8 +1514,8 @@ applies its command policy. If approval is required, one request lists all
 commands. The installers run in order and each has its own result. Closing the
 panel stops polling. Reopen it and select the same computer to check progress.
 
-You can also copy a Pi OpenRouter key or supported OAuth files to the selected
-computer. From **Access → Computers**, choose **Copy accounts** on a direct Full control peer to
+The installed Mac app lists saved accounts by name. Choose one or more accounts
+and approve the transfer in macOS. For Pi, this copies only the OpenRouter key. From **Access → Computers**, choose **Copy accounts** on a direct Full control peer to
 [copy a selected login](./credential-custody.md#copying-an-agent-login)
 without leaving the source dashboard. Other direct peers can offer a link
 to their dashboard, where you need your own owner access. A signed-out session links directly

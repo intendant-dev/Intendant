@@ -74,6 +74,118 @@ function renderAccountCopy() {
   let version = 0;
   let busy = false;
   const select = document.getElementById('account-copy-target');
+  const native = () => window.webkit?.messageHandlers?.accountPicker;
+  const saved = document.getElementById('saved-account-picker');
+  const savedList = document.getElementById('saved-account-list');
+  const savedAll = document.getElementById('saved-accounts-all');
+  const savedSend = document.getElementById('saved-account-send');
+  const savedResult = document.getElementById('saved-account-result');
+  const manual = document.getElementById('account-copy-manual');
+  let pickerVersion = 0;
+  const options = () => Array.from(savedList.querySelectorAll('input:enabled'));
+  const selected = () => options().filter(o => o.checked).map(o => o.value);
+  function refreshSelection() {
+    const count = selected().length;
+    savedAll.hidden = options().length < 2;
+    savedAll.textContent = count === options().length ? 'Clear selection' : 'Select all';
+    savedSend.disabled = busy || !count;
+    savedSend.textContent = count
+      ? 'Copy ' + count + (count === 1 ? ' account' : ' accounts') + ' to ' + selectedName()
+      : 'Copy to ' + selectedName();
+  }
+  function clearPicker() {
+    pickerVersion++;
+    saved.hidden = manual.hidden = true;
+    savedList.replaceChildren();
+    savedResult.textContent = '';
+    savedSend.disabled = true;
+    savedAll.hidden = true;
+  }
+  async function savedAccounts() {
+    clearPicker();
+    const version = pickerVersion;
+    if (!targets.has(select.value) && native()) {
+      destination.textContent = targets.size
+        ? 'Choose another computer to copy your accounts there.'
+        : 'Pair a computer with Full control to copy your accounts to it.';
+      return;
+    }
+    if (!native()) {
+      manual.hidden = false;
+      document.getElementById('account-copy-manual-hint').textContent = targets.has(select.value)
+        ? 'The installed Mac app can find your saved accounts. You can also import a login file here.'
+        : 'Choose another computer to send it accounts, or sign in below to add one here.';
+      return;
+    }
+    saved.hidden = false;
+    savedResult.textContent = 'Checking accounts on this Mac…';
+    let available;
+    try { available = await native().postMessage({action:'available'}); } catch {}
+    if (version !== pickerVersion || !card.open || !accountCopyOwner()) return;
+    if (!Array.isArray(available)) {
+      savedResult.textContent = 'Couldn’t check accounts. Reopen the Intendant app and try again.';
+      return;
+    }
+    savedResult.textContent = '';
+    const ids = ['codex','claude','kimi','pi','agy'];
+    for (const id of ids.sort((a,b) => Number(available.includes(b))-Number(available.includes(a)))) {
+      const row = document.createElement('label');
+      row.className = 'saved-account-row';
+      const control = document.createElement('input');
+      control.type = 'checkbox';
+      control.value = id;
+      control.disabled = !available.includes(id);
+      const name = document.createElement('span');
+      name.append(control, id === 'pi' ? 'Pi' : accountLabel(id));
+      const detail = document.createElement('small');
+      detail.textContent = !control.disabled
+        ? id === 'pi' ? 'OpenRouter API key only' : 'Saved on this Mac'
+        : id === 'agy' || id === 'claude' ? 'Sign in on ' + selectedName() : 'No saved login on this Mac';
+      row.append(name, detail);
+      savedList.appendChild(row);
+    }
+    refreshSelection();
+  }
+  savedAll.addEventListener('click', () => {
+    const all = options();
+    const check = selected().length !== all.length;
+    for (const control of all) control.checked = check;
+    refreshSelection();
+  });
+  savedList.addEventListener('change', refreshSelection);
+  savedSend.addEventListener('click', async () => {
+    const peer = targets.get(select.value);
+    const accounts = selected();
+    if (!peer || busy || !accounts.length || !card.open || !accountCopyOwner()) return;
+    busy = true;
+    const current = pickerVersion;
+    const chosen = options();
+    for (const c of chosen) c.disabled = true;
+    select.disabled = savedAll.disabled = savedSend.disabled = true;
+    savedResult.textContent = 'Approve the copy on this Mac.';
+    const messages = {
+      saved:'Copied to ' + selectedName(), exists:'Already has a login. Skipped.',
+      unavailable:'This login is no longer available.', unsupported:'Sign in on the destination.',
+      refused:'Check the connection and Full control grant.', unconfirmed:'Couldn’t verify the copy.'
+    };
+    try {
+      const receipt = await native().postMessage({action:'copy', destination:peer, accounts});
+      if (current !== pickerVersion) return;
+      if (receipt?.cancelled) { savedResult.textContent = 'Cancelled. No accounts were copied.'; return; }
+      savedResult.textContent = accounts.map(id => {
+        const status = receipt?.results?.[id];
+        if (status === 'saved' || status === 'exists') chosen.find(c => c.value === id).checked = false;
+        return accountLabel(id) + ' · ' + (messages[status] || messages.unconfirmed);
+      }).join('\n');
+    } catch {
+      savedResult.textContent = 'Couldn’t complete the copy. Reconnect and try again.';
+    } finally {
+      busy = false;
+      select.disabled = savedAll.disabled = false;
+      for (const c of chosen) c.disabled = false;
+      refreshSelection();
+    }
+  });
   const targets = new Map();
   const install = document.getElementById('agent-batch-install');
   const progress = document.getElementById('agent-batch-status');
@@ -130,12 +242,14 @@ function renderAccountCopy() {
       ? 'Pinned certificate · ' + target.pin.slice(0, 12) + '…'
       : 'Only connected computers with Full control and a pinned certificate appear here.';
     submit.textContent = target ? 'Copy to ' + selectedName() : 'Copy accounts';
+    savedAccounts();
     stopWatching();
     installers(false);
   }
   async function loadDestinations(preferred) {
     const current = ++refresh;
     stopWatching();
+    clearPicker();
     reset();
     targets.clear();
     select.replaceChildren(new Option('Checking computers…', ''));
@@ -161,7 +275,7 @@ function renderAccountCopy() {
     describeTarget();
     if (preferred) {
       card.scrollIntoView({block:'center'});
-      choose.focus({preventScroll:true});
+      if (!manual.hidden) choose.focus({preventScroll:true});
     }
   }
   card.openForPeer = id => {
@@ -190,7 +304,7 @@ function renderAccountCopy() {
   card.addEventListener('toggle', () => {
     if (busy) return;
     if (card.open) loadDestinations(nextPeer);
-    else { refresh++; reset(); stopWatching(); }
+    else { refresh++; reset(); stopWatching(); clearPicker(); }
     nextPeer = '';
   });
   clear.addEventListener('click', reset);

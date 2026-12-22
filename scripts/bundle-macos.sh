@@ -266,8 +266,8 @@ echo "Compiling macOS app wrapper..."
 swiftc -target "$(uname -m)-apple-macosx${MACOS_MIN_VERSION}" \
     -O -o "$MACOS/Intendant" macos-app/main.swift macos-app/BackendSupervisor.swift \
     macos-app/UpdateChecker.swift macos-app/AgentViewModel.swift \
-    macos-app/AgentViewTransport.swift macos-app/AgentView.swift \
-    -framework Cocoa -framework WebKit
+    macos-app/AgentViewTransport.swift macos-app/AgentView.swift macos-app/AccountPicker.swift \
+    -framework Cocoa -framework WebKit -framework LocalAuthentication
 
 # Refuse an incompatible launcher before signing or replacing the installed app.
 WRAPPER_MIN_VERSION="$(xcrun vtool -show-build "$MACOS/Intendant" | awk '$1 == "minos" { print $2 }')"
