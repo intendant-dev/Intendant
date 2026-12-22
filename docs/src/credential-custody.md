@@ -256,20 +256,26 @@ variant.
 On the computer holding the login files, open its trusted owner dashboard.
 In **Access → Computers**, find the paired computer and choose **Copy accounts**.
 The dashboard selects that destination for you. You can also open **Settings →
-Agent accounts → Copy accounts from this device** and choose a destination
-under **Copy to**. Choose **This computer** to import locally.
+Agent accounts → Install agents or copy accounts** and select the destination
+under **Computer**. Choose **This computer** to import locally.
 
-Choose one or more OAuth login files. You can add files from separate folders.
+Choose one or more login files. You can add files from separate folders.
 Check the computer, address and agent names before confirming. The dashboard
 clears your selection if you change computers. Each result names the
 destination or explains why the copy failed.
 
 The supported destinations are the default Codex `auth.json`, Claude Code
 `.credentials.json` on Linux and Windows, and Kimi Code `credentials/kimi-code.json`.
+For Pi, select `~/.pi/agent/auth.json`. Review **Pi · OpenRouter API key**
+before confirming. Only the literal OpenRouter key is copied. Other providers,
+environment references and secret-manager commands stay on the source. The
+destination must not already have a Pi login file. Disconnecting a computer
+does not revoke the key. You can revoke it in OpenRouter.
+
 For Keychain logins, Antigravity or custom homes, use the provider sign-in
 controls. The operation accepts one selected login per request and reports each
 result separately. It creates a new private file and never replaces an existing
-one. The dashboard selects only the supported OAuth fields. The receiver
+one. The dashboard selects only the supported credential fields. The receiver
 validates the selection again and records only metadata in the custody trail.
 
 Treat the copy as a persistent login. A refresh token can keep the account

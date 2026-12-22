@@ -24,7 +24,7 @@ async function run() {
     const context = await browser.newContext({ viewport: {width:1280,height:870}, serviceWorkers:'block' });
     const page = await context.newPage();
     page.setDefaultTimeout(9000);
-    const errors = [], imports = [], requests = [], polls = [], invites = [];
+    const errors = [], imports = [], installs = [], requests = [], polls = [], invites = [];
     page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
     const html = fs.readFileSync(path.join(root,'app.html'),'utf8');
     const screenshot = async name => {
@@ -79,6 +79,12 @@ async function run() {
       if (name === '/api/peers/pairing/request-access/poll') {
         polls.push(request.postDataJSON());
         return reply({status:'approved',card_url:'https://qa.example:8765'});
+      }
+      if (name === '/api/external-agents/install') {
+        const body=request.postDataJSON();
+        assert.equal(body.backend,'all');
+        if (!body.status_only) installs.push(body);
+        return reply({installs:['Codex','Claude Code','Kimi','Pi','Antigravity'].map(label=>({label,state:body.status_only?'idle':'succeeded'}))});
       }
       if (name === '/api/agent-accounts/import') {
         imports.push(request.postDataJSON());
@@ -170,9 +176,11 @@ async function run() {
     await byId('settings-accounts-heading').waitFor();
     await page.evaluate(()=>window.fixtureOwner());
     await byId('account-copy').locator('summary').click();
+    await byId('agent-batch-install').click();
+    assert.deepEqual(installs,[{backend:'all',status_only:false}]);
     const file = (name,obj) => ({name,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(obj))});
     await byId('account-copy-files').setInputFiles(file('bad.json',{OPENAI_API_KEY:'fixture'}));
-    await byId('account-copy-result').getByText(/one supported OAuth login/).waitFor();
+    await byId('account-copy-result').getByText(/one supported login/).waitFor();
     await byId('account-copy-files').setInputFiles(
       file('auth.json',{tokens:{access_token:'example',refresh_token:'mock'},unrelated:'excluded'}));
     await byId('account-copy-review').getByText(/Codex/).waitFor();
@@ -200,6 +208,14 @@ async function run() {
     await byId('account-copy-choose').waitFor();
     await page.waitForFunction(id=>document.querySelector('#account-copy-target').value===id, destination.peer_id);
     await byId('account-copy-files').setInputFiles(file('auth.json',{tokens:{access_token:'synthetic',refresh_token:'mock'},extra:'excluded'}));
+    await byId('agent-batch-install').click();
+    await byId('agent-batch-status').getByText('Pi · Installed').waitFor();
+    assert.deepEqual(installs[1],{backend:'all',destination,status_only:false});
+    await byId('account-copy-files').setInputFiles(file('auth.json',{openrouter:{type:'api_key',key:'!not-a-static-key'}}));
+    await byId('account-copy-result').getByText(/one supported login/).waitFor();
+    await byId('account-copy-files').setInputFiles(file('auth.json',{openrouter:{type:'api_key',key:'sk-or-synthetic-fixture'},another:{type:'api_key', key:'never-copy'}}));
+    await byId('account-copy-review').getByText(/Pi · OpenRouter/).waitFor();
+    assert.ok(!(await byId('account-copy').innerText()).includes('sk-or-synthetic-fixture'));
     await byId('account-copy-confirm').click();
     await byId('dashboard-confirm-cancel').click();
     assert.equal(imports.length,2);
@@ -208,6 +224,7 @@ async function run() {
     await byId('dashboard-confirm-accept').click();
     await byId('account-copy-result').getByText(/Saved on Cloud QA/).waitFor();
     assert.deepEqual(imports[2],{destination,selection:{provider:'codex',login:{tokens:{access_token:'synthetic',refresh_token:'mock'}}}});
+    assert.deepEqual(imports[3],{destination,selection:{provider:'pi',login:{openrouter:{type:'api_key',key:'sk-or-synthetic-fixture'}}}});
     await byId('account-copy').evaluate(card=>card.openForPeer('missing-peer'));
     await byId('account-copy-destination').getByText(/Check Full control/).waitFor();
     assert.equal(await byId('account-copy-choose').isDisabled(),true);

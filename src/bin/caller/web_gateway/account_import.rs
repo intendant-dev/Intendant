@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{io::Write, path::Path};
 
-const INVALID: &str = "Choose a supported OAuth login file for this agent.";
+const INVALID: &str = "Choose a supported login file for this agent.";
 const EXISTS: &str = "A login file already exists. Sign in on this computer to change accounts.";
 const UNSAFE: &str =
     "The login directory is not private or uses a custom path. Use sign-in instead.";
@@ -38,6 +38,7 @@ enum Provider {
     Codex,
     Claude,
     Kimi,
+    Pi,
 }
 
 impl Provider {
@@ -50,6 +51,7 @@ impl Provider {
                 ".claude",
                 ".credentials.json",
             ),
+            Self::Pi => ("oauth:pi", "PI_CODING_AGENT_DIR", ".pi/agent", "auth.json"),
             Self::Kimi => (
                 "oauth:kimi",
                 "KIMI_CODE_HOME",
@@ -64,11 +66,12 @@ impl Provider {
             Self::Codex => crate::codex_auth_ceremony::custody_refusal().is_some(),
             Self::Claude => crate::claude_auth_ceremony::custody_refusal().is_some(),
             Self::Kimi => crate::kimi_auth_ceremony::custody_refusal().is_some(),
+            Self::Pi => crate::credential_leases::kind_is_active("oauth:pi"),
         }
     }
 }
 
-fn owner(actor: &AccessPrincipal, hosted: bool) -> bool {
+pub(super) fn owner(actor: &AccessPrincipal, hosted: bool) -> bool {
     !hosted
         && !actor.hosted_connect
         && (actor.is_owner_surface() || actor.is_enrolled_root_mtls_user_client())
@@ -79,7 +82,7 @@ fn owner(actor: &AccessPrincipal, hosted: bool) -> bool {
 /// valid local route provided it has a single pinned mTLS identity.
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Destination {
+pub(crate) struct Destination {
     peer_id: String,
     label: String,
     origin: String,
@@ -149,8 +152,7 @@ pub(crate) async fn import_agent_account(
         let Ok(login) = project_login(&send.selection) else {
             return ApiResponse::json_error(400, INVALID);
         };
-        let Some(handle) = registry.and_then(|r| r.get(&PeerId(send.destination.peer_id.clone())))
-        else {
+        let Some(handle) = send.destination.handle(registry) else {
             return ApiResponse::json_error(409, RECONNECT);
         };
         let provider = send.selection.provider;
@@ -193,6 +195,55 @@ const REFUSED: &str = "Check that the computer is online, up to date and allows 
 const UNCONFIRMED: &str = "Couldn’t confirm the result. Check the destination before trying again.";
 const ACK: &str = "x-intendant-account";
 
+impl Destination {
+    pub(super) fn handle(&self, registry: Option<&PeerRegistry>) -> Option<PeerHandle> {
+        registry?.get(&PeerId(self.peer_id.clone()))
+    }
+
+    /// All callers supply a static Intendant route, never a user URL.
+    pub(super) fn post(
+        &self,
+        handle: &PeerHandle,
+        path: &'static str,
+    ) -> Result<reqwest::RequestBuilder, &'static str> {
+        let target = Destination::connected(handle, &handle.snapshot())
+            .filter(|d| d == self)
+            .ok_or(RECONNECT)?;
+        let creds = handle.transport_credentials();
+        let policy = creds.effective_tls_policy();
+        let [leaf] = policy.pins.as_slice() else {
+            return Err(RECONNECT);
+        };
+        if format_fingerprint(leaf) != target.pin {
+            return Err(RECONNECT);
+        }
+        let config = creds
+            .tls
+            .client_config_for_policy(
+                &policy,
+                Some(creds.client_identity.as_ref().ok_or(RECONNECT)?),
+            )
+            .ok()
+            .flatten()
+            .ok_or(RECONNECT)?;
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(8))
+            .use_preconfigured_tls((*config).clone())
+            .build()
+            .map_err(|_| RECONNECT)?;
+
+        let mut request = client
+            .post(format!("{}{path}", target.origin))
+            .header(PEER_CLIENT_HEADER, PEER_CLIENT_HEADER_VALUE);
+        if let Some(token) = &creds.bearer_token {
+            request = request.bearer_auth(token);
+        }
+        Ok(request)
+    }
+}
+
 /// Never forward an arbitrary request, follow a redirect, relay a response
 /// body or fall back to local storage. Check the recipient before sending any
 /// login data, then the recipient checks the live grant again on the write.
@@ -202,43 +253,8 @@ async fn send_selected(
     provider: Provider,
     login: Value,
 ) -> Result<(), &'static str> {
-    let target = Destination::connected(handle, &handle.snapshot())
-        .filter(|d| d == expected)
-        .ok_or(RECONNECT)?;
-    let creds = handle.transport_credentials();
-    let policy = creds.effective_tls_policy();
-    let [leaf] = policy.pins.as_slice() else {
-        return Err(RECONNECT);
-    };
-    if format_fingerprint(leaf) != target.pin {
-        return Err(RECONNECT);
-    }
-    let config = creds
-        .tls
-        .client_config_for_policy(
-            &policy,
-            Some(creds.client_identity.as_ref().ok_or(RECONNECT)?),
-        )
-        .ok()
-        .flatten()
-        .ok_or(RECONNECT)?;
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .timeout(std::time::Duration::from_secs(8))
-        .use_preconfigured_tls((*config).clone())
-        .build()
-        .map_err(|_| RECONNECT)?;
-    let post = || {
-        let mut request = client
-            .post(format!("{}/api/agent-accounts/receive", target.origin))
-            .header(PEER_CLIENT_HEADER, PEER_CLIENT_HEADER_VALUE);
-        if let Some(token) = &creds.bearer_token {
-            request = request.bearer_auth(token);
-        }
-        request
-    };
-    let check = post().json(&json!({})).send().await.map_err(|_| REFUSED)?;
+    let post = || expected.post(handle, "/api/agent-accounts/receive");
+    let check = post()?.json(&json!({})).send().await.map_err(|_| REFUSED)?;
     if check.status() != reqwest::StatusCode::OK
         || !check.headers().get(ACK).is_some_and(|v| v == "ready")
     {
@@ -247,7 +263,7 @@ async fn send_selected(
     if Destination::connected(handle, &handle.snapshot()).as_ref() != Some(expected) {
         return Err(RECONNECT);
     }
-    let reply = post()
+    let reply = post()?
         .json(&json!({"provider":provider, "login":login}))
         .send()
         .await
@@ -266,6 +282,22 @@ async fn send_selected(
     }
 }
 
+pub(super) fn direct_full_control(
+    cert_dir: &Path,
+    actor: &AccessPrincipal,
+    peer: Option<&PeerConnectionIdentity>,
+    direct: bool,
+) -> bool {
+    direct
+        && !actor.hosted_connect
+        && peer.is_some_and(|p| {
+            p.class.is_peer()
+                && p.record.filesystem_scope().is_none()
+                && matches!(access_policy::lookup_identity(cert_dir, &p.fingerprint),
+            Ok(Some(current)) if current == p.record && current.filesystem_scope().is_none())
+        })
+}
+
 pub(super) fn receive(
     cert_dir: &Path,
     actor: &AccessPrincipal,
@@ -273,14 +305,7 @@ pub(super) fn receive(
     direct: bool,
     body: &str,
 ) -> ApiResponse {
-    let authorized = direct
-        && !actor.hosted_connect
-        && peer.is_some_and(|p| {
-            p.class.is_peer()
-                && p.record.filesystem_scope().is_none()
-                && matches!(access_policy::lookup_identity(cert_dir, &p.fingerprint),
-            Ok(Some(current)) if current == p.record && current.filesystem_scope().is_none())
-        });
+    let authorized = direct_full_control(cert_dir, actor, peer, direct);
     if !authorized {
         return ApiResponse::json_error(403, REFUSED);
     }
@@ -370,6 +395,24 @@ fn save_selected(actor: &AccessPrincipal, body: &str, origin: &str) -> ApiRespon
 fn project_login(request: &Import) -> Result<Value, &'static str> {
     let raw = &request.login;
     let (tokens, access, refresh, metadata): (&Value, _, _, &[&str]) = match request.provider {
+        Provider::Pi => {
+            // A Pi file may also contain other accounts or a command that
+            // resolves a secret. Only a literal OpenRouter key can travel.
+            let entry = &raw["openrouter"];
+            let key = entry["key"]
+                .as_str()
+                .filter(|k| {
+                    k.starts_with("sk-or-")
+                        && k.len() > 6
+                        && k.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                })
+                .ok_or(INVALID)?;
+            if entry["type"] != "api_key" {
+                return Err(INVALID);
+            }
+            return Ok(json!({"openrouter":{"type":"api_key","key":key}}));
+        }
         Provider::Codex => {
             if !raw["OPENAI_API_KEY"].is_null()
                 || !matches!(raw["auth_mode"].as_str(), None | Some("chatgpt"))
@@ -431,6 +474,7 @@ fn project_login(request: &Import) -> Result<Value, &'static str> {
         }
         Provider::Claude => json!({"claudeAiOauth":login}),
         Provider::Kimi => login,
+        Provider::Pi => unreachable!("handled above"),
     })
 }
 
@@ -481,8 +525,10 @@ fn save(home: &Path, request: &Import) -> Result<(), &'static str> {
             return Err(UNSAFE);
         }
     }
-    parent.push(directory);
-    private_parent(&parent)?;
+    for component in Path::new(directory).iter() {
+        parent.push(component);
+        private_parent(&parent)?;
+    }
     if let Some(dir) = Path::new(file)
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -562,6 +608,30 @@ mod tests {
             assert_eq!(save(home.path(), &request), Err(EXISTS));
             assert_eq!(std::fs::read_to_string(path).unwrap(), bytes);
         }
+    }
+
+    #[test]
+    fn pi_import_keeps_only_the_selected_static_openrouter_key() {
+        let home = tempfile::tempdir().unwrap();
+        let request = |key: &str| Import {
+            provider: Provider::Pi,
+            login: json!({
+                "openrouter":{"type":"api_key","key":key,"unrelated":"omit"},
+                "another":{"type":"api_key","key":"omit"}
+            }),
+        };
+        for invalid in ["!cat something", "OPENROUTER_API_KEY", "sk-or-!unsafe", ""] {
+            assert_eq!(save(home.path(), &request(invalid)), Err(INVALID));
+        }
+        assert!(!home.path().join(".pi").exists());
+        let selected = request("sk-or-offline-fixture");
+        save(home.path(), &selected).unwrap();
+        let data = std::fs::read(home.path().join(".pi/agent/auth.json")).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&data).unwrap(),
+            json!({"openrouter":{"type":"api_key","key":"sk-or-offline-fixture"}})
+        );
+        assert_eq!(save(home.path(), &selected), Err(EXISTS));
     }
 
     #[test]

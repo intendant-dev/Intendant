@@ -1,5 +1,5 @@
 // Owner-selected files only. Resolve neither filenames on the controller nor
-// source accounts in the background. Only selected OAuth fields cross the
+// source accounts in the background. Only selected login fields cross the
 // browser boundary, even when the file contains unrelated MCP authorizations.
 function selectedAgentLogin(input) {
   const fields = (value, keys) => Object.fromEntries(keys
@@ -11,6 +11,10 @@ function selectedAgentLogin(input) {
     const tokens = fields(input.tokens, ['access_token', 'refresh_token', 'account_id', 'id_token']);
     return { provider: 'codex', login: { ...fields(input, ['last_refresh']), tokens } };
   }
+  const pi = input?.openrouter;
+  if (pi?.type === 'api_key' && typeof pi.key === 'string' && /^sk-or-[a-zA-Z0-9_-]+$/.test(pi.key)) {
+    return {provider:'pi', login:{openrouter:{type:'api_key',key:pi.key}}};
+  }
   const claude = input?.claudeAiOauth;
   if (present(claude?.accessToken) && present(claude.refreshToken)) {
     const login = fields(claude, ['accessToken', 'refreshToken', 'expiresAt', 'rateLimitTier', 'subscriptionType']);
@@ -21,6 +25,10 @@ function selectedAgentLogin(input) {
     return { provider: 'kimi', login: fields(input, ['access_token', 'refresh_token', 'expires_at', 'expires_in', 'token_type', 'scope']) };
   }
   return null;
+}
+
+function accountLabel(id) {
+  return id === 'pi' ? 'Pi · OpenRouter API key' : AGENT_SIGNIN_PROVIDERS[id].label;
 }
 
 function accountCopyOwner() {
@@ -66,7 +74,50 @@ function renderAccountCopy() {
   let version = 0;
   let busy = false;
   const select = document.getElementById('account-copy-target');
-  let targets = new Map();
+  const targets = new Map();
+  const install = document.getElementById('agent-batch-install');
+  const progress = document.getElementById('agent-batch-status');
+  let poll, installVersion = 0;
+  function stopWatching() {
+    installVersion++;
+    clearTimeout(poll);
+    install.disabled = true;
+    progress.replaceChildren();
+  }
+  async function installers(start) {
+    if (select.disabled || !card.open || !accountCopyOwner()) return;
+    const peer = targets.get(select.value);
+    if (select.value && !peer) return;
+    const current = ++installVersion;
+    const name = selectedName();
+    clearTimeout(poll);
+    install.disabled = true;
+    if (start) progress.textContent = 'Requesting installation on ' + name + '…';
+    const body = {backend:'all',status_only:!start};
+    if (peer) body.destination = peer;
+    const response = await daemonApi.request('api_external_agent_install',body).catch(()=>null);
+    if (current !== installVersion || !card.open || !accountCopyOwner()) return;
+    const rows = response?.body?.installs;
+    if (!response?.ok || !Array.isArray(rows) || !rows.length) {
+      progress.textContent = response?.body?.error || 'Couldn’t check installers on ' + name + '. Reconnect or update Intendant.';
+      return;
+    }
+    const labels = {waiting_approval:'Waiting for approval',running:'Installing',succeeded:'Installed',failed:'Failed',refused:'Blocked',declined:'Declined'};
+    progress.replaceChildren(...rows.map(row => {
+      const item = document.createElement('span');
+      item.dataset.state = row.state;
+      item.textContent = row.label + (labels[row.state] ? ' · ' + labels[row.state] : '');
+      return item;
+    }));
+    const pending = rows.some(r=>r.state === 'waiting_approval' || r.state === 'running');
+    if (pending) {
+      poll = setTimeout(()=>installers(false),2500);
+    } else {
+      install.disabled = false;
+      if (!peer && rows.some(r=>r.state === 'succeeded')) refreshExternalAgentAvailability({refresh:true});
+    }
+  }
+  install.addEventListener('click',()=>installers(true));
   let nextPeer = '';
   let refresh = 0;
   const localName = () => selfHostLabel || location.host || 'This computer';
@@ -76,12 +127,15 @@ function renderAccountCopy() {
   function describeTarget() {
     const target = targets.get(select.value);
     destination.textContent = target
-      ? target.origin + ' · Certificate ' + target.pin.slice(0, 12) + '…'
+      ? 'Pinned certificate · ' + target.pin.slice(0, 12) + '…'
       : 'Only connected computers with Full control and a pinned certificate appear here.';
     submit.textContent = target ? 'Copy to ' + selectedName() : 'Copy accounts';
+    stopWatching();
+    installers(false);
   }
   async function loadDestinations(preferred) {
     const current = ++refresh;
+    stopWatching();
     reset();
     targets.clear();
     select.replaceChildren(new Option('Checking computers…', ''));
@@ -136,7 +190,7 @@ function renderAccountCopy() {
   card.addEventListener('toggle', () => {
     if (busy) return;
     if (card.open) loadDestinations(nextPeer);
-    else { refresh++; reset(); }
+    else { refresh++; reset(); stopWatching(); }
     nextPeer = '';
   });
   clear.addEventListener('click', reset);
@@ -148,15 +202,15 @@ function renderAccountCopy() {
     const current = ++version;
     result.textContent = '';
     const additions = [];
-    if (selected.length > 3) {
-      result.textContent = 'Choose up to three login files, one per agent.';
+    if (selected.length > 4) {
+      result.textContent = 'Choose up to four login files, one per agent.';
       return;
     }
     for (const file of selected) {
       const item = await read(file);
       if (current !== version) return;
       if (!item || additions.some(c => c.provider === item.provider)) {
-        result.textContent = 'Choose one supported OAuth login per agent. Your selection hasn’t changed.';
+        result.textContent = 'Choose one supported login per agent. Your selection hasn’t changed.';
         return;
       }
       additions.push({ provider: item.provider, file });
@@ -166,7 +220,7 @@ function renderAccountCopy() {
     review.replaceChildren();
     for (const choice of choices) {
       const row = document.createElement('div');
-      row.textContent = AGENT_SIGNIN_PROVIDERS[choice.provider].label + ' · ' + choice.file.name;
+      row.textContent = accountLabel(choice.provider) + ' · ' + choice.file.name;
       review.appendChild(row);
     }
     submit.hidden = clear.hidden = !choices.length;
@@ -177,13 +231,13 @@ function renderAccountCopy() {
     if (select.value && !peer) return;
     const name = selectedName();
     const batch = [...choices];
-    const names = batch.map(c => AGENT_SIGNIN_PROVIDERS[c.provider].label).join(', ');
+    const names = batch.map(c => accountLabel(c.provider)).join(', ');
     const current = version;
     const accepted = await showDashboardConfirm({
       title: 'Copy accounts to ' + name + '?',
       message: names + ' will be saved on ' + name + '. Existing logins will be skipped.' +
         (peer ? '\n' + peer.origin + ' · Certificate ' + peer.pin.slice(0, 12) + '…' : ''),
-      warning: 'These copies include refresh tokens. Revoking computer access won’t sign them out. Refreshing either copy can require you to sign in again.',
+      warning: 'The destination keeps these credentials after you disconnect. Revoking computer access won’t revoke an API key or sign out an account.',
       confirmLabel: 'Copy accounts',
     });
     if (current !== version || !accepted || busy || !accountCopyOwner()) return;
@@ -193,7 +247,7 @@ function renderAccountCopy() {
     const report = [];
     try {
       for (const choice of batch) {
-        const name = AGENT_SIGNIN_PROVIDERS[choice.provider].label;
+        const name = accountLabel(choice.provider);
         result.textContent = 'Copying ' + name + '…';
         const item = await read(choice.file);
         if (!accountCopyOwner() || item?.provider !== choice.provider) {
@@ -212,7 +266,7 @@ function renderAccountCopy() {
       result.textContent = report.join('\n');
       if (!peer) {
         refreshExternalAgentAvailability({ refresh: true });
-        for (const {provider} of batch) agentSigninRefresh(provider, {force:true}).catch(() => {});
+        for (const {provider} of batch) if (provider !== 'pi') agentSigninRefresh(provider, {force:true}).catch(() => {});
       }
     } finally {
       busy = false;

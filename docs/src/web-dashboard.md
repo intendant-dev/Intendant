@@ -1506,8 +1506,16 @@ explicit close.
 ### Settings
 
 **Agent accounts** (`#settings/accounts`) lets you sign in to Claude Code,
-Codex, Antigravity and Kimi Code on this computer. From **Access → Computers**,
-choose **Copy accounts** on a direct Full control peer to
+Codex, Antigravity and Kimi Code on this computer. Under **Install agents or
+copy accounts**, select **This computer** or a directly paired Full control
+computer. **Install or update all** proposes the destination’s official
+installers for Codex, Claude Code, Kimi Code, Pi and Antigravity. The destination
+applies its command policy. If approval is required, one request lists all
+commands. The installers run in order and each has its own result. Closing the
+panel stops polling. Reopen it and select the same computer to check progress.
+
+You can also copy a Pi OpenRouter key or supported OAuth files to the selected
+computer. From **Access → Computers**, choose **Copy accounts** on a direct Full control peer to
 [copy a selected login](./credential-custody.md#copying-an-agent-login)
 without leaving the source dashboard. Other direct peers can offer a link
 to their dashboard, where you need your own owner access. A signed-out session links directly
@@ -2157,7 +2165,7 @@ family (sub-routes elided where the family is uniform):
 | `GET/POST /api/settings`, `GET /api/api-key-status`, `GET /api/project-root` | Settings and provider-key status |
 | `POST /api/api-keys` | Store provider API keys (credential custody: `CredentialsManage`, which no peer profile carries) |
 | `GET /api/external-agents` | External-agent backend availability (configured command, installed, auth posture, last used) plus passive zero-quota compatibility status (artifact fingerprint, in-band version, manifest digest, finding counts), each backend's install lane (matrix command + install state), and — for catalog-capable backends (Kimi) — the daemon-learned model catalog (`models` with capture provenance, or `models: null` + `models_reason` before any run) plus the compiled-baseline `compiled_suggestions` (vendored public-lineup aliases minus learned ids; suggestion-labeled fresh-install picker choices) — drives the fueling nudge, the new-session picker, every Kimi model picker, and the Vault Install buttons |
-| `POST /api/external-agents/install` | Propose the approval-gated install of one backend's CLI: consults the daemon's install-command matrix and the CommandExec autonomy wall; the exact command is announced verbatim on the approval rail and runs through the sandboxed runtime only on approval (Settings-grade, so hosted `role:none` never reaches it) |
+| `POST /api/external-agents/install` | Propose one official installer by backend ID or use `all` for a batch. An owner can specify a pinned Full control destination. With `all`, `status_only: true` returns the five states without proposing anything. |
 | `GET /api/displays`, `POST /api/diagnostics/visual-freshness` | Display inventory; visual-freshness probe marker |
 | `GET /api/hosted-control/{bootstrap,certificate-ledger}`, `POST /api/hosted-control/{requests,requests/poll,anchor-decisions,witness-reports}` | Public hosted doorbell and signed certificate-observation records: dark when disabled; the ledger is also readable over authenticated direct peer routes, request creation/poll proves the tab key, and signed-app inputs verify the enrolled anchor |
 | `POST /api/hosted-control/passkey/{register/start,register/finish,start,finish}` | Exact-own-origin WebAuthn enrollment and assertion ceremonies on a configured custom name; enrollment consumes a direct-owner invitation and assertion success issues only the signed tab's bounded daemon lease |
@@ -2323,7 +2331,7 @@ response omits the header.
 | GET | `/api/kimi-auth/status` | CredentialsManage | own origin | none | Kimi Code sign-in ceremony state (verification URL + one-time code) |
 | POST | `/api/kimi-auth/cancel` | CredentialsManage | own origin | none | Cancel the Kimi Code sign-in ceremony (non-destructive; prior login keeps working) |
 | GET | `/api/external-agents` | SessionInspect | own origin | none | Detected external coding agents |
-| POST | `/api/external-agents/install` | Settings | own origin | ≤ 1 KiB | Propose installing one external agent CLI (approval-gated; the exact command from the daemon's install matrix) |
+| POST | `/api/external-agents/install` | Settings | own origin | ≤ 1 KiB | Propose a CLI install or a batch of official installers, or check batch status |
 | POST | `/api/diagnostics/visual-freshness` | DisplayInput | own origin | ≤ 16 MiB | Visual-freshness diagnostics transcript sink (NDJSON body) |
 | GET | `/api/displays` | DisplayView | own origin | none | Enumerate active displays |
 | any | `/api/peer-pairing/requests[/…]` | public | public | streaming | Peer access-request doorbell: knock (POST, size-capped) or poll one request's status (GET subpath) |

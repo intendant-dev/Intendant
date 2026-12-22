@@ -397,6 +397,13 @@ pub(crate) async fn control_request_frame(
         "api_external_agent_install" => frame_api_response(
             id,
             crate::web_gateway::external_agent_install_api_response(
+                if runtime.grant.has_owner_dashboard_authority()
+                    && runtime.grant.custody_origin_class() != "hosted"
+                {
+                    crate::web_gateway::InstallAccess::Owner(runtime.peer_registry.as_ref())
+                } else {
+                    crate::web_gateway::InstallAccess::IndividualOnly
+                },
                 &params_body_text(params.as_ref()),
                 runtime.bus.clone(),
                 // Same seam: the edge resolves the state root.

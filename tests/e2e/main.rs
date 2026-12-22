@@ -789,6 +789,43 @@ pinned_fingerprints = ["{}"]
     let selection = json!({"provider":"codex","login":{
         "tokens":{"access_token":marker,"refresh_token":"fixture-refresh"},
         "unused":"excluded-from-copy"}});
+    // Status is a read-only batch request. Never launch an installer in a fixture.
+    let installers = |body: Value| {
+        owner
+            .post(format!("{origin}/api/external-agents/install"))
+            .header("origin", &origin)
+            .json(&body)
+            .send()
+    };
+    for body in [
+        json!({"backend":"all","status_only":true}),
+        json!({"backend":"all","status_only":true,"destination":dest}),
+    ] {
+        let status: Value = installers(body)
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let rows = status["installs"].as_array().unwrap();
+        assert_eq!(rows.len(), 5);
+        assert!(rows
+            .iter()
+            .all(|r| r["state"] == "idle" && r.get("command").is_none()));
+        assert!(rows.iter().any(|r| r["backend"] == "pi"));
+        assert!(rows.iter().any(|r| r["backend"] == "agy"));
+    }
+    let mut altered = dest.clone();
+    altered["pin"] = json!("abc");
+    assert_eq!(
+        installers(json!({"backend":"all","status_only":true,"destination":altered}))
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
     let local = source.rig.home.path().join(".codex/auth.json");
     let remote = target.rig.home.path().join(".codex/auth.json");
     let send = |d: &Value| {
@@ -829,6 +866,24 @@ pinned_fingerprints = ["{}"]
         let stored = std::fs::read_to_string(&remote).unwrap();
         assert!(stored.contains(marker) && !stored.contains("excluded-from-copy"));
     }
+    let pi_key = "sk-or-synthetic-integration-only";
+    let pi = json!({"provider":"pi","login":{"openrouter":{"type":"api_key","key":pi_key},"another":{"type":"api_key","key":"not-selected"}}});
+    let response = owner
+        .post(&endpoint)
+        .header("origin", &origin)
+        .json(&json!({"destination":dest,"selection":pi}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(!response.text().await.unwrap().contains(pi_key));
+    assert!(!source.rig.home.path().join(".pi/agent/auth.json").exists());
+    let data = std::fs::read(target.rig.home.path().join(".pi/agent/auth.json")).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&data).unwrap(),
+        json!({"openrouter":{"type":"api_key","key":pi_key}})
+    );
+    assert!(!source.log_tail().contains(pi_key) && !target.log_tail().contains(pi_key));
     policy::set_identity_profile_and_folders(
         &dir,
         &fingerprint,
@@ -841,4 +896,11 @@ pinned_fingerprints = ["{}"]
         403
     );
     assert!(!source.log_tail().contains(marker) && !target.log_tail().contains(marker));
+    assert_eq!(
+        installers(json!({"backend":"all","status_only":true,"destination":dest}))
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
 }

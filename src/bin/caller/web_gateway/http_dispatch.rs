@@ -2040,11 +2040,33 @@ pub(crate) async fn serve_http_request(
             RouteHandlerId::ExternalAgentInstall => {
                 // Same seam: dispatch resolves the state root the install
                 // logs land under.
-                return handle_external_agent_install(
-                    stream,
-                    route_body,
+                let actor = &http_access_context.principal;
+                let hosted =
+                    public_lease_ingress || request_authority_is_hosted(&http_access_context);
+                let access = if (is_tls || peer_addr.ip().is_loopback())
+                    && account_import::owner(actor, hosted)
+                {
+                    InstallAccess::Owner(peer_registry.as_ref())
+                } else if account_import::direct_full_control(
+                    &cert_dir,
+                    actor,
+                    peer_connection_identity.as_ref(),
+                    is_tls && !hosted && !relay_phone,
+                ) {
+                    InstallAccess::DirectFullControl
+                } else {
+                    InstallAccess::IndividualOnly
+                };
+                let response = external_agent_install_api_response(
+                    access,
+                    &route_body,
                     bus,
                     crate::platform::intendant_home(),
+                )
+                .await;
+                return write_api_response(
+                    stream,
+                    response,
                     route.cors,
                     fleet_cors_origin.as_deref(),
                 )

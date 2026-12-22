@@ -1370,15 +1370,90 @@ fn external_agents_serve_in(
 
 /// Payload for POST /api/external-agents/install.
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct InstallProposalPayload {
     backend: String,
+    destination: Option<account_import::Destination>,
+    #[serde(default)]
+    status_only: bool,
+}
+
+pub(crate) enum InstallAccess<'a> {
+    Owner(Option<&'a crate::peer::PeerRegistry>),
+    DirectFullControl,
+    IndividualOnly,
+}
+
+fn batch_status(registry: &crate::backend_install::InstallRegistry) -> ApiResponse {
+    let rows = crate::external_agent::AgentBackend::ALL.map(|agent| {
+        let status=crate::backend_install::install_status_json(registry, &agent);
+        serde_json::json!({"backend":agent.as_short_str(),"label":agent.to_string(),"state":status["state"]})
+    });
+    ApiResponse::json(200, JsonBody::Value(serde_json::json!({"installs":rows})))
+}
+
+async fn install_on_peer(
+    registry: Option<&crate::peer::PeerRegistry>,
+    target: account_import::Destination,
+    status_only: bool,
+) -> Result<ApiResponse, &'static str> {
+    const FAILED: &str = "Check the destination’s connection, version and Full control grant.";
+    let handle = target.handle(registry).ok_or(FAILED)?;
+    let mut response = target
+        .post(&handle, "/api/external-agents/install")?
+        .json(&serde_json::json!({"backend":"all","status_only":status_only}))
+        .send()
+        .await
+        .map_err(|_| FAILED)?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(FAILED);
+    }
+    // The remote endpoint has no say in what appears as an installer or a
+    // link on the sending dashboard. Accept only a bounded status vector.
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| FAILED)? {
+        if data.len() + chunk.len() > 4096 {
+            return Err(FAILED);
+        }
+        data.extend_from_slice(&chunk);
+    }
+    let payload: serde_json::Value = serde_json::from_slice(&data).map_err(|_| FAILED)?;
+    let rows = payload["installs"].as_array().ok_or(FAILED)?;
+    let agents = crate::external_agent::AgentBackend::ALL;
+    if rows.len() != agents.len() {
+        return Err(FAILED);
+    }
+    let mut result = Vec::new();
+    for (row, agent) in rows.iter().zip(agents) {
+        let state = row["state"].as_str().ok_or(FAILED)?;
+        if row["backend"] != agent.as_short_str()
+            || !matches!(
+                state,
+                "idle"
+                    | "waiting_approval"
+                    | "running"
+                    | "succeeded"
+                    | "refused"
+                    | "declined"
+                    | "failed"
+            )
+        {
+            return Err(FAILED);
+        }
+        result.push(serde_json::json!({"backend":agent.as_short_str(),"label":agent.to_string(),"state":state}));
+    }
+    Ok(ApiResponse::json(
+        200,
+        JsonBody::Value(serde_json::json!({"installs":result})),
+    ))
 }
 
 /// POST /api/external-agents/install + the tunnel's
-/// `api_external_agent_install`: propose the approval-gated install of one
-/// backend's CLI. Never executes in-request — see `backend_install.rs`.
+/// `api_external_agent_install`: propose one CLI or the full set and
+/// report progress. Never executes in-request — see `backend_install.rs`.
 /// `state_root` arrives from the transport edge (hermeticity convention).
 pub(crate) async fn external_agent_install_api_response(
+    access: InstallAccess<'_>,
     body_text: &str,
     bus: EventBus,
     state_root: PathBuf,
@@ -1392,6 +1467,28 @@ pub(crate) async fn external_agent_install_api_response(
         );
     };
     let registry = crate::backend_install::global_registry();
+    let batch = payload.backend == "all";
+    if batch {
+        if let Some(destination) = payload.destination {
+            let InstallAccess::Owner(peers) = access else {
+                return ApiResponse::json_error(403, "Only the owner can choose a destination.");
+            };
+            return install_on_peer(peers, destination, payload.status_only)
+                .await
+                .unwrap_or_else(|e| ApiResponse::json_error(409, e));
+        }
+        if matches!(access, InstallAccess::IndividualOnly) {
+            return ApiResponse::json_error(
+                403,
+                "Use the owner dashboard or a direct Full control connection.",
+            );
+        }
+        if payload.status_only {
+            return batch_status(&registry);
+        }
+    } else if payload.destination.is_some() || payload.status_only {
+        return ApiResponse::json_error(400, "Choose all agents for a batch install.");
+    }
     match crate::backend_install::propose_install(
         bus,
         registry.clone(),
@@ -1400,6 +1497,7 @@ pub(crate) async fn external_agent_install_api_response(
     )
     .await
     {
+        Ok(_) if batch => batch_status(&registry),
         Ok(_) => {
             let backend = crate::external_agent::AgentBackend::from_str_loose(&payload.backend)
                 .expect("propose_install accepted the backend");
@@ -1429,18 +1527,6 @@ pub(crate) async fn external_agent_install_api_response(
             )
         }
     }
-}
-
-pub(crate) async fn handle_external_agent_install(
-    stream: DemuxStream,
-    body_text: String,
-    bus: EventBus,
-    state_root: PathBuf,
-    cors: crate::gateway_routes::CorsPosture,
-    fleet_origin: Option<&str>,
-) {
-    let response = external_agent_install_api_response(&body_text, bus, state_root).await;
-    write_api_response(stream, response, cors, fleet_origin).await;
 }
 
 /// Payload for POST /api/api-keys.

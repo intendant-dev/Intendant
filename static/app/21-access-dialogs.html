@@ -406,15 +406,21 @@
                 <div class="ui-section-sub">Manage sign-in for agents on this computer. Finish one sign-in before starting another.</div>
               </div>
               <details class="account-copy" id="account-copy" hidden>
-                <summary>Copy accounts from this device</summary>
-                <label class="account-copy-target">Copy to
+                <summary>Install agents or copy accounts</summary>
+                <label class="account-copy-target">Computer
                   <select id="account-copy-target" aria-describedby="account-copy-destination"></select>
                 </label>
                 <p id="account-copy-destination"></p>
+                <div class="agent-batch-row">
+                  <div><strong>Install the latest versions</strong><p class="account-file-hint">Runs each official installer on the selected computer. Its approval settings apply.</p></div>
+                  <button type="button" class="acc-btn" id="agent-batch-install" disabled>Install or update all</button>
+                </div>
+                <div id="agent-batch-status" role="status"></div>
+                <strong>Copy accounts from this device</strong>
                 <p>Choose login files on this device. The destination keeps access after you disconnect. Existing logins are skipped.</p>
                 <button type="button" class="acc-btn" id="account-copy-choose">Choose login files</button>
                 <input type="file" id="account-copy-files" accept=".json,application/json" multiple hidden>
-                <p class="account-file-hint">Codex <code>auth.json</code> · Claude <code>.credentials.json</code> · Kimi <code>kimi-code.json</code></p>
+                <p class="account-file-hint">Codex <code>auth.json</code> · Claude <code>.credentials.json</code> · Kimi <code>kimi-code.json</code> · Pi <code>~/.pi/agent/auth.json</code> (OpenRouter key only)</p>
                 <p class="account-file-hint">For Antigravity or a login stored in Keychain, use Sign in on the destination.</p>
                 <div id="account-copy-review"></div>
                 <div class="account-copy-actions">

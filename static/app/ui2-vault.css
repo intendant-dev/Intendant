@@ -1113,6 +1113,12 @@ html.ui-v2 .account-copy p { color: var(--text-2); margin: 8px 0 14px; }
 html.ui-v2 .account-copy-target { display:grid; gap:5px; margin:14px 0 0; font-weight:600; }
 html.ui-v2 .account-copy-target select { box-sizing:border-box; width:100%; min-width:0; min-height:38px; border:1px solid var(--line); border-radius:var(--r-ctl); color:var(--text); background:var(--surface-1); padding:6px 10px; font:inherit; }
 html.ui-v2 #account-copy-destination { margin-top:4px; color:var(--text-2); font-size:12px; }
+html.ui-v2 .agent-batch-row {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-top:1px solid var(--line);padding-top:14px;}
+html.ui-v2 .agent-batch-row > div { flex:1 1 240px; }
+html.ui-v2 #agent-batch-status {display:flex; flex-wrap:wrap; gap:6px; border-bottom:1px solid var(--line); margin:10px 0 14px; padding-bottom:14px; font-size:12px; color:var(--text-2);}
+html.ui-v2 #agent-batch-status span { background:var(--surface-3); border-radius:var(--r-ctl); padding:4px 7px; }
+html.ui-v2 #agent-batch-status [data-state="succeeded"] { color:var(--green); }
+html.ui-v2 #agent-batch-status :is([data-state="failed"], [data-state="refused"], [data-state="declined"]) { color:var(--red); }
 html.ui-v2 .account-copy .account-file-hint { font-size:12px; color:var(--text-2); margin-bottom:0; }
 html.ui-v2 #account-copy-review { display:flex; flex-wrap:wrap; gap:6px; }
 html.ui-v2 #account-copy-review > div { border-radius:var(--r-ctl); background:var(--surface-3); padding:6px 10px; }

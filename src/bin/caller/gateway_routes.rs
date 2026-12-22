@@ -379,7 +379,7 @@ pub(crate) enum RouteHandlerId {
     /// Cancel the Kimi ceremony (Ctrl-C + reap; non-destructive).
     KimiAuthCancel,
     ExternalAgents,
-    /// Propose installing one backend's CLI (approval-gated; the
+    /// Propose installing one or all CLIs (approval-gated; the
     /// install-command matrix in `backend_install.rs` is the authority).
     ExternalAgentInstall,
     DiagnosticsVisualFreshness,
@@ -2237,7 +2237,7 @@ pub(crate) static ROUTES: &[Route] = &[
         "Detected external coding agents",
     )
     .with_tunnel(tunnel_method("api_external_agents")),
-    // Propose installing one backend's CLI on this machine. PROPOSES only:
+    // Propose installing one CLI or all on the selected computer:
     // execution is approval-gated behind the CommandExec wall
     // (backend_install.rs — the install-command matrix is the single
     // authority for what would run). Settings-grade like the skills S3/S4
@@ -2249,7 +2249,7 @@ pub(crate) static ROUTES: &[Route] = &[
         PeerOperation::Settings,
         BodyPolicy::Capped(EXTERNAL_AGENT_INSTALL_BODY_CAP_BYTES),
         RouteHandlerId::ExternalAgentInstall,
-        "Propose installing one external agent CLI (approval-gated; the exact command from the daemon's install matrix)",
+        "Propose a CLI install or a batch of official installers, or check batch status",
     )
     .with_tunnel(tunnel_method("api_external_agent_install")),
     op_route(

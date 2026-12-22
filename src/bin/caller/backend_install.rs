@@ -125,8 +125,8 @@ pub(crate) struct InstallLane {
 ///   LOCALAPPDATA falls back to the PATH rung).
 /// - **Kimi Code** — moonshotai.github.io/kimi-code getting-started:
 ///   install script (recommended, no Node required)
-///   `curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash`;
-///   Windows is the vendor's `irm https://code.kimi.com/kimi-code/install.ps1 | iex`
+///   `curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash`;
+///   Windows is the vendor's `irm https://code.kimi.ai/kimi-code/install.ps1 | iex`
 ///   PowerShell lane, wrapped for the runtime's cmd.exe shell the same
 ///   way the Codex vendor documents theirs. npm alternative:
 ///   `npm install -g @moonshot-ai/kimi-code`. Both scripts default
@@ -134,20 +134,20 @@ pub(crate) struct InstallLane {
 ///   `bin/` (the 2026-08-11 owner e2e incident: the installer succeeded
 ///   into `~/.kimi-code/bin` and patched `~/.zshrc`, which an
 ///   already-running daemon can never inherit).
-/// - **Pi** deliberately has no lane: no vendor-documented single-command
-///   installer of the same class, so the matrix says so and no button
-///   renders for it.
+/// - Pi and Antigravity publish native installers for all three hosts.
+///   Each uses its own latest channel. Run the Unix pipelines with pipefail
+///   so a failed download cannot register as a successful empty install.
 const INSTALL_MATRIX: &[InstallLane] = &[
     InstallLane {
         backend: AgentBackend::ClaudeCode,
         platform: InstallPlatform::MacOs,
-        command: "curl -fsSL https://claude.ai/install.sh | bash",
+        command: "bash -o pipefail -c 'curl -fsSL --proto =https --proto-redir =https https://claude.ai/install.sh | bash'",
         dest_dirs: &[".local/bin"],
     },
     InstallLane {
         backend: AgentBackend::ClaudeCode,
         platform: InstallPlatform::Linux,
-        command: "curl -fsSL https://claude.ai/install.sh | bash",
+        command: "bash -o pipefail -c 'curl -fsSL --proto =https --proto-redir =https https://claude.ai/install.sh | bash'",
         dest_dirs: &[".local/bin"],
     },
     InstallLane {
@@ -159,13 +159,13 @@ const INSTALL_MATRIX: &[InstallLane] = &[
     InstallLane {
         backend: AgentBackend::Codex,
         platform: InstallPlatform::MacOs,
-        command: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        command: "bash -o pipefail -c 'curl -fsSL --proto =https --proto-redir =https https://chatgpt.com/codex/install.sh | sh'",
         dest_dirs: &[".local/bin"],
     },
     InstallLane {
         backend: AgentBackend::Codex,
         platform: InstallPlatform::Linux,
-        command: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        command: "bash -o pipefail -c 'curl -fsSL --proto =https --proto-redir =https https://chatgpt.com/codex/install.sh | sh'",
         dest_dirs: &[".local/bin"],
     },
     InstallLane {
@@ -177,20 +177,56 @@ const INSTALL_MATRIX: &[InstallLane] = &[
     InstallLane {
         backend: AgentBackend::Kimi,
         platform: InstallPlatform::MacOs,
-        command: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
+        command: "bash -o pipefail -c 'curl -fsSL --proto =https --proto-redir =https https://code.kimi.ai/kimi-code/install.sh | bash'",
         dest_dirs: &[".kimi-code/bin"],
     },
     InstallLane {
         backend: AgentBackend::Kimi,
         platform: InstallPlatform::Linux,
-        command: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
+        command: "bash -o pipefail -c 'curl -fsSL --proto =https --proto-redir =https https://code.kimi.ai/kimi-code/install.sh | bash'",
         dest_dirs: &[".kimi-code/bin"],
     },
     InstallLane {
         backend: AgentBackend::Kimi,
         platform: InstallPlatform::Windows,
-        command: "powershell -ExecutionPolicy Bypass -c \"irm https://code.kimi.com/kimi-code/install.ps1 | iex\"",
+        command: "powershell -ExecutionPolicy Bypass -c \"irm https://code.kimi.ai/kimi-code/install.ps1 | iex\"",
         dest_dirs: &[".kimi-code/bin"],
+    },
+    InstallLane {
+        backend: AgentBackend::Pi,
+        platform: InstallPlatform::MacOs,
+        command: "bash -o pipefail -c 'curl -fsSL --proto =https --proto-redir =https https://pi.dev/install.sh | sh'",
+        dest_dirs: &[".pi/agent/bin", ".local/bin"],
+    },
+    InstallLane {
+        backend: AgentBackend::Pi,
+        platform: InstallPlatform::Linux,
+        command: "bash -o pipefail -c 'curl -fsSL --proto =https --proto-redir =https https://pi.dev/install.sh | sh'",
+        dest_dirs: &[".pi/agent/bin", ".local/bin"],
+    },
+    InstallLane {
+        backend: AgentBackend::Pi,
+        platform: InstallPlatform::Windows,
+        command: "powershell -NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; irm https://pi.dev/install.ps1 | iex\"",
+        dest_dirs: &[".pi/agent/bin", "AppData/Roaming/npm"],
+    },
+    InstallLane {
+        backend: AgentBackend::Agy,
+        platform: InstallPlatform::MacOs,
+        command: "bash -o pipefail -c 'curl -fsSL --proto =https --proto-redir =https https://antigravity.google/cli/install.sh | bash'",
+        dest_dirs: &[".local/bin"],
+    },
+    InstallLane {
+        backend: AgentBackend::Agy,
+        platform: InstallPlatform::Linux,
+        command: "bash -o pipefail -c 'curl -fsSL --proto =https --proto-redir =https https://antigravity.google/cli/install.sh | bash'",
+        dest_dirs: &[".local/bin"],
+    },
+    InstallLane {
+        backend: AgentBackend::Agy,
+        platform: InstallPlatform::Windows,
+        command: "powershell -NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; irm https://antigravity.google/cli/install.ps1 | iex\"",
+        dest_dirs: &["AppData/Local/agy/bin"],
     },
 ];
 
@@ -441,58 +477,110 @@ pub(crate) async fn propose_install(
     state_root: PathBuf,
     backend_raw: &str,
 ) -> Result<InstallState, ProposeRefusal> {
-    let Some(backend) = AgentBackend::from_str_loose(backend_raw) else {
-        return Err(ProposeRefusal::UnknownBackend(backend_raw.to_string()));
+    let platform = InstallPlatform::current().ok_or_else(|| ProposeRefusal::NoLane {
+        backend: backend_raw.to_owned(),
+        platform: "unsupported",
+    })?;
+    let mut plan = install_plan(backend_raw, platform)?;
+    let state = match live_gate_decision().await {
+        InstallGateDecision::Refused(detail) => InstallState::Refused {
+            detail,
+            finished_ms: unix_ms(),
+        },
+        InstallGateDecision::Wall => InstallState::WaitingApproval {
+            approval_id: crate::event::next_approval_id(),
+        },
+        InstallGateDecision::Run => InstallState::Running,
     };
-    let Some(platform) = InstallPlatform::current() else {
-        return Err(ProposeRefusal::NoLane {
-            backend: backend.as_short_str().to_string(),
-            platform: "unsupported",
-        });
-    };
-    let Some(command) = install_command(&backend, platform) else {
-        return Err(ProposeRefusal::NoLane {
-            backend: backend.as_short_str().to_string(),
-            platform: platform.as_str(),
-        });
-    };
-
-    let current = registry.state(&backend);
-    if current.is_in_flight() {
+    if let Some(current) = registry.reserve(&mut plan, &state) {
         return Ok(current);
     }
-
-    match live_gate_decision().await {
-        InstallGateDecision::Refused(detail) => {
-            let state = InstallState::Refused {
-                detail,
-                finished_ms: unix_ms(),
-            };
-            registry.set(&backend, state.clone());
-            Ok(state)
-        }
-        InstallGateDecision::Wall => {
-            let approval_id = crate::event::next_approval_id();
-            let state = InstallState::WaitingApproval { approval_id };
-            registry.set(&backend, state.clone());
+    match &state {
+        InstallState::WaitingApproval { approval_id } => {
             if let Ok(mut set) = pending_install_approvals().lock() {
-                set.insert(approval_id);
+                set.insert(*approval_id);
             }
             tokio::spawn(install_gate_waiter(
                 bus,
                 registry,
                 state_root,
-                backend,
-                command,
-                approval_id,
+                plan,
+                *approval_id,
             ));
-            Ok(state)
         }
-        InstallGateDecision::Run => {
-            registry.set(&backend, InstallState::Running);
-            tokio::spawn(run_install(registry.clone(), state_root, backend, command));
-            Ok(InstallState::Running)
+        InstallState::Running => {
+            tokio::spawn(run_plan(registry, state_root, plan));
         }
+        _ => {}
+    }
+    Ok(state)
+}
+
+type InstallPlan = Vec<(AgentBackend, &'static str)>;
+
+fn install_plan(raw: &str, platform: InstallPlatform) -> Result<InstallPlan, ProposeRefusal> {
+    let backends = if raw == "all" {
+        AgentBackend::ALL.to_vec()
+    } else {
+        vec![AgentBackend::from_str_loose(raw)
+            .ok_or_else(|| ProposeRefusal::UnknownBackend(raw.into()))?]
+    };
+    backends
+        .into_iter()
+        .map(|backend| {
+            let command =
+                install_command(&backend, platform).ok_or_else(|| ProposeRefusal::NoLane {
+                    backend: backend.as_short_str().into(),
+                    platform: platform.as_str(),
+                })?;
+            Ok((backend, command))
+        })
+        .collect()
+}
+
+impl InstallRegistry {
+    // Reserve under one lock. A second click joins pending work and never
+    // submits a second approval for the same executable.
+    fn reserve(&self, plan: &mut InstallPlan, state: &InstallState) -> Option<InstallState> {
+        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut existing = None;
+        plan.retain(|(backend, _)| {
+            let key = backend.as_short_str();
+            if let Some(active) = map.get(key).filter(|s| s.is_in_flight()) {
+                existing = Some(active.clone());
+                return false;
+            }
+            map.insert(key.to_owned(), state.clone());
+            true
+        });
+        if plan.is_empty() {
+            existing
+        } else {
+            None
+        }
+    }
+}
+
+fn plan_preview(plan: &InstallPlan) -> String {
+    if let [(backend, command)] = &plan[..] {
+        return install_approval_preview(backend, command);
+    }
+    let steps = plan
+        .iter()
+        .map(|(b, c)| format!("{b}\n{c}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    format!(
+        "Install or update {} coding agents on this computer\n\n{steps}",
+        plan.len()
+    )
+}
+
+async fn run_plan(registry: InstallRegistry, state_root: PathBuf, plan: InstallPlan) {
+    // These installers can share a prefix, a package cache or shell profile.
+    // Run in order. A failure on one row must not hide later results.
+    for (backend, command) in plan {
+        run_install(registry.clone(), state_root.clone(), backend, command).await;
     }
 }
 
@@ -504,15 +592,14 @@ async fn install_gate_waiter(
     bus: EventBus,
     registry: InstallRegistry,
     state_root: PathBuf,
-    backend: AgentBackend,
-    command: &'static str,
+    plan: InstallPlan,
     approval_id: u64,
 ) {
     let mut events = bus.subscribe();
     bus.send(AppEvent::ApprovalRequired {
         session_id: None,
         id: approval_id,
-        command_preview: install_approval_preview(&backend, command),
+        command_preview: plan_preview(&plan),
         category: ActionCategory::CommandExec,
     });
 
@@ -575,8 +662,10 @@ async fn install_gate_waiter(
     match verdict {
         Ok(()) => {
             resolve("approve");
-            registry.set(&backend, InstallState::Running);
-            run_install(registry, state_root, backend, command).await;
+            for (backend, _) in &plan {
+                registry.set(backend, InstallState::Running);
+            }
+            run_plan(registry, state_root, plan).await;
         }
         Err(detail) => {
             let action = if detail.starts_with("You declined") {
@@ -587,13 +676,15 @@ async fn install_gate_waiter(
                 "timeout"
             };
             resolve(action);
-            registry.set(
-                &backend,
-                InstallState::Declined {
-                    detail,
-                    finished_ms: unix_ms(),
-                },
-            );
+            for (backend, _) in &plan {
+                registry.set(
+                    backend,
+                    InstallState::Declined {
+                        detail: detail.clone(),
+                        finished_ms: unix_ms(),
+                    },
+                );
+            }
         }
     }
 }
@@ -819,4 +910,39 @@ pub(crate) fn install_status_json(
         }
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_official_commands_share_one_approval_and_are_reserved_once() {
+        for os in [
+            InstallPlatform::MacOs,
+            InstallPlatform::Linux,
+            InstallPlatform::Windows,
+        ] {
+            let mut plan = install_plan("all", os).unwrap();
+            assert_eq!(plan.len(), AgentBackend::ALL.len());
+            let preview = plan_preview(&plan);
+            for (backend, command) in &plan {
+                assert_eq!(install_command(backend, os), Some(*command));
+                assert!(preview.contains(command) && command.contains("https://"));
+            }
+            let registry = InstallRegistry::default();
+            let pending = InstallState::WaitingApproval { approval_id: 11 };
+            assert!(registry.reserve(&mut plan, &pending).is_none());
+            for agent in AgentBackend::ALL {
+                assert_eq!(registry.state(&agent), pending);
+            }
+            let mut again = install_plan("all", os).unwrap();
+            assert_eq!(
+                registry.reserve(&mut again, &InstallState::Running),
+                Some(pending)
+            );
+            assert!(again.is_empty());
+            assert!(install_plan("all && echo unexpected", os).is_err());
+        }
+    }
 }
